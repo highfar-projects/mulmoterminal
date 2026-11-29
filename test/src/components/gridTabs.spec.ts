@@ -668,6 +668,34 @@ describe("setCellParked", () => {
   });
 });
 
+// Fork-only: the peer relay this fork had before #3506 kept a cell's host as `host`. A grid saved
+// then must still reconnect its cells to that host, not start them here in a path this machine lacks.
+describe("parseGridState and the host a cell runs on", () => {
+  const parse = (cells: unknown[]) => parseGridState(JSON.stringify({ cells, expanded: null, page: 0 }))?.cells ?? [];
+
+  it("keeps remoteHost across a reload", () => {
+    expect(parse([{ uid: 0, session: U(0), cwd: "/home/a", remoteHost: "wsl" }])[0]?.remoteHost).toBe("wsl");
+  });
+
+  it("reads the fork's old peer key as the remote host", () => {
+    const [cell0] = parse([{ uid: 0, session: U(0), cwd: "/home/a", host: "wsl" }]);
+    expect(cell0?.remoteHost).toBe("wsl");
+    expect(cell0 && "host" in cell0).toBe(false);
+  });
+
+  it("prefers remoteHost when both are present", () => {
+    expect(parse([{ uid: 0, session: U(0), cwd: "/home/a", host: "old", remoteHost: "new" }])[0]?.remoteHost).toBe("new");
+  });
+
+  it("leaves a cell with neither, or a malformed id, on this machine", () => {
+    const cells = parse([
+      { uid: 0, session: U(0), cwd: "/repo" },
+      { uid: 1, session: U(1), cwd: "/repo", host: "../evil" },
+    ]);
+    expect(cells.map((c) => "remoteHost" in c)).toEqual([false, false]);
+  });
+});
+
 describe("switchPage", () => {
   it("is a no-op when selecting the already-active page (keeps zoom + launch cell)", () => {
     const s = make([...running(9), cell(9)], { page: 1, expanded: 3 });

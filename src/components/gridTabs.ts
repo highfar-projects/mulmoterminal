@@ -655,6 +655,16 @@ const isCell = (c: unknown): c is Cell => {
   return sessionOk && (c.cwd === null || typeof c.cwd === "string");
 };
 
+// The host a persisted cell runs on. Fork-only: before upstream's remoteHosts (#3506) replaced it,
+// the fork's peer relay kept the same thing under `host`, with the same ids (the launcher wrote both
+// as "wsl"). Dropping that key would start every such cell on THIS machine, in a directory that is
+// the other machine's — on Windows a WSL path resolves to D:\home\..., which does not exist.
+function remoteHostOf(c: unknown): { remoteHost?: string } {
+  if (!isRecord(c)) return {};
+  if (isRemoteHostId(c.remoteHost)) return { remoteHost: c.remoteHost };
+  return isRemoteHostId(c.host) ? { remoteHost: c.host } : {};
+}
+
 export function parseGridState(raw: string | null): GridState | null {
   try {
     const parsed: unknown = JSON.parse(raw ?? "");
@@ -683,7 +693,7 @@ export function parseGridState(raw: string | null): GridState | null {
         ...(agent === undefined ? {} : { agent }),
         ...(isCustomAgentId(c.customAgent) ? { customAgent: c.customAgent } : {}),
         ...(isAccountId(c.account) ? { account: c.account } : {}),
-        ...(isRemoteHostId(c.remoteHost) ? { remoteHost: c.remoteHost } : {}),
+        ...remoteHostOf(c),
         ...(c.parked === true ? { parked: true as const } : {}),
       };
     });
