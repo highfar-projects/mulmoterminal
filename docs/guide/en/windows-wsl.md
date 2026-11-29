@@ -1,8 +1,9 @@
 ---
 title: Windows and WSL2 in one window — the Start-menu launcher
 layout: default
-parent: English
-nav_order: 22.5
+parent: Terminals and agents
+grand_parent: English
+nav_order: 10
 description: Install the Windows launcher (straight from GitHub, or downloaded first), run MulmoTerminal on Windows, on WSL2 or on both from one window, and how the two servers fit together.
 ---
 

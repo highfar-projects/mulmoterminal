@@ -8,6 +8,92 @@ This file records **what changed and why**. For **how to actually use** a new fe
 
 Entries here are folded into the next release's heading when it ships.
 
+## mulmoterminal@15.1.0 — 2026-11-29
+
+> **Setup guide:** [15.1.0 — Reorder the launcher's directories in Settings](https://receptron.github.io/mulmoterminal/guide/en/v15.1.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.1.0.html))
+
+### Settings sort-order section: reorder `orderPriority` without renumbering (#3636)
+
+- A new **Sort order** tab under Settings → Projects (`DirOrderSection.vue`) lists the launcher's directories (`rankedLaunchPaths`: reachable presets minus the pinned workspace chip) in launcher order, each with its `orderPriority`, grouped by the thousand (`PRIORITY_BLOCK_SIZE`; negative ranks floor, so -1 is in block -1).
+- Up / down swaps two neighbours' values inside a group: two files change and the set of values (gaps, hand-inserted ranks) is untouched; the arrows never cross a group edge. When a swap would leave the order to the launcher's recency (a shared value), the moved row takes a free integer between its new neighbours instead, and with none free the move is not offered.
+- The group menu puts a row, or an unranked directory, at the end of a group: last rank + 10, the highest free integer when that would leave the group, or the group's first value when it is empty.
+- The rules are pure (`src/components/settings/orderPriorityMoves.ts`): every action returns its `{ path, priority }` writes, and an empty list disables the control. Covered by hand-written cases plus seeded generated-layout properties.
+- Writes go to the file that already holds the key, else `.mulmoterminal.local.json`: `PUT /api/dir-config` gains an optional `newKeysTo: "local"`; the per-directory form is unchanged. A swap is two PUTs; if the second is refused the first is written back and the section shows an error.
+- Controls stay disabled until every directory has been read, and again while one is re-read after a write (`useDirFieldState`, a new opt-in on `useDirField`); a failed read names the directory and offers a retry.
+- Strings for English, Japanese, Korean, Simplified and Traditional Chinese. The ordering guide (both languages), README and the `mulmoterminal-dirs` skill document the section.
+
+## mulmoterminal@15.0.2 — 2026-11-29
+
+> **Setup guide:** [15.0.2 — The chat view's Stop, and two display fixes](https://receptron.github.io/mulmoterminal/guide/en/v15.0.2.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.0.2.html))
+
+The five suspected defects from the #3610 review, each checked before fixing (#3631). Three were real and are fixed; one is real and declined; one was not real.
+
+### Stop is typed by the host, and no host Ctrl-C lands in Claude Code's exit window (#3633)
+
+- The chat's Stop went over the browser's terminal WebSocket; on a closed socket `insertText` only reported a dropped input in the terminal the chat covers, while the chat marked the turn stopped. Stop is now `POST /api/terminal/:sessionId/chat-interrupt` (`chatInterruptPath`), handled by `interruptChatSession` in `session-input.ts`: Escape, then after `CLEAR_BOX_AFTER_MS` a Ctrl-C (Claude only), in the same per-session queue as the chat's sends (`queueOnSession`, extracted unchanged). `ChatView`'s `interrupt` prop returns `Promise<boolean>`; sends and a second Stop wait while it is out, and a failed or refused Stop keeps "Working…" and says so. The browser-side Ctrl-C and `STOP_SETTLE_MS` are gone. The route is listed as never forwarded to a remote.
+- Claude Code (read from the 2.1.332 bundle, not observed) clears the box on every Ctrl-C at the prompt and arms an 800 ms window in which a second one exits, whether or not the box had text; typing does not disarm it. A Stop on a turn that had just ended armed it, and the next chat send's clearing Ctrl-C could exit Claude. `ctrl-c-exit-window.ts` holds the predicate; `write-to-session.ts` records the last Ctrl-C per session from browser keys and host writes (not a `\x03` inside a bracketed paste); the chat's and the phone's clears go through `hostMayClearBox`, and Stop's own Ctrl-C also skips inside the window.
+- Not a defect: an interrupted turn keeps being read every 1.5 s, which is how a prompt typed in the terminal after an interrupt is found (now pinned by a spec); the claim that a later row brings "Working…" back did not hold across 139 real interruptions.
+
+### The newest reply stays in view; tool blocks keep their open state (#3632)
+
+- Opening the question pane (or a notice, or resizing the message box) shrank the scroller without re-sticking it, hiding the newest reply. A `ResizeObserver` re-sticks to the bottom when the reader was at the bottom (`chatScroll.ts`).
+- Tool toggles and the turn `v-for` were keyed by turn index, so evicting old turns moved the open state to other blocks. Keys now come from each turn's start time and first row (`chatTurnKeys.ts`); on agents whose turns carry no time (grok, cursor), two turns opening with the same prompt can still trade keys.
+- Declined: two tabs on one cell. A pty has one socket, so a dialog opening after the older tab's chat is up is not surfaced there (a send is still refused by the host). Fixing it needs a per-viewer attention model against the one-socket design.
+
+### Not a defect: an enlarged chat cell's attention
+
+Push fires per Stop regardless of `active` by design, and the sound fires once per Stop whether or not the pane is viewed; the brief unread mark is cleared once the chat has shown the reply, as #3610 intends.
+
+## mulmoterminal@15.0.1 — 2026-11-29
+
+> **Setup guide:** [15.0.1 — Fixes to the chat view](https://receptron.github.io/mulmoterminal/guide/en/v15.0.1.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.0.1.html))
+
+Four defects in the chat view (#3610) found in review, #3626.
+
+The 14.0.0 and 15.0.0 setup guides gain screenshots of the tab row and the chat view, in both languages (#3629).
+
+### A dialog over an unread mark reaches the chat; the box clear survives idle_prompt (#3628)
+
+- A `Stop` on a cell that is not active leaves `waiting` (the unread mark), and the next `UserPromptSubmit` keeps it. A following `Notification` asked for `waiting: true`, which `nextActivity` treated as unchanged and dropped, so `event` never became `Notification`: the session read `done`, `chatStatusOf` turned that into `working`, and the chat showed "Working…" with no dialog. A Notification that may hold a dialog is now its own effect (`{ kind: "dialog" }`, `dialogEffect` in `activity-flag.ts`), applied by the lifecycle's `raiseDialog`: `nextDialogActivity` (`activity-transition.ts`) writes `waiting: true` under the `Notification` label even over an unread mark, and does nothing only when the session already reads blocked. The covered view frame (`applyViewFrame`) calls it too. The hook route and the codex rollout tail apply effects through one applier, `apply-activity-effects.ts`. `idle_prompt` stays a plain `waiting` raise, so an unread "done" cell does not turn "blocked" after a minute; no new attention sound (the beep needs `waiting` to rise or `working` to drop); push is unchanged.
+- The clear gate before a chat send (`session-input.ts`) required `lastHookEvent === "Stop"`; after about 60 s Claude's `idle_prompt` Notification replaced it, and a draft left in the terminal's box was sent joined to the chat message. The rule is now `inputBoxFreeAfter` (`server/session/input-box-free.ts`), accepting `Stop` and `IDLE_PROMPT_EVENT`.
+
+### A message sent mid-turn stays; the message box takes focus only when asked (#3627)
+
+- Claude writes a mid-turn prompt as `queue-operation` / `attachment` records with no `message`, so the transcript fold shows nothing for it, and the chat's single `pending` echo was dropped on the next transcript change. The echo is now a list (`chatPending.ts`): an entry is retired by a new user row with its text, counted against the matching rows that existed at send time (so earlier identical words and repeated sends retire one row at a time), by the turn ending, by Stop or by a session change; a read that started before the send cannot retire it. Drawing the queued records as bubbles was left out: it is a server fold change the phone also reads, and the same records carry subagent hand-backs.
+- `ChatView`'s `onMounted` focused the message box, so un-zooming or reloading with several chats put focus in whichever mounted last. A `focusOnMount` prop (`chatFocus.ts`) focuses only the enlarged cell or a mount caused by the user's own toggle (`setChatMode(true)` raises a one-tick flag).
+
+## mulmoterminal@15.0.0 — 2026-11-29
+
+> **Setup guide:** [15.0.0 — A chat view over a Claude cell](https://receptron.github.io/mulmoterminal/guide/en/v15.0.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.0.0.html))
+
+### A chat view over a Claude cell's terminal (#3610)
+
+A chat button on a Claude cell's header (row 2, left of `+`) draws the same session as a chat over the terminal (`src/components/ChatView.vue`): the conversation above, read from `/api/transcript/view` and followed while a turn runs, and a message box below (Enter sends, Shift+Enter adds a line, an IME's confirming Enter does not send). The terminal stays mounted and connected underneath; **Terminal** puts it back, and the choice and the draft are kept per cell. The host types a message (`POST /api/terminal/:id/chat`) and checks for a pending dialog right before the paste and again before the Enter, refusing with 409 `dialog-open` so the text stays in the box; for that reason the chat is offered on this machine's Claude cells only and the route is never forwarded to a remote host. **Stop** sends Escape without focusing the terminal, then one Ctrl-C to empty Claude's input box, ordered against a following send; an interrupted turn fires no hook, so the view remembers the press until the next send. An AskUserQuestion is answered with an embedded `QuestionPane` through `/api/question/:id?surface=chat`, whatever `questionPaneEnabled` says; any other dialog is announced with **Open terminal**. A terminal covered by the chat reports itself as not viewed (`Terminal.vue`'s `covered` prop), so a permission prompt in an enlarged cell still surfaces. `unknown` transcript rows are not drawn in the chat. Tips in five languages, README and `features.md` (en/ja). Server parts need a server restart.
+
+### A per-remote token on a port of its own (#3622)
+
+Closes #3620, part of #3506, inactive unless configured. With `~/.mulmoterminal/remote-token` and `gatewayPort` in `config.json`, a remote opens `127.0.0.1:<gatewayPort>` (`server/backends/hostGateway/tokenPort.ts`), a gate in front of the usual port: every request, terminal upgrade and `/ws/pubsub` handshake needs `x-mulmoterminal-token`, compared in constant time, and is replayed without it to the usual port; anything else gets a 401. The usual port stays tokenless because the remote's own hooks, MCP bridges and skills reach it over the same loopback address. One setting without the other is a startup warning and no port; a server bound beyond loopback refuses to open it. `mulmoterminal remote-token [--new]` writes the token (mode 600) and prints the config lines. On the Mac, `remoteHosts` entries take `token`, sent on all five connections to a remote (a browser-supplied header of that name is dropped); a 401 from the probe is a new host state, `token-refused`, explained in the launch panel in five languages. The token is never sent to the browser or logged.
+
+## mulmoterminal@14.0.0 — 2026-11-29
+
+> **Setup guide:** [14.0.0 — The screen tabs without a Grid tab, and a reorganized guide](https://receptron.github.io/mulmoterminal/guide/en/v14.0.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v14.0.0.html))
+
+### The screen tabs no longer start with a Grid tab (#3621)
+
+Closes #3619, from user feedback. The strip under the toolbar (#3578, #3600) began with a terminals button that duplicated the toolbar's **Grid view** button (highlighted while the grid is in front) and the `screen-toggle` key, and read as if the grid were one of the screens. `ScreenTabs.vue` drops it and separates tabs with a right border; `showTerminals` in `useScreenTabs.ts` is no longer exported, since only closing the last tab uses it. `features.md` (en/ja) says the grid has no tab.
+
+### Remote cells draw collection and accounting cards from their host, read only (#3602)
+
+Part of #3506, inactive unless remote hosts are configured. The gateway forwards `GET /api/collections/:slug/detail` (carrying only `project`, `:slug` one safe segment) and `POST /api/accounting` limited to the read actions (`getBooks`, `getAccounts`, `getJournalEntries`, `getOpeningBalances`, `getReport`, `getTimeSeries`); a route can now name which body field `bodyKinds` reads (`bodyKindField`). On a remote cell the collection card reads `fetchCollectionDetail` on the host in the project the host stamped on the card and declines writes, lists, views, chat launches, pins and navigation, and `reconcileShortcuts` is a no-op so this machine's pins are never compared against the host's collections. `withAccountingHost` gives the accounting View a host whose `apiCall` goes through `/remote/<id>/`. Both registry entries set `onRemote: drawnAsIs`. `@mulmoclaude/collection-plugin` 7.2.0, `@mulmoclaude/accounting-plugin` 6.1.0 and `@mulmoclaude/core` ^7.3.1. The route census walks routers a package mounts itself.
+
+### The guide, reorganized and reread (#3604, #3606, #3608, #3609, #3612, #3614, #3615, #3616, #3617, #3618)
+
+- The side menu groups each language's pages into Essentials, Terminals and agents, Settings, Extensions, Comparisons and ChangeLog: category pages with `has_children`, every page reparented with `grand_parent`, numbered within its category (#3608, closes #3607). `test/docs/guide-nav.spec.ts` pins each language's categories and their order, a numeric `nav_order` on every page and no two pages sharing a place in a category (#3608, #3609). `CLAUDE.md` says a release page goes under ChangeLog, and its `nav_order` command extracts the number before sorting.
+- A page of its own for cell order: the three orders by their menu labels, the attention ranking, ranking a project in Settings or with `orderPriority`, launcher chips, worktrees at rank + 1, troubleshooting (#3604, closes #3603).
+- The feature list is grouped by area with sub-headings and carries no release versions; its spec refuses any `vX.Y.Z` on the page, and the `mulmoterminal-help` skill answers "since version X" from the ChangeLog (#3606, closes #3605).
+- Token rotation is no longer called beta (page, index, feature list, README, the `mulmoterminal-model` skill), sits under Essentials, and is titled for the reader (#3612, closes #3611). `accounts` stays beta.
+- Every living page was reread against the app, one PR per category (#3613): wrong facts fixed (among them what the app adds under `~/.claude/`, what goes through our server, the More features menu, the default cell order, GUI tools in a project cell, chips replacing rather than merging, Models and backends not being read-only, hand edits taking effect with **Reload config file**), Japanese pages given the labels the Japanese UI shows, repeated explanations replaced by links, and release-history asides, PR numbers and internal names removed (#3614, #3615, #3616, #3617, #3618). Dated release pages are unchanged.
+
 ## mulmoterminal@13.12.0 — 2026-11-28
 
 > **Setup guide:** [13.12.0 — A tab for each collection and feed you open](https://receptron.github.io/mulmoterminal/guide/en/v13.12.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v13.12.0.html))

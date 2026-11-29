@@ -1161,7 +1161,7 @@ The Settings modal (the gear button) persists per-user UI choices to `~/.mulmote
 | `launchers`  | `{ label, command }` entries offered in a grid cell's launcher besides the agents — any interactive command. A plain shell needs no entry: the Agent Picker's **Shell** option opens `$SHELL` unconfigured. |
 | `customAgents` | `{ id, label, agent, command }` entries offered in the **Agent Picker** — your own way of starting Claude Code (`ollama launch claude --model … --`, a wrapper script). Unlike a launcher, Claude Code's own argv is **appended** to `command`, so the cell is a real session: resume, cost, context, GUI tools. `agent` says which agent's arguments to append and is required (`"claude"` is the only value today); `command` must stop taking arguments where Claude Code's begin — hence the trailing `--` above. Up to 8. |
 | `accounts` | **Beta** ([setup guide](docs/guide/en/accounts.md)). `{ id, label, agent, home }` entries — a second login for Claude Code (`agent: "claude"`) or Codex (`"codex"`), kept in its own config directory `home` (absolute or `~/…`). Picked per cell in the launch form's **ACCOUNT** select (the cell's header then names it); a session started on one runs with `CLAUDE_CONFIG_DIR` / `CODEX_HOME` set to it, and is bound to that account for good: resume, cost, titles and history are read from there, session lists show every account's rows, and the toolbar shows each account's 5h / 7d usage beside the default's. An account pointed at `~/.claude` / `~/.codex` itself is treated as the default login: no variable, no gauge of its own. A cell with no account gets no such variable added (whatever MulmoTerminal's own environment carries is inherited as before), so configuring none changes nothing. Up to 8. |
-| `tokenRotation` | **Beta** ([setup guide](docs/guide/en/token-rotation.md)). `{ enabled, includeDefaultLogin, tokens: [{ id, label, email?, keychain \| file }] }` — several Claude subscriptions behind the one `~/.claude`. Each new plain Claude process starts on the subscription whose 7-day window has the most room per hour until its reset; a session whose subscription is at 98% moves to another at the end of its turn, and one that hits its limit moves at once — the cell reconnects and resumes the same conversation. A token is named by where it is kept (a keychain item, or a `chmod 600` file), never written here. Provider, custom-agent and account cells are never rotated. Up to 8. |
+| `tokenRotation` | [Setup guide](docs/guide/en/token-rotation.md). `{ enabled, includeDefaultLogin, tokens: [{ id, label, email?, keychain \| file }] }` — several Claude subscriptions behind the one `~/.claude`. Each new plain Claude process starts on the subscription whose 7-day window has the most room per hour until its reset; a session whose subscription is at 98% moves to another at the end of its turn, and one that hits its limit moves at once — the cell reconnects and resumes the same conversation. A token is named by where it is kept (a keychain item, or a `chmod 600` file), never written here. Provider, custom-agent and account cells are never rotated. Up to 8. |
 | `quickCommands` | `{ label, text, agents? }` phrases the **phone** offers as chips on a session's terminal view. Tapping one puts `text` in the input box; it is not sent until you press send. `agents` scopes a chip to session kinds — any of `SESSION_AGENTS` (`"claude"`, `"codex"`, `"antigravity"`, `"grok"`, `"muse"`, `"copilot"`, `"cursor"`, `"shell"`); omit it to offer the chip everywhere. Empty by default. |
 | `userMcpServers` | `{ id, url }` HTTP MCP servers merged into the `--mcp-config` of the **Claude** sessions that carry the full GUI MCP (codex is handed the GUI server alone, `codexGuiMcpServers`) — a cell whose working directory is the **workspace**, and a session the server starts itself (the phone, a scheduled task) unless it asks for a grid cell's shape, as an issue's seed session does (`issueSpawnOptions`). A cell in a project directory does not get this merge; the MCP config the user wrote is read either way. Takes effect on the next session. |
 | `buttons`    | Header action buttons — see [Header buttons](#header-buttons). Omit to keep the defaults; set to replace them. |
@@ -1400,7 +1400,7 @@ Settings → Directory settings names both files and lists which keys the local 
 | `theme`      | xterm palette for terminals in this directory (one of the built-in theme ids). |
 | `colors`     | Per-key xterm palette overrides applied on top of `theme` (or the app theme when `theme` is unset). Keys are xterm `ITheme` names (`background`, `foreground`, `cursor`, `selectionBackground`, the 16 ANSI colors, …); values are hex (`#rgb` / `#rrggbb` / `#rrggbbaa`). Unknown keys / bad values are dropped. |
 | `fontSize`   | Terminal font size in px for this directory (8–32), overriding the Settings value. A size outside the range is clamped; a non-number is ignored. Changing it re-fits the terminal, so the PTY learns the new width — unlike browser zoom, which leaves the two disagreeing. |
-| `orderPriority` | This directory's rank in the grid's **priority** ordering — the third mode on the toolbar's ordering button, next to auto (attention-first) and manual (the move buttons). Any integer, **lowest first**; negatives are allowed. Directories that set nothing sort last, keeping their existing order, so adding the key to one project doesn't shuffle the rest. The grid reads it in **priority** mode only; the launcher's directory chips sort by it, so a project sits in the same place on both. The one exception is the **workspace** chip, which always leads the launcher's row regardless of any rank — it is not one of the directories being ranked against each other, and it is the one place a claude or codex session reaches every GUI tool without registering anything (agy, grok and muse get what the directory registered wherever they run — see [MCP server ids](#mcp-server-ids-why-a-workspace-cell-and-a-project-cell-disagree)). |
+| `orderPriority` | This directory's rank in the grid's **priority** ordering — the third mode on the toolbar's ordering button, next to auto (attention-first) and manual (the move buttons). Any integer, **lowest first**; negatives are allowed. Directories that set nothing sort last, keeping their existing order, so adding the key to one project doesn't shuffle the rest. The grid reads it in **priority** mode only; the launcher's directory chips sort by it, so a project sits in the same place on both. Settings → **Sort order** lists the launcher's directories with their ranks, grouped by the thousand, and reorders them in place, never renumbering: the arrows swap two neighbours inside a group (two that share a rank get the free number beside them instead, and no arrow is offered when there is none), and moving to another group appends at its last rank + 10, or at the highest free rank above its last one when +10 would leave the group (and not at all when there is none). The workspace chip, pinned first by the launcher, is not listed. The one exception is the **workspace** chip, which always leads the launcher's row regardless of any rank — it is not one of the directories being ranked against each other, and it is the one place a claude or codex session reaches every GUI tool without registering anything (agy, grok and muse get what the directory registered wherever they run — see [MCP server ids](#mcp-server-ids-why-a-workspace-cell-and-a-project-cell-disagree)). |
 | `fontFamily` | CSS font-family stack for this directory's terminals, overriding the global `fontFamily`. Use the names as your OS lists them (`"'Cica', 'MS Gothic', monospace"`). An unusable stack is ignored whole rather than half-applied; `monospace` is appended if you name no generic family. Prefer fonts whose fullwidth glyphs are exactly twice the Latin width, or box-drawing frames tear. |
 | `sound`      | Attention sound for this directory's sessions, a path **relative to the directory** (served at `GET /api/dir-sound`). The fallback for every kind. |
 | `sounds`     | Per-kind override of `sound`: `{ "command-failed": "preset:gong" }`. Each value is a `preset:<id>` or a directory-relative path, under the same confinement. |
@@ -2290,6 +2290,41 @@ narrow and tall for one record you are discussing — and each position keeps it
   - A **snapshot**, not a live tail — the terminal beside it is the live view — and the header's
     reload fetches the newest turns again. Claude, Codex, Cursor, Copilot, Grok and Antigravity; an agent whose
     conversation no reader here can read yet says so rather than showing an empty pane.
+- **Chat view** — the chat button on a **Claude** cell's header shows that session as a **chat
+  drawn over the terminal**: the conversation above, a message box below. It is the same
+  session, not a second one — the terminal stays connected underneath, and the header's
+  **Terminal** button puts it back with the same exchange on its screen. Remembered per cell.
+  - **Claude only.** The chat covers the terminal, so a dialog there cannot be seen, and what
+    keeps a message from being typed into it is the agent reporting that it is stuck on one.
+    Claude does, in every session. Codex does only where its permission hook is on (not on
+    Windows, not for a session started with a prompt); Cursor, Copilot, Antigravity, Grok and
+    Muse do not. They keep the terminal ([capability matrix](docs/agent-capability-matrix.md)).
+  - **It follows the turn.** Unlike the Conversation pane it re-reads the transcript while a
+    turn runs (about every 1.5 s) and right after you send, and not at all while the session
+    is idle. A reply appears as the agent writes each message, not character by character.
+  - **Enter sends, Shift+Enter adds a line.** The Enter that confirms an IME conversion is not
+    a send. A message with a line break arrives as one message (up to 20,000 characters).
+  - **The host types the message, not the browser** (`POST /api/terminal/:id/chat`), and
+    refuses it when the session is waiting on a dialog — checked right before the text and
+    again right before the Enter. A message typed into a dialog picks one of its options, and
+    only the host can look at the moment of the write. A refused message stays in the box.
+    This is also why the chat is offered on **this machine's cells only**, not a remote host's.
+  - **Stop** appears while a turn runs. It sends Escape and then Ctrl-C — the second to empty
+    the agent's own input box, where Claude Code puts an interrupted prompt back and the chat
+    cannot show it. The view then shows the turn as stopped **without confirming that it
+    stopped**; the terminal is where to check.
+  - **Going to the terminal and back keeps what you were writing** in the chat. Text left
+    unsent in the *terminal's* own input box is discarded when you send from the chat, once
+    Claude has finished a turn — otherwise it would be submitted in front of your message.
+  - **An AskUserQuestion is answered with buttons**, above the message box, whether or not
+    `questionPaneEnabled` is on: that setting is about a pane beside a terminal you can see,
+    and under the chat the dialog is on a screen you cannot. Anything
+    else the session waits on — a permission prompt, a plan approval, a login — exists only as
+    a screen, so the view says so and offers the terminal. **Sending is paused meanwhile**.
+  - **The terminal underneath counts as not viewed**, so a permission prompt marks the cell as
+    waiting on you even while it is enlarged. A finished turn in the enlarged cell is marked
+    read, since its reply is in the chat in front of you.
+  - It shows the **newest page** of the conversation; for older turns, use the Conversation pane.
 - **Notifications** (🔔) — a toolbar bell with an unread badge and a dropdown of active
   notifications; click a row to jump to its session.
 - **Star MulmoTerminal** — a star button in the grid toolbar that stars the project on GitHub
@@ -2575,7 +2610,7 @@ From a shell: `mulmoterminal room read <room>` · `room post <room> <text…> [-
 | -------- | ------- |
 | `GET\|POST /api/config` | User UI config (`cwdPresets`, `soundFile`, `soundKinds`, `sounds`, `prRepos`, `launchers`, `quickCommands`, `userMcpServers`, `providers`). |
 | `GET /api/sound?kind=` · `/api/dir-sound?cwd=&kind=` · `/api/sound-preset/:id` · `/api/dir-config?cwd=` | Custom / per-directory / preset attention sound + per-dir config. `kind` selects a config entry, never a path. |
-| `PUT /api/dir-config` | The Settings form's save: `{ cwd, set: { key: value }, unset: [key] }` for the keys the form edits (`common/dirConfigForm.ts`), each validated like the Files pane's editor. Other keys and their order are kept; a file that isn't a JSON object answers 422 and is not written. Answers with the new `dir-config-detail`. |
+| `PUT /api/dir-config` | The Settings form's save: `{ cwd, set: { key: value }, unset: [key] }` for the keys the form edits (`common/dirConfigForm.ts`), each validated like the Files pane's editor. A key goes to whichever file already holds it; one neither holds goes to `.mulmoterminal.json`, or to `.mulmoterminal.local.json` when the body says `newKeysTo: "local"` (Settings → **Sort order** does). Other keys and their order are kept; a file that isn't a JSON object answers 422 and is not written. Answers with the new `dir-config-detail`. |
 | `GET /api/dir-config-detail?cwd=` | The same per-dir config, **plus** the settings a running terminal doesn't need (`provider`, `model`, `skills`, `addDirs`, header button/chip **labels**), **plus** which keys the file set and how each fared (applied / dropped in validation / not a setting at all). Read-only; backs the Settings modal's **Directory settings** preview. Unlike the other `?cwd=` routes this one does **not** fall back to the default workspace — it reports on the directory it was asked about, so a path that no longer exists comes back as `exists:false`. Sound paths and button commands stay server-side. |
 | `GET /api/launch-options` | The Anthropic-compatible backends this server can reach, each with its models and — when it can't — the reason. Reports the **name** of the env var a key is read from, never the key. |
 | `GET /api/update-status` | What is running and whether anything newer exists: `install` (`npm` / `git`), `version`, `commit` (a checkout's short HEAD sha), `latest` (npm, only when newer) and the one-line `notice`. Backs the header's **Update** badge and the Settings version line. Served from memory, recomputed at startup and every 3 hours — a long-running server started with `npx mulmoterminal@latest` is current when it starts, so only a later check can tell it a release shipped. `ready` is false until the first check lands. |
@@ -2850,7 +2885,9 @@ preference:
 
 1. the **session note** the user wrote (see below),
 2. else the name the user gave with `/rename` (the latest `custom-title` record; an
-   empty one clears it),
+   empty one clears it). An Antigravity cell's comes from agy's own
+   `annotations/<conversationId>.pbtxt` instead, which agy also fills with a title of its own
+   after the first reply — the two cannot be told apart, so either is shown,
 3. else a live **AI title** the server generated for the session this run (see below),
 4. else the latest `ai-title` record's `aiTitle` (e.g. written by MulmoClaude),
 5. else the latest `last-prompt` record's `lastPrompt`,

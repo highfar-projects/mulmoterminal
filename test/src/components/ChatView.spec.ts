@@ -1,0 +1,370 @@
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { flushPromises } from "@vue/test-utils";
+import { turn, page, answers, stubFetch, mountChat, restoreChatMocks, useChatClock } from "./chatViewHarness";
+
+// The chat view: a cell's session as a conversation with an input box. What is worth pinning is the
+// part a person would feel — a message is sent once and only when meant, and the view follows a
+// running turn without moving a reader. What it does when the session is waiting on a dialog is in
+// ChatViewDialogs.spec.ts.
+
+beforeEach(useChatClock);
+afterEach(restoreChatMocks);
+
+describe("ChatView", () => {
+  it("sends on Enter, keeps a new line on Shift+Enter, and leaves an IME's Enter alone", async () => {
+    stubFetch(() => page([]));
+    const send = vi.fn(async () => "sent" as const);
+    const w = mountChat({ send });
+    await flushPromises();
+    const input = w.get('[data-testid="chat-input"]');
+    await input.setValue("こんにちは");
+    await input.trigger("keydown", { key: "Enter", isComposing: true });
+    await input.trigger("keydown", { key: "Enter", shiftKey: true });
+    expect(send).not.toHaveBeenCalled();
+    await input.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(send).toHaveBeenCalledExactlyOnceWith("こんにちは");
+    expect((input.element as HTMLTextAreaElement).value).toBe("");
+    expect(w.get('[data-testid="chat-pending"]').text()).toBe("こんにちは");
+    w.unmount();
+  });
+
+  it("does not send on the Enter Safari delivers after it has already ended the composition", async () => {
+    stubFetch(() => page([]));
+    const send = vi.fn(async () => "sent" as const);
+    const w = mountChat({ send });
+    await flushPromises();
+    const input = w.get('[data-testid="chat-input"]');
+    await input.setValue("こんにち");
+    // Safari's order: compositionend first, then the confirming keydown with isComposing false.
+    await input.trigger("compositionstart");
+    await input.trigger("compositionend");
+    await input.trigger("keydown", { key: "Enter", isComposing: false });
+    expect(send).not.toHaveBeenCalled();
+    w.unmount();
+  });
+
+  it("reports the conversation displayed only for a read that worked, and that began in the present state", async () => {
+    let fail = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => (fail ? Promise.reject(new Error("offline")) : Promise.resolve(answers(page([turn({ kind: "assistant", text: "reply" })]))))),
+    );
+    const w = mountChat({ status: "working" });
+    await flushPromises();
+    const shown = w.emitted("displayed")?.length ?? 0;
+    expect(shown).toBeGreaterThan(0);
+    // The read that would bring the final answer fails: nothing new was shown, so nothing is reported.
+    fail = true;
+    await w.setProps({ status: "done" });
+    await flushPromises();
+    expect(w.emitted("displayed")).toHaveLength(shown);
+    w.unmount();
+  });
+
+  it("does not report displayed for a read that was out across done, working and done again", async () => {
+    const out: ((payload: unknown) => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise((resolve) => out.push((payload) => resolve(answers(payload))))),
+    );
+    const w = mountChat({ status: "done" });
+    await flushPromises(); // the first read is out, started while `done`
+    await w.setProps({ status: "working" });
+    await w.setProps({ status: "done" }); // the same word, a different turn
+    out[0]?.(page([turn({ kind: "assistant", text: "the earlier reply" })]));
+    await flushPromises();
+    expect(w.emitted("displayed")).toBeUndefined();
+    w.unmount();
+  });
+
+  it("reads again when the cell becomes the one being looked at", async () => {
+    const fetched = stubFetch(() => page([turn({ kind: "assistant", text: "reply" })]));
+    const w = mountChat({ status: "done", attended: false });
+    await flushPromises();
+    const before = fetched.mock.calls.length;
+    await w.setProps({ attended: true });
+    await flushPromises();
+    expect(fetched.mock.calls.length).toBeGreaterThan(before);
+    w.unmount();
+  });
+
+  it("does not report an unreadable conversation as displayed", async () => {
+    stubFetch(() => page([], "too-large"));
+    const w = mountChat({ status: "done" });
+    await flushPromises();
+    expect(w.emitted("displayed")).toBeUndefined();
+    w.unmount();
+  });
+
+  // The turn fixture began at 2026-11-28T01:00Z; the press is placed either side of it.
+  const TURN_BEGAN = Date.parse("2026-11-28T01:00:00.000Z");
+  /** ChatView's FOLLOW_MS: how often a running turn is re-read. */
+  const FOLLOW_MS = 1500;
+
+  it("comes back still stopped when the cell remembers Stop was pressed on this turn", async () => {
+    stubFetch(() => page([turn({ kind: "user", text: "go" })]));
+    const w = mountChat({ status: "working", stoppedAt: TURN_BEGAN + 5000 });
+    await flushPromises();
+    expect(w.find('[data-testid="chat-working"]').exists()).toBe(false);
+    expect(w.find('[data-testid="chat-stop-btn"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("forgets the Stop when a newer turn has started, as one typed into the terminal does", async () => {
+    // Stop, go to the terminal, submit another prompt there, come back: the status never moved.
+    stubFetch(() => page([turn({ kind: "user", text: "typed in the terminal" }, { kind: "assistant", text: "new reply" })]));
+    const w = mountChat({ status: "working", stoppedAt: TURN_BEGAN - 5000 });
+    await flushPromises();
+    expect(w.find('[data-testid="chat-working"]').exists()).toBe(true);
+    expect(w.find('[data-testid="chat-stop-btn"]').exists()).toBe(true);
+    expect(w.emitted("update:stoppedAt")?.at(-1)).toEqual([null]);
+    w.unmount();
+  });
+
+  it("strips control bytes, so a pasted escape cannot end the paste early", async () => {
+    stubFetch(() => page([]));
+    const send = vi.fn(async () => "sent" as const);
+    const w = mountChat({ send });
+    await flushPromises();
+    await w.get('[data-testid="chat-input"]').setValue(`one${String.fromCharCode(27)}[201~\ntwo`);
+    await w.get('[data-testid="chat-send-btn"]').trigger("click");
+    await flushPromises();
+    expect(send).toHaveBeenCalledExactlyOnceWith("one[201~\ntwo");
+    w.unmount();
+  });
+
+  it("sends one at a time", async () => {
+    stubFetch(() => page([]));
+    const out: ((outcome: "sent") => void)[] = [];
+    const send = vi.fn(() => new Promise<"sent">((resolve) => out.push(resolve)));
+    const w = mountChat({ send });
+    await flushPromises();
+    const input = w.get('[data-testid="chat-input"]');
+    await input.setValue("once");
+    await input.trigger("keydown", { key: "Enter" });
+    await input.trigger("keydown", { key: "Enter" });
+    expect(send).toHaveBeenCalledTimes(1);
+    out[0]?.("sent");
+    await flushPromises();
+    expect((input.element as HTMLTextAreaElement).value).toBe("");
+    w.unmount();
+  });
+
+  it("keeps the draft and says so when the message could not be delivered", async () => {
+    stubFetch(() => page([]));
+    const w = mountChat({ send: async () => "failed" as const });
+    await flushPromises();
+    const input = w.get('[data-testid="chat-input"]');
+    await input.setValue("hello");
+    await input.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect((input.element as HTMLTextAreaElement).value).toBe("hello");
+    expect(w.find('[data-testid="chat-send-failed"]').exists()).toBe(true);
+    expect(w.find('[data-testid="chat-pending"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("follows a running turn, and drops the pending echo once the transcript has moved", async () => {
+    let turns: unknown[] = [];
+    const fetched = stubFetch(() => page(turns));
+    const w = mountChat({ status: "working" });
+    await flushPromises();
+    await w.get('[data-testid="chat-input"]').setValue("go");
+    await w.get('[data-testid="chat-send-btn"]').trigger("click");
+    await flushPromises();
+    expect(w.find('[data-testid="chat-pending"]').exists()).toBe(true);
+    turns = [turn({ kind: "user", text: "go" }, { kind: "assistant", text: "on it" })];
+    const before = fetched.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(1600);
+    await flushPromises();
+    expect(fetched.mock.calls.length).toBeGreaterThan(before);
+    expect(w.get('[data-testid="chat-assistant"]').text()).toContain("on it");
+    expect(w.find('[data-testid="chat-pending"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("does not poll a session that is idle", async () => {
+    const fetched = stubFetch(() => page([]));
+    const w = mountChat({ status: "idle" });
+    await flushPromises();
+    const before = fetched.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetched.mock.calls).toHaveLength(before);
+    w.unmount();
+  });
+
+  it("brings the keyboard back when the terminal underneath is focused", async () => {
+    stubFetch(() => page([]));
+    const w = mountChat();
+    await flushPromises();
+    // The terminal is the chat's sibling in the cell, so its input goes beside the mounted view.
+    const cell = w.element.parentElement as HTMLElement;
+    const xterm = document.createElement("textarea");
+    xterm.className = "xterm-helper-textarea";
+    const other = document.createElement("input");
+    cell.append(xterm, other);
+    const input = w.get('[data-testid="chat-input"]').element;
+    xterm.focus();
+    expect(document.activeElement).toBe(input);
+    // Only the terminal's own input is taken back: the cell's other controls keep the focus they are given.
+    other.focus();
+    expect(document.activeElement).toBe(other);
+    w.unmount();
+  });
+
+  it("reads an interrupted turn as stopped, though no hook ever says the turn ended", async () => {
+    stubFetch(() =>
+      page([turn({ kind: "user", text: "go" }, { kind: "assistant", text: "starting" }, { kind: "user", text: "[Request interrupted by user]" })]),
+    );
+    const w = mountChat({ status: "working" });
+    await flushPromises();
+    expect(w.find('[data-testid="chat-working"]').exists()).toBe(false);
+    expect(w.find('[data-testid="chat-stop-btn"]').exists()).toBe(false);
+    expect(w.get('[data-testid="chat-stopped"]').text()).toBe("Stopped");
+    expect(w.findAll('[data-testid="chat-user"]')).toHaveLength(1);
+    w.unmount();
+  });
+
+  it("stops showing a turn as running the moment Stop is pressed, and shows it again on the next send", async () => {
+    stubFetch(() => page([turn({ kind: "user", text: "go" })]));
+    const w = mountChat({ status: "working" });
+    await flushPromises();
+    expect(w.find('[data-testid="chat-working"]').exists()).toBe(true);
+    await w.get('[data-testid="chat-stop-btn"]').trigger("click");
+    await flushPromises();
+    expect(w.find('[data-testid="chat-working"]').exists()).toBe(false);
+    await w.get('[data-testid="chat-input"]').setValue("again");
+    await w.get('[data-testid="chat-send-btn"]').trigger("click");
+    await flushPromises();
+    expect(w.find('[data-testid="chat-working"]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  // After an interruption the status stays `working` (no hook says the turn ended), so the next
+  // prompt typed in the terminal moves nothing either. The reads that go on meanwhile are the only
+  // thing that finds that turn: stopping them while the view shows "stopped" would leave a running
+  // turn shown as stopped (#3631, item 3).
+  it("keeps reading after an interruption, which is how a turn typed in the terminal is found", async () => {
+    const interrupted = page([turn({ kind: "user", text: "go" }, { kind: "user", text: "[Request interrupted by user]" })]);
+    let current = interrupted;
+    stubFetch(() => current);
+    const w = mountChat({ status: "working" });
+    await flushPromises();
+    expect(w.find('[data-testid="chat-working"]').exists()).toBe(false);
+    const typed = { at: "2026-11-28T01:05:00.000Z", rows: [{ kind: "user", text: "typed in the terminal" }] };
+    current = page([turn({ kind: "user", text: "go" }, { kind: "user", text: "[Request interrupted by user]" }), typed]);
+    await vi.advanceTimersByTimeAsync(FOLLOW_MS);
+    expect(w.find('[data-testid="chat-working"]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it("reads the interruption record as it really arrives: an unknown row, with the prompt repeated", async () => {
+    stubFetch(() =>
+      page([turn({ kind: "user", text: "next" }, { kind: "unknown", text: "[Request interrupted by user]\n" }, { kind: "unknown", text: "next" })]),
+    );
+    const w = mountChat({ status: "idle" });
+    await flushPromises();
+    expect(w.get('[data-testid="chat-stopped"]').text()).toBe("Stopped");
+    expect(w.findAll('[data-testid="chat-user"]')).toHaveLength(1);
+    w.unmount();
+  });
+
+  it("says why there is nothing to show when the conversation cannot be read, rather than that nothing was said", async () => {
+    stubFetch(() => page([], "too-large"));
+    const w = mountChat();
+    await flushPromises();
+    expect(w.find('[data-testid="chat-unreadable"]').exists()).toBe(true);
+    expect(w.find('[data-testid="chat-empty"]').exists()).toBe(false);
+    await w.get('[data-testid="chat-unreadable-terminal-btn"]').trigger("click");
+    expect(w.emitted("terminal")).toHaveLength(1);
+    w.unmount();
+  });
+
+  it("does the same for an agent whose conversation no reader here can read", async () => {
+    stubFetch(() => page([], "not-supported"));
+    const w = mountChat();
+    await flushPromises();
+    expect(w.find('[data-testid="chat-unreadable-terminal-btn"]').exists()).toBe(true);
+    expect(w.find('[data-testid="chat-empty"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  // A Stop that never reached the host — it is down, restarting, or the session's terminal is gone —
+  // has stopped nothing, and the chat's sends would be typed into the turn still running.
+  it("keeps the turn running, and says so, when Stop did not reach the session", async () => {
+    stubFetch(() => page([turn({ kind: "user", text: "go" })]));
+    const w = mountChat({ status: "working", interrupt: async () => false });
+    await flushPromises();
+    await w.get('[data-testid="chat-stop-btn"]').trigger("click");
+    await flushPromises();
+    expect(w.find('[data-testid="chat-working"]').exists()).toBe(true);
+    expect(w.find('[data-testid="chat-stop-btn"]').exists()).toBe(true);
+    expect(w.find('[data-testid="chat-stop-failed"]').exists()).toBe(true);
+    expect(w.emitted("update:stoppedAt")).toBeUndefined();
+    w.unmount();
+  });
+
+  it("drops that notice once a later Stop gets through", async () => {
+    stubFetch(() => page([turn({ kind: "user", text: "go" })]));
+    let connected = false;
+    const w = mountChat({ status: "working", interrupt: async () => connected });
+    await flushPromises();
+    await w.get('[data-testid="chat-stop-btn"]').trigger("click");
+    await flushPromises();
+    connected = true;
+    await w.get('[data-testid="chat-stop-btn"]').trigger("click");
+    await flushPromises();
+    expect(w.find('[data-testid="chat-stop-failed"]').exists()).toBe(false);
+    expect(w.find('[data-testid="chat-working"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  // The host queues a send behind Stop only once Stop has reached it; a send that got there first
+  // would be typed ahead of Stop's Ctrl-C and emptied by it.
+  it("holds a send, and a second Stop, until the Stop has reached the host", async () => {
+    stubFetch(() => page([]));
+    const send = vi.fn(async () => "sent" as const);
+    let reached: (ok: boolean) => void = () => {};
+    const interrupt = vi.fn(() => new Promise<boolean>((resolve) => (reached = resolve)));
+    const w = mountChat({ status: "working", send, interrupt });
+    await flushPromises();
+    await w.get('[data-testid="chat-stop-btn"]').trigger("click");
+    await w.get('[data-testid="chat-stop-btn"]').trigger("click");
+    expect(interrupt).toHaveBeenCalledTimes(1);
+    const input = w.get('[data-testid="chat-input"]');
+    await input.setValue("next");
+    await input.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(send).not.toHaveBeenCalled();
+    reached(true);
+    await flushPromises();
+    await input.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(send).toHaveBeenCalledExactlyOnceWith("next");
+    w.unmount();
+  });
+
+  it("keeps the draft in the cell, so it outlives the view", async () => {
+    stubFetch(() => page([]));
+    const w = mountChat({ draft: "half written" });
+    await flushPromises();
+    const input = w.get('[data-testid="chat-input"]');
+    expect((input.element as HTMLTextAreaElement).value).toBe("half written");
+    await input.setValue("half written, and more");
+    expect(w.emitted("update:draft")?.at(-1)).toEqual(["half written, and more"]);
+    w.unmount();
+  });
+
+  it("interrupts from the Stop button, which is only there while a turn runs", async () => {
+    stubFetch(() => page([]));
+    const interrupt = vi.fn(async () => true);
+    const w = mountChat({ status: "working", interrupt });
+    await flushPromises();
+    await w.get('[data-testid="chat-stop-btn"]').trigger("click");
+    expect(interrupt).toHaveBeenCalledTimes(1);
+    await w.setProps({ status: "done" });
+    expect(w.find('[data-testid="chat-stop-btn"]').exists()).toBe(false);
+    w.unmount();
+  });
+});

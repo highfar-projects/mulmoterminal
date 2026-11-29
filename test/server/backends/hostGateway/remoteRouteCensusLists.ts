@@ -79,6 +79,10 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
   ],
   "It ends processes beyond the one cell that asked.": ["POST /api/processes/kill", "POST /api/tmux/cleanup-orphans", "POST /api/worktrees/cleanup/remove"],
   "It types into a terminal on behalf of an agent, with no person at the keyboard.": ["POST /api/terminal/:sessionId/reply"],
+  "The chat view is not offered on a remote cell, which keeps its terminal.": [
+    "POST /api/terminal/:sessionId/chat",
+    "POST /api/terminal/:sessionId/chat-interrupt",
+  ],
   "Only the Library asks it, and the Library lists this machine's own conversations.": ["GET /api/sessions/occupancy"],
   // Fork-only routes. Each acts on this server's own machine, and the UI offers none of them on a
   // remote cell (the launch-config menu and the devcontainer badge are local-cell only).
@@ -102,7 +106,7 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
 // decides into the table or into NEVER_FORWARDED, and a route added to the server must go into one
 // of those rather than here.
 // Lower it as the list shrinks; raising it is the visible edit that adding a route here takes.
-export const UNDECIDED_CEILING = 204;
+export const UNDECIDED_CEILING = 203;
 export const UNDECIDED: readonly string[] = [
   "DELETE /api/collections/:slug",
   "DELETE /api/collections/:slug/items/:itemId",
@@ -130,7 +134,6 @@ export const UNDECIDED: readonly string[] = [
   "GET /api/blueprints/runs/:id/spec",
   "GET /api/blueprints/runs/:id/targets",
   "GET /api/collection-projects",
-  "GET /api/collections/:slug/detail",
   "GET /api/collections/:slug/remote-view",
   "GET /api/collections/:slug/remote-view/:viewId/items",
   "GET /api/collections/:slug/self-containment",

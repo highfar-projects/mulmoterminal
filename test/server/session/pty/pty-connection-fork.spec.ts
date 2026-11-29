@@ -33,6 +33,7 @@ function setup(terminalModes: readonly number[] = []) {
     cancelReap: () => undefined,
     reap: () => undefined,
     setWaiting: () => undefined,
+    raiseDialog: () => undefined,
     armReapForDetached: () => undefined,
     terminalModesOf: (id) => {
       calls.push(`terminalModes:${id}`);

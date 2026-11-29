@@ -1,8 +1,9 @@
 ---
 title: Windows と WSL2 を 1 つの窓で — スタートメニューのランチャー
 layout: default
-parent: 日本語
-nav_order: 22.5
+parent: ターミナル周り
+grand_parent: 日本語
+nav_order: 10
 description: Windows 用ランチャーを入れる（GitHub から直接、またはダウンロードしてから）。MulmoTerminal を Windows・WSL2・その両方で動かし、両方のセルを 1 つの窓で開く。2 つのサーバーのつながり方も説明します。
 ---
 
