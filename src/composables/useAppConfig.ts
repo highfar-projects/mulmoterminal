@@ -1,6 +1,6 @@
 import { sanitizeTokenRotation, TOKEN_ROTATION_OFF, type TokenRotation } from "../../common/tokenRotation";
 import { computed, getCurrentScope, onScopeDispose, ref, type Ref } from "vue";
-import { presetLabel, type CwdPreset } from "../components/presets";
+import { presetLabel, rankedLaunchPaths, type CwdPreset } from "../components/presets";
 import { isManagedWorktreePath, worktreeLabel } from "../../common/worktreePath";
 import { windowTitleFor } from "../../common/windowTitle";
 import type { Launcher } from "../components/launchers";
@@ -923,6 +923,8 @@ export function useAppConfig() {
     home,
     presets,
     savedPresets: computed(() => savedPresets.value),
+    // What the Settings modal lists: every saved directory, and the launcher chips it can rank.
+    settingsDirs: computed(() => ({ presets: savedPresets.value, ranked: rankedLaunchPaths(presets.value, defaultCwd.value) })),
     configUnavailable,
     prRepos,
     gitlabHosts,

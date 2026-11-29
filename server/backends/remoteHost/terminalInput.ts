@@ -35,6 +35,28 @@ const CONTROL_BYTES_RE = /[\u0000-\u001F\u007F-\u009F]+/g;
 // gets that from submittableLine, AFTER this emptiness decision — never by trimming less (#1142).
 export const sanitizeTerminalInput = (text: string): string => text.replace(CONTROL_BYTES_RE, " ").replace(/\s+/g, " ").trim();
 
+// The control bytes a multi-line message may NOT carry: everything in C0/C1 except the tab. A line
+// break is not in a line by the time this is applied, and a tab is text inside a bracketed paste.
+// eslint-disable-next-line no-control-regex -- intentional: match terminal control bytes (C0/C1) to strip them
+const LINE_CONTROL_BYTES_RE = /[\u0000-\u0008\u000A-\u001F\u007F-\u009F]/g;
+
+/** For a message that means its line breaks AND its spaces (the chat view's): pasted code, a table,
+ *  a quoted string with two spaces in it. Control bytes are removed, so nothing can end the paste
+ *  early or press a key; printable whitespace is left exactly as typed, since collapsing it changes
+ *  what was said — indentation is structure, and the chat would show the original while the agent
+ *  received something else. The breaks travel inside the bracketed paste, where the TUI reads them
+ *  as text rather than as Enter.
+ *
+ *  Blank lines at either end are dropped, and a message with nothing printable in it is "": the
+ *  caller rejects that rather than submit an empty turn. */
+export const sanitizeTerminalLines = (text: string): string => {
+  const lines = text.split(/\r\n|\r|\n/).map((line) => line.replace(LINE_CONTROL_BYTES_RE, ""));
+  const printable = (line: string): boolean => line.trim() !== "";
+  const first = lines.findIndex(printable);
+  if (first === -1) return "";
+  return lines.slice(first, lines.findLastIndex(printable) + 1).join("\n");
+};
+
 export const PASTE_START = "\x1b[200~";
 export const PASTE_END = "\x1b[201~";
 
@@ -87,6 +109,11 @@ export interface TerminalInputDeps {
   sessionAgent?: (sessionId: string) => SessionAgent | undefined;
   // Injected so tests don't wait on real time.
   scheduleSubmit?: (submit: () => void) => void;
+  // The per-session chains (see createTerminalInputSender), when another sender shares them. Two
+  // senders with a chain map each do not wait on one another, so their sends to one session can
+  // interleave as paste, paste, Enter, Enter. Senders that write to the same terminals pass the
+  // same map.
+  chains?: Map<string, Promise<void>>;
 }
 
 const defaultSchedule = (submit: () => void): void => {
@@ -140,6 +167,8 @@ export interface SendOptions {
    *  the input box unsubmitted. The board's reply passes "a question dialog is open" (#3185), since a
    *  dialog can open between a check made earlier and the write. */
   blocked?: () => Promise<boolean>;
+  /** Keep the text's line breaks (sanitizeTerminalLines) instead of folding it to one line. */
+  multiline?: boolean;
 }
 
 // typeAndSubmit with the `blocked` check at both writes. A separate function so a send without the
@@ -170,16 +199,38 @@ const guardedTypeAndSubmit = async (deps: TerminalInputDeps, sessionId: string, 
 // call's own response, so a slow or dropped response (not a dropped send) reads as "did that even
 // go through?" — and resending types it again, landing wherever the session has moved on to since,
 // including into a turn that has nothing to do with it. Reported after exactly this: a command
-// with no visible confirmation, resent, landing mid-turn on an unrelated response.
+// with no visible confirmation, resent, landing mid-turn on an unrelated response. (Fork-only.)
+
+/** Run `step` after everything already queued for this session, resolving or rejecting with it.
+ *  Anything else that writes to the same terminals in order (the chat's Stop) queues here too. */
+export function queueOnSession<T>(chains: Map<string, Promise<void>>, sessionId: string, step: () => Promise<T>): Promise<T> {
+  // A failed step must not poison the chain for the next one, so the stored link
+  // swallows the error; the caller still sees it through `run`.
+  const previous = chains.get(sessionId) ?? Promise.resolve();
+  const run = previous.then(step);
+  const link = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  chains.set(sessionId, link);
+  // Drop the entry once it is the last one, so sessions don't accumulate forever.
+  void link.then(() => {
+    if (chains.get(sessionId) === link) {
+      chains.delete(sessionId);
+    }
+  });
+  return run;
+}
+
 export const createTerminalInputSender = (deps: TerminalInputDeps) => {
-  const chains = new Map<string, Promise<void>>();
+  const chains = deps.chains ?? new Map<string, Promise<void>>();
   // The last text actually DISPATCHED per session, and when. Not "requested" — a send that never
   // reached typeAndSubmit (no live PTY) is a failure the caller already saw, and a retry of it is
   // a retry, not a duplicate; the entry is dropped again if that dispatch goes on to fail.
   const lastSent = new Map<string, { text: string; at: number }>();
 
   return async (sessionId: string, text: string, options: SendOptions = {}): Promise<{ sent: boolean; duplicate?: boolean }> => {
-    const safe = sanitizeTerminalInput(text);
+    const safe = options.multiline ? sanitizeTerminalLines(text) : sanitizeTerminalInput(text);
     if (!safe) {
       throw new Error("text is required");
     }
@@ -188,27 +239,17 @@ export const createTerminalInputSender = (deps: TerminalInputDeps) => {
     if (last && last.text === safe && now - last.at < DUPLICATE_INPUT_WINDOW_MS) {
       return { sent: false, duplicate: true };
     }
-    // Recorded BEFORE the send resolves, and keyed by `now` rather than overwritten blindly below:
-    // a rapid double-tap can arrive while the first dispatch is still in flight (mid paste-then-
-    // Enter), and only marking this down once it finishes would leave that exact race open.
+    // Recorded BEFORE the send resolves: a rapid double-tap can arrive while the first dispatch is
+    // still in flight (mid paste-then-Enter), and marking it only once it finishes leaves that race open.
     lastSent.set(sessionId, { text: safe, at: now });
-    // A failed send must not poison the chain for the next one, so the stored link
-    // swallows the error; the caller still sees it through `run`.
-    const previous = chains.get(sessionId) ?? Promise.resolve();
     const { blocked } = options;
-    const run = previous.then(() => (blocked ? guardedTypeAndSubmit(deps, sessionId, safe, blocked) : typeAndSubmit(deps, sessionId, safe)));
+    const run = queueOnSession(chains, sessionId, () =>
+      blocked ? guardedTypeAndSubmit(deps, sessionId, safe, blocked) : typeAndSubmit(deps, sessionId, safe),
+    );
     // This dispatch never actually happened, so it must not block a retry of the same text —
     // only clear OUR OWN record, in case a newer send already replaced it by the time this rejects.
     run.catch(() => {
       if (lastSent.get(sessionId)?.at === now) lastSent.delete(sessionId);
-    });
-    const link = run.catch(() => undefined);
-    chains.set(sessionId, link);
-    // Drop the entry once it is the last one, so sessions don't accumulate forever.
-    void link.then(() => {
-      if (chains.get(sessionId) === link) {
-        chains.delete(sessionId);
-      }
     });
     await run;
     return { sent: true };
