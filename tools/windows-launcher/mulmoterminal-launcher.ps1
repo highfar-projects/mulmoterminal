@@ -26,6 +26,7 @@
 # - ブラウザがサーバーに接続していない状態が続いたら（= 窓を閉じたら）サーバーも止める（$StopWithWindow）
 #   「両方」では窓が接続するのは親だけなので、親への接続で判定し、止めるときは両方止める
 #   休止・スリープから戻った直後は接続が切れているので、$resumeGrace 秒はこの判定をしない
+#   画面がロックされている間もこの判定をせず、ロックを解除してから $resumeGrace 秒も待つ
 # - 起動・状態の変化・休止からの復帰・止めた理由を launcher.log に残す（トレイの「ログを開く」でも開く）
 # - ブラウザからの「Restart MulmoTerminal」（終了コード 76）では npx をもう一度動かす（最新版を取りにいく）
 #   「両方」では、親が再起動したら、このランチャーが起動した WSL 側にも再起動を頼み、両方を更新する
@@ -614,6 +615,38 @@ $script:seenSuspend = [DateTime]::MinValue
 $script:seenResume = [DateTime]::MinValue
 $suspendHold = 60                  # 秒。休止に入るという通知のあと、これだけは窓が閉じたと判断しない
 
+# 画面がロックされているか。ロック中はブラウザの窓が見えない扱いになり、ブラウザがページのタイマーを
+# 間引くので、休止から戻ったあと接続をつなぎ直すのがロック解除まで遅れる（復帰から解除まで 3 分かかり、
+# 復帰後の猶予が先に切れて止めてしまったことがある）。だからロック中は窓が閉じたと判断せず、
+# 解除してから $resumeGrace 秒も待つ。通知の届く順に頼らないよう、毎回いまの状態を問い合わせる。
+# 問い合わせられなければ「ロックされていない」として扱う（これまでどおり時刻の飛びと休止の通知で判断する）
+$script:lockProbe = $false
+try {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class MtSessionLock {
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    static extern bool WTSQuerySessionInformationW(IntPtr server, int sessionId, int infoClass, out IntPtr buffer, out int bytes);
+    [DllImport("wtsapi32.dll")]
+    static extern void WTSFreeMemory(IntPtr memory);
+    // WTSSessionInfoEx (25) の WTSINFOEX: Level(4) + 詰め物(4) のあとに WTSINFOEX_LEVEL1
+    // (SessionId 8, SessionState 12, SessionFlags 16)。SessionFlags は 0 = ロック中 / 1 = 解除 / -1 = 不明
+    public static bool IsLocked() {
+        IntPtr buffer; int bytes;
+        if (!WTSQuerySessionInformationW(IntPtr.Zero, -1, 25, out buffer, out bytes)) return false;
+        try { return bytes >= 20 && Marshal.ReadInt32(buffer, 0) == 1 && Marshal.ReadInt32(buffer, 16) == 0; }
+        finally { WTSFreeMemory(buffer); }
+    }
+}
+'@
+    [void][MtSessionLock]::IsLocked()
+    $script:lockProbe = $true
+} catch {
+    Write-LauncherLog "画面のロックを確かめられません（ロック中も通常どおり判断します）: $($_.Exception.Message)"
+}
+$script:locked = $false
+
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 1000
 $timer.Add_Tick({
@@ -641,6 +674,20 @@ $timer.Add_Tick({
             $script:resumedAt = $resumeAt
             $script:missingSince = $null
             Write-LauncherLog "休止から戻ったという通知を受け取った。$resumeGrace 秒は窓が閉じたと判断しない"
+        }
+    }
+    if ($script:lockProbe) {
+        $lockedNow = $false
+        try { $lockedNow = [MtSessionLock]::IsLocked() } catch { }
+        if ($lockedNow -and -not $script:locked) {
+            $script:locked = $true
+            $script:missingSince = $null
+            Write-LauncherLog '画面がロックされた。解除されるまで窓が閉じたと判断しない'
+        } elseif (-not $lockedNow -and $script:locked) {
+            $script:locked = $false
+            $script:resumedAt = $now
+            $script:missingSince = $null
+            Write-LauncherLog "画面のロックが解除された。$resumeGrace 秒は窓が閉じたと判断しない"
         }
     }
 
@@ -713,6 +760,7 @@ $timer.Add_Tick({
                 $script:seenWindow = $true
                 $script:missingSince = $null
             } elseif ($script:seenWindow) {
+                if ($script:locked) { return }
                 if ($script:resumedAt -and ((Get-Date) - $script:resumedAt).TotalSeconds -lt $resumeGrace) { return }
                 # 休止に入る途中（通知のあと、まだ戻っていない）。通知だけ来て休止しなかった場合に備え、時間で区切る
                 if ($script:seenSuspend -gt $script:seenResume -and ((Get-Date) - $script:seenSuspend).TotalSeconds -lt $suspendHold) { return }
