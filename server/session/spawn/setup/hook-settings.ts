@@ -47,15 +47,37 @@ const hookCommand = (host: string, port: string | number, sessionId: string, uni
   return `curl --noproxy ${unixSocket ? "localhost" : host} -s -X POST ${target} -H 'content-type: application/json' -H 'x-mt-session: ${sessionId}' -d @- >/dev/null 2>&1`;
 };
 
+// Asks what to add to the message being sent, and prints the answer: Claude Code gives a
+// UserPromptSubmit hook's output to the model as context, and shows it nowhere. An empty answer adds
+// nothing, which is what every session not about a MulmoOffice document gets
+// (server/routes/office-document-routes.ts). A second hook rather than the first one's output,
+// because that one answers JSON meant for nobody. Over the devcontainer's Unix socket like the
+// first one (this fork), for the same reason.
+const contextCommand = (host: string, port: string | number, sessionId: string, unixSocket: string | undefined): string => {
+  const target = unixSocket ? `--unix-socket ${unixSocket} http://localhost/api/hook/context` : `http://${host}:${port}/api/hook/context`;
+  return (
+    `curl --noproxy ${unixSocket ? "localhost" : host} -s --max-time 5 -X POST ${target} ` +
+    `-H 'content-type: application/json' -H 'x-mt-session: ${sessionId}' -d @- 2>/dev/null`
+  );
+};
+
 export function hookSettingsJson({ host, port, sessionId, env = {}, unixSocket }: HookSettingsInput): string {
   const cmd = hookCommand(host, port, sessionId, unixSocket);
   const entry = [{ hooks: [{ type: "command", command: cmd }] }];
+  const promptEntry = [
+    {
+      hooks: [
+        { type: "command", command: cmd },
+        { type: "command", command: contextCommand(host, port, sessionId, unixSocket) },
+      ],
+    },
+  ];
   // Tool hooks take a matcher; "" matches all tools.
   const toolEntry = [{ matcher: "", hooks: [{ type: "command", command: cmd }] }];
   return JSON.stringify({
     ...(Object.keys(env).length ? { env } : {}),
     hooks: {
-      UserPromptSubmit: entry,
+      UserPromptSubmit: promptEntry,
       Stop: entry,
       Notification: entry,
       // SessionStart fires with source "clear" on /clear — used to reset the header prompt.

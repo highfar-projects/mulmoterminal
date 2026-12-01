@@ -7,6 +7,7 @@
 // wired, with no single lifecycle hook covering them. GridView keeps the refresh itself, which is
 // about what the roster shows; this keeps when to ask for it.
 import { onBeforeUnmount, ref, watch, type Ref } from "vue";
+import { officeMode } from "./officeMode";
 
 const ROSTER_POLL_MS = 4000;
 
@@ -26,9 +27,9 @@ export function useRosterPoll(refresh: () => void, expandedUid: Ref<number | nul
   let rosterTimer: ReturnType<typeof setInterval> | null = null;
   // The roster is shown only while zoomed AND in list mode (the grid can be zoomed into the
   // thumbnail strip instead). On the grid's route too: the palette can switch the view from another
-  // screen (#2458).
+  // screen (#2458). Not in office mode, where the grid is not what is shown.
   const listModeOn = ref(true);
-  const rosterVisible = () => expandedUid.value !== null && listModeOn.value && onRoute();
+  const rosterVisible = () => expandedUid.value !== null && listModeOn.value && !officeMode.value && onRoute();
 
   const startPoll = () => {
     if (!rosterVisible() || rosterTimer !== null) return;
@@ -43,7 +44,7 @@ export function useRosterPoll(refresh: () => void, expandedUid: Ref<number | nul
 
   // immediate: a reload that restores a zoomed grid sets expandedUid up front (no "change"
   // to react to), so start here too, or the roster would freeze at its first snapshot.
-  watch(expandedUid, syncPoll, { immediate: true });
+  watch([expandedUid, officeMode], syncPoll, { immediate: true });
 
   // Follows the ROUTE, not the lifecycle. The grid is the only view now, so it is mounted for the
   // life of the page and never deactivates — but it still goes off screen under a full-screen

@@ -22,6 +22,7 @@ import { headerChipsJa } from "./headerChips/ja";
 import { headerButtonsJa } from "./headerButtons/ja";
 import { settingsControlsJa } from "./settingsControls/ja";
 import { settingsHelpJa } from "./settingsHelp/ja";
+import { settingsTabLabelsJa } from "./settingsTabLabels/ja";
 import { shortcutsJa } from "./shortcuts/ja";
 import { filesTreeJa } from "./filesTree/ja";
 import { previewCodeCopyJa } from "./previewCodeCopy/ja";
@@ -31,6 +32,7 @@ import { libraryViewJa } from "./libraryView/ja";
 import { processesViewJa } from "./processesView/ja";
 import { githubBoardJa } from "./githubBoard/ja";
 import { transcriptPaneJa } from "./transcriptPane/ja";
+import { officeJa } from "./office/ja";
 
 // 日本語。`Messages` は en.ts の形そのものなので、キーを一つ落とすと型エラーになる — 実行時に
 // 英語へフォールバックして気づかない、という状態にはならない。
@@ -45,51 +47,7 @@ export const ja: Messages = {
     sectionsNav: "設定のセクション",
     sectionPicker: "設定のセクション",
 
-    groups: {
-      appearance: "表示",
-      projects: "プロジェクト",
-      launch: "ヘッダーと起動",
-      input: "入力",
-      models: "モデルとサーバ",
-      notifications: "通知",
-      integrations: "連携",
-      sessions: "セッション",
-      help: "ヘルプ",
-    },
-
-    tabs: {
-      language: "言語",
-      theme: "配色（テーマ）",
-      font: "ターミナルのフォント",
-      fontSize: "ターミナルの文字サイズ",
-      scroll: "ターミナルのスクロール量",
-      waitingRows: "待機中の行",
-      gridHeader: "グリッドのヘッダー表示",
-      toolbarPins: "ツールバーのピン",
-      dirAppearance: "ディレクトリの見た目",
-      dirSettings: "ディレクトリ設定",
-      dirOrder: "並び順",
-      launchers: "起動コマンド",
-      headerChrome: "ヘッダーのボタンとチップ",
-      terminalKeys: "ターミナルのキー",
-      shortcuts: "キーボードショートカット",
-      voice: "音声入力",
-      models: "モデルとバックエンド",
-      mcp: "MCP サーバ",
-      sounds: "通知音",
-      push: "Web Push 通知",
-      quickCommands: "スマホの定型文",
-      github: "GitHub と GitLab",
-      prRepos: "プルリクエストのリポジトリ",
-      google: "Google アカウント",
-      botJobs: "ボットのジョブ",
-      sessions: "セッションとバックグラウンド処理",
-      surviving: "再起動を生き延びたセッション",
-      cost: "コスト（推定）",
-      quit: "MulmoTerminal を終了",
-      help: "ヘルプとユーザーガイド",
-      releaseNotes: "リリースノート",
-    },
+    ...settingsTabLabelsJa,
 
     terminalKeys: {
       copyOnSelect: "選択が確定したらすぐコピーする",
@@ -598,10 +556,7 @@ export const ja: Messages = {
   // 2打のショートカットが2打目を待っている間に出す案内（#2265）。
   commandPalette: commandPaletteJa,
   // The path menu's file items. Its repository section stays in the forge's own words.
-  prefixKeys: {
-    waiting: "{key} のあとに押すキー:",
-    cancel: "Esc で取り消し",
-  },
+  prefixKeys: { waiting: "{key} のあとに押すキー:", cancel: "Esc で取り消し" },
   terminal: terminalCopyModeJa,
   sortMenu: {
     trigger: "セルの並び順：{mode}",
@@ -611,6 +566,7 @@ export const ja: Messages = {
       manual: { label: "手動", detail: "自分で並べます。一覧では行の見出しをドラッグ、または各セルの移動ボタンで" },
       priority: { label: "プロジェクトの優先度", detail: "各プロジェクトの .mulmoterminal.json の orderPriority が小さい順" },
     },
+    custom: { detail: "config.json の gridOrders で定義した並び順", missing: "gridOrders にもうありません。手動で並べた順のままです" },
   },
   featureMenu: {
     trigger: "その他の機能",
@@ -656,6 +612,7 @@ export const ja: Messages = {
   ...processesViewJa,
   ...githubBoardJa,
   ...transcriptPaneJa,
+  ...officeJa,
   tips: tipsJa,
   blueprints: blueprintsJa,
 };

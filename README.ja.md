@@ -157,7 +157,7 @@ npx github:highfar-projects/mulmoterminal#main     # 同じく、main の最新�
   Node 付属のものより古い npm が固定されていることがあるので、`npm -v` で確かめ、Volta を使っている
   場合は `volta run --node 24.21.0 --bundled-npm npx github:highfar-projects/mulmoterminal`
   で起動してください。
-- **初回の起動は数分かかります。** npm がビルド用のツールを入れて、画面をビルドするためです
+- **初回の起動は数分かかります。** npm がビルド用のツールを入れて、画面とサーバーをビルドするためです
   （`prepare` → `scripts/build-if-missing.mjs`）。2 回目からは npm のキャッシュが使われます。
 - **npm からの更新の案内は出ません。** npm の `mulmoterminal` は本家のものなので、フォークとして
   入れた場合は起動時の確認で案内を出しません。案内どおりに `npx mulmoterminal@latest` を実行すると、

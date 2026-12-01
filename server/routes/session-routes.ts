@@ -309,10 +309,10 @@ async function deleteSession(req: Request<{ id: string }>, res: Response) {
 async function activitySnapshot(req: Request, res: Response) {
   await activityStateHydrated; // the grid re-seeds this on reconnect — must not race hydration back to idle
   const ids = parseActivityIds(req.query.ids, (id) => SESSION_ID_RE.test(id), ACTIVITY_IDS_LIMIT);
-  const out: Record<string, { working: boolean; waiting: boolean; event: string | null }> = {};
+  const out: Record<string, { working: boolean; waiting: boolean; event: string | null; changedAt: number | null }> = {};
   for (const id of ids) {
     const a = activity.get(id) || {};
-    out[id] = { working: a.working ?? false, waiting: a.waiting ?? false, event: a.event ?? null };
+    out[id] = { working: a.working ?? false, waiting: a.waiting ?? false, event: a.event ?? null, changedAt: a.at ?? null };
   }
   res.json(out);
 }

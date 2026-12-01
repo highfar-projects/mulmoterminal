@@ -25,6 +25,10 @@ import { noteMovedFrom, takeMovedFrom } from "../session/credentials/rotation-no
 import { rotationLoginLabel } from "../../common/tokenRotation.js";
 import { survivingSessions } from "../session/reaping/surviving-sessions.js";
 import { mountGridLayoutRoutes } from "./grid-layout-routes.js";
+import { mountOfficeDocumentRoutes, mountOfficeSaveWatch, presentCard } from "./office-document-routes.js";
+import { officeDocuments, setOfficePresenter } from "../office/index.js";
+import { resetOfficeIntro } from "../office/officeSessions.js";
+import type { ToolResult } from "../session/types.js";
 import { GRID_LAYOUT_FILE } from "../config/grid-layout.js";
 import { armedReapIntervalHours } from "../session/reaping/reap-schedule.js";
 import {
@@ -80,6 +84,7 @@ import { liveTurnReader } from "../session/live-last-turn.js";
 import { mountRequestGates } from "./request-gates.js";
 import { captureTerminalScreen } from "../backends/remoteHost/hostScreens.js";
 import { sessionExistsHere } from "../backends/remoteHost/hostBindings.js";
+import { agentHeard, atStartupScreen } from "../session/agent-startup.js";
 import { interruptChatSession, sendChatToSession, sendToSession } from "../session/session-input.js";
 import { mountChatSendRoute } from "./chat-send-route.js";
 import type { SendOptions } from "../backends/remoteHost/terminalInput.js";
@@ -185,7 +190,7 @@ import { clientPort } from "../../common/client-port.js";
 export interface AppRouteDeps extends SessionActivityDeps {
   /** Which agents could be started, as checked once at server start (#2229). */
   agentAvailability: readonly AgentAvailability[];
-  clientDir: string;
+  distDir: string;
   /** The config's usage-gauge settings are added here, read from the file on every refresh (#3153). */
   rateLimits: Omit<RateLimitRouteDeps, "usageGauge">;
   /** A rotated session's turn ended on a usage limit: move it to another credential (#2919). */
@@ -258,6 +263,7 @@ function mountTerminalTyping(app: Express, deps: AppRouteDeps): void {
   mountChatSendRoute(app, {
     openQuestion: openQuestionIn(deps),
     permissionPending: (session) => waitingOnPermission(lastHookEvent.get(session)),
+    atStartupScreen,
     sendChat: (sessionId, text, options) => sendChatToSession(sessionId, text, options),
     interruptChat: interruptChatSession,
     isAllowedOrigin: deps.isAllowedOrigin,
@@ -375,7 +381,6 @@ function mountIssueSessions(
 export function mountAppRoutes(app: Express, deps: AppRouteDeps): void {
   // FIRST, before any route, parser or static file (request-gates.ts).
   mountRequestGates(app, deps);
-  const clientDir = deps.clientDir;
   // Ahead of express.json, carrying its own raw parser: a dropped file is bytes under its own
   // content type, and a dropped .json would otherwise be parsed as a document rather than saved.
   mountDropRoutes(app);
@@ -390,6 +395,7 @@ export function mountAppRoutes(app: Express, deps: AppRouteDeps): void {
   // next to one of the dispatch routes because more than one of them can take that path,
   // and all of them must see the same, already-absolute value.
   mountPresentPathRoot(app, { cwdForSession, workspace: CLAUDE_CWD });
+  mountOfficeRoutes(app, deps);
   // manageJingleScript resolves against the session in its file ops instead
   // (backends/files/jinglescriptFiles.ts); this tells them which session called.
   mountJingleScriptCaller(app, { cwdForSession });
@@ -544,14 +550,14 @@ export function mountAppRoutes(app: Express, deps: AppRouteDeps): void {
   // The broker is the history source for agents without hooks; Claude's hook history must not be doubled.
   mountMcpAndDevUi(app, deps);
   // Serve Vite build output
-  app.use(express.static(path.join(clientDir, "../dist")));
+  app.use(express.static(deps.distDir));
 
   // SPA fallback for vue-router history mode: a hard reload / deep-link of a client
   // route (e.g. /terminals, /collections/foo) must serve index.html. Mounted AFTER
   // express.static so real asset files win, and after the /artifacts/html preview
   // route (registered above) so it wins too. SPA_FALLBACK_RE reserves the single /api
   // prefix — see server/spa-fallback.ts for why that's sufficient.
-  mountSpaFallback(app, path.join(clientDir, "../dist"));
+  mountSpaFallback(app, deps.distDir);
 
   // The agent hook endpoint (routes/hook-routes.ts). Session lifecycle, the title
   // bookkeeping and the tool stores stay here; the fan-out that reads them moves out.
@@ -568,6 +574,7 @@ export function mountAppRoutes(app: Express, deps: AppRouteDeps): void {
 // What the tools pane's routes need, gathered here so the mount list below stays a list.
 const toolRouteDeps = (deps: AppRouteDeps): Parameters<typeof mountToolRoutes>[1] => ({
   stores: deps.toolStores,
+  onToolResult: noteOfficeToolResult,
   toolSummaries: deps.toolSummaries,
   sessionToolGroups,
   sessionToolGroupsHydrated,
@@ -586,7 +593,46 @@ const toolRouteDeps = (deps: AppRouteDeps): Parameters<typeof mountToolRoutes>[1
   questionPaneEnabled: getQuestionPaneEnabled,
   permissionPending: (session) => waitingOnPermission(lastHookEvent.get(session)),
   idleNudge: (session) => lastHookEvent.get(session) === IDLE_PROMPT_EVENT,
+  started: agentHeard,
+  atStartupScreen,
 });
+
+// MulmoOffice's documents. Mounted BEFORE the plugin routes: the save watch only sees a pane's save
+// go by on its way to whichever of them takes it.
+function mountOfficeRoutes(app: Express, deps: AppRouteDeps): void {
+  const panes = {
+    storeToolResult: deps.toolStores.storeToolResult,
+    publish: (channel: string, data: unknown) => deps.publish(channel, data),
+    sessionChannel: deps.sessionChannel,
+  };
+  setOfficePresenter((sessionId, card) => {
+    presentCard(panes, sessionId, card).catch((err: unknown) => console.warn("[office] showing a moved document failed:", err));
+  });
+  mountOfficeSaveWatch(app, officeDocuments);
+  mountOfficeDocumentRoutes(app, { documents: officeDocuments, isAllowedOrigin: deps.isAllowedOrigin, ...panes });
+}
+
+/** What MulmoOffice's documents hear from a session's hooks, beside whoever else asked to hear. */
+function officeHooks(alsoOnTurnEnded: AppRouteDeps["onTurnEnded"]) {
+  return {
+    onConversationChanged: (sessionId: string) => {
+      resetOfficeIntro(sessionId);
+      officeDocuments.noteConversationChanged(sessionId).catch((err: unknown) => console.warn("[office] recording a changed conversation failed:", err));
+    },
+    onTurnEnded: (sessionId: string, reply?: string) => {
+      alsoOnTurnEnded?.(sessionId);
+      officeDocuments.noteTurnEnded(sessionId, reply).catch((err: unknown) => console.warn("[office] recording a turn's end failed:", err));
+    },
+  };
+}
+
+/** A result shown in a pane may be a document MulmoOffice keeps (server/office/documents.ts). */
+function noteOfficeToolResult(sessionId: string, result: ToolResult, byAgent: boolean): void {
+  const toolName = typeof result.toolName === "string" ? result.toolName : "";
+  officeDocuments
+    .noteToolResult(sessionId, { toolName, title: result.title, data: result.data }, byAgent)
+    .catch((err: unknown) => console.warn("[office] recording a shown document failed:", err));
+}
 
 // The two ways the browser writes a file: the Files view's editor (GET /api/files/browse/{list,text,md},
 // PUT .../write — all ?cwd=&path=, contained within that project dir) and the Settings form's
@@ -633,7 +679,7 @@ function mountSessionFacingRoutes(app: Express, deps: AppRouteDeps): void {
     // whose port the backend only knows when CLIENT_PORT is set in its environment.
     uiPort: String(process.env.CLIENT_PORT || PORT),
     ...(deps.onRateLimited ? { onRateLimited: deps.onRateLimited } : {}),
-    ...(deps.onTurnEnded ? { onTurnEnded: deps.onTurnEnded } : {}),
+    ...officeHooks(deps.onTurnEnded),
   });
 
   // The tools pane: the toolResult sink, its replay, the available-tool list and the

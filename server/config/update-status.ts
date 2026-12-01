@@ -7,21 +7,18 @@
 // otherwise never be told a release shipped (#1821 — see startUpdateStatusRefresh below).
 // Nothing is latched at the first check, opt-out included; the probe is background and
 // best-effort.
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { computeUpdateInfo, readInstallInfo, isUpdateCheckDisabled, isUpstreamPackage } from "../../bin/update-check.js";
 import { isRecord } from "../../common/isRecord.js";
 import type { Distribution, UpdateStatus } from "../../common/updateStatus.js";
 import { relaunchesOnRestart } from "../../bin/server-supervision.js";
+import { PACKAGE_ROOT, packagePath } from "../infra/fs/package-root.js";
 
-// This file is server/config/update-status.ts, so two dirs up is the install root — the git
-// checkout (dev / a clone) or the package dir under node_modules (npm) the check runs against.
-const PKG_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const PKG_DIR = PACKAGE_ROOT;
 // Our OWN package.json, read through require so the version is available without a JSON import
 // assertion. Validated rather than asserted: a build that ships a package.json without a version
 // should say so here, not hand `undefined` to the update check as though it were a version.
-const pkg: unknown = createRequire(import.meta.url)("../../package.json");
+const pkg: unknown = createRequire(import.meta.url)(packagePath("package.json"));
 const VERSION = isRecord(pkg) && typeof pkg.version === "string" ? pkg.version : "0.0.0";
 // A fork carries upstream's version number after a merge, so the version cannot say whose build
 // this is; the manifest's repository can, and it is known before any probe lands.

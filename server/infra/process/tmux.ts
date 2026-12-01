@@ -21,6 +21,7 @@ import { isPsmuxVersion, psmuxConfLine, psmuxGlobalOptions, psmuxVersionOf, psmu
 import { writeFileAtomicSync } from "../../files/atomic-write.js";
 import { TMUX_PREFIX_DEFAULT, staleSendPrefixKeys, tmuxPrefixCommands } from "../../../common/tmuxPrefix.js";
 import { liveServerFrom, type LiveTmuxServer } from "./tmuxLiveServer.js";
+import { PANE_MODE_FORMAT, parsePaneModeState, type PaneModeState } from "./tmux-pane-mode.js";
 import { PANE_EXIT_DIR_SEGMENTS, SESSION_AGENT_ENV, paneExitWrapped } from "./tmux-pane-exit.js";
 
 // Per HOME, so a server started on another one never sweeps or reconfigures this one's sessions (#3039).
@@ -468,6 +469,27 @@ export function tmuxSessionAgent(id: string): string | null {
   return parseTmuxEnvironment(r.stdout).get(SESSION_AGENT_ENV) ?? null;
 }
 
+/** Set in a Claude session's environment as the session is created, and unset at its agent's first
+ *  hook: the record that the agent may still be at a screen no hook reports (session/agent-startup.ts).
+ *  Kept on the tmux session because that is what outlives this process, and `new-session -A` applies
+ *  `-e` only when it creates one (measured), so an attach never sets it again. */
+export const STARTUP_MARK_ENV = "MULMOTERMINAL_AWAITING_FIRST_HOOK";
+
+/** Whether the session still carries that mark, or null when tmux did not say. Unset is an answer
+ *  only when tmux names the variable as unknown (measured on 3.7b); a session that is not there,
+ *  a timeout or any other failure is not one. */
+export async function tmuxStartupMarked(id: string): Promise<boolean | null> {
+  if (!tmuxAvailable()) return null;
+  const r = await tmuxAsync(["show-environment", "-t", tmuxSessionTarget(id), STARTUP_MARK_ENV]);
+  if (r.status === 0) return parseTmuxEnvironment(r.stdout).has(STARTUP_MARK_ENV);
+  return r.stderr.includes("unknown variable") ? false : null;
+}
+
+/** Unset the mark. A session without one, or no session, is left as it is. */
+export async function tmuxClearStartupMark(id: string): Promise<void> {
+  if (tmuxAvailable()) await tmuxAsync(["set-environment", "-t", tmuxSessionTarget(id), "-u", STARTUP_MARK_ENV]);
+}
+
 // Is a persistent session for this id currently alive in our tmux server?
 export function tmuxHasSession(id: string): boolean {
   return tmux(["has-session", "-t", tmuxSessionTarget(id)]).status === 0;
@@ -683,16 +705,17 @@ export function parseTmuxFlag(stdout: string): boolean | null {
 }
 
 // Whether the pane is in a tmux mode (copy-mode, in practice), where every key goes to tmux rather
-// than to the program. Async for tmuxWindowSize's reason: it runs after input, on the hot path.
-export async function tmuxPaneInMode(id: string): Promise<boolean | null> {
-  const r = await tmuxAsync(["display-message", "-p", "-t", tmuxPaneTarget(id), "#{pane_in_mode}"]);
-  return r.status === 0 ? parseTmuxFlag(r.stdout) : null;
+// than to the program, and whether that mode has reached the top of the history. Async for
+// tmuxWindowSize's reason: it runs after input, on the hot path.
+export async function tmuxPaneMode(id: string): Promise<PaneModeState | null> {
+  const r = await tmuxAsync(["display-message", "-p", "-t", tmuxPaneTarget(id), PANE_MODE_FORMAT]);
+  return r.status === 0 ? parsePaneModeState(r.stdout) : null;
 }
 
 // Leave copy-mode without writing a byte to the program: `-X cancel` is a copy-mode command, not a
 // key, so nothing reaches the agent even if the pane has already left the mode.
 //
-// Synchronous on purpose, unlike tmuxPaneInMode: keys typed right after the button would otherwise
+// Synchronous on purpose, unlike tmuxPaneMode: keys typed right after the button would otherwise
 // reach tmux while the pane is still in copy-mode and be eaten. Measured on tmux 3.7c: with the
 // write racing an async cancel none of the typed text arrived; with the cancel finished first all
 // of it did. It runs on a button press, so the blocked event loop is not on the typing path.

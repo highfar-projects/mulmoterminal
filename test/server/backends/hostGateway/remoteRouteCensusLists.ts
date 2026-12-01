@@ -36,6 +36,11 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
     "POST /api/grid-layout",
     "POST /api/shutdown",
   ],
+  "MulmoOffice's documents are this machine's own: office mode shows no session that runs on another.": [
+    "GET /api/office/documents",
+    "POST /api/office/documents/:id/open",
+    "POST /api/office/sessions",
+  ],
   "It is an agent's own channel back to its server, never a browser's.": [
     "DELETE /api/mcp/:group/:sessionId",
     "DELETE /api/mcp/:sessionId",
@@ -44,6 +49,7 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
     "GET /api/mcp/:sessionId",
     "POST /api/agent/toolResult",
     "POST /api/hook",
+    "POST /api/hook/context",
     "POST /api/mcp-resolve",
     "POST /api/mcp/:group/:sessionId",
     "POST /api/mcp/:sessionId",
@@ -84,6 +90,16 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
     "POST /api/terminal/:sessionId/chat-interrupt",
   ],
   "Only the Library asks it, and the Library lists this machine's own conversations.": ["GET /api/sessions/occupancy"],
+  "The browser loads the Views of the plugins installed on THIS machine only; a remote host's own installed plugins are not drawn here.": [
+    "GET /api/plugins/runtime/:param/:param/{*splat}",
+    "GET /api/plugins/runtime/list",
+  ],
+  "Installing or removing a plugin changes what THIS machine runs at its next start; Settings on this machine is for this machine.": [
+    "GET /api/plugins/runtime/ledger",
+    "POST /api/plugins/runtime/install",
+    "POST /api/plugins/runtime/install/plan",
+    "POST /api/plugins/runtime/uninstall",
+  ],
   // Fork-only routes. Each acts on this server's own machine, and the UI offers none of them on a
   // remote cell (the launch-config menu and the devcontainer badge are local-cell only).
   "Fork-only: a local program asks this server's sessions; its callers are never a browser.": [

@@ -87,6 +87,7 @@ import { jsonBody } from "../jsonBody";
 import { isUnknownArray } from "../../common/isUnknownArray";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { useI18n } from "vue-i18n";
+import { officeMode } from "../composables/officeMode";
 import type { FilesPaneAction, FilesTabAction } from "./filesPaneActions";
 
 const { t } = useI18n();
@@ -223,6 +224,10 @@ const zoomMain = ref<HTMLElement | null>(null);
 const mounted = ref(false);
 onMounted(() => (mounted.value = true));
 const zoomed = computed(() => props.expandedUid !== null && mounted.value);
+// Roster or thumbnail strip beside the enlarged cell. Office mode is always the roster's layout,
+// with the roster itself left out: the strip would put every other terminal under the chat.
+// Named as the prop is, so the template and the script read the one answer.
+const listMode = computed(() => props.listMode || officeMode.value);
 
 // `clientWidth` is the PADDING box (content + padding) — but grid items lay out in the content
 // box alone, which for the tiled grid's own `calc(6px + 1.6%)` horizontal padding is narrower by
@@ -1211,6 +1216,7 @@ const gridCellProps = (cell: Cell) => ({
   // Nothing to enlarge INTO while the collection pane is holding this cell: the pane wins over the
   // zoom (cellTeleport.ts), so the button would set a state nobody sees until they leave (#2001).
   hideExpand: placementOf(cell) === "collection",
+  conversationOpenable: placementOf(cell) !== "collection" && panesAllowedOn(cell.uid, "transcript"),
   zoomed: zoomed.value,
   home: props.home,
   // Grid-wide, so it is bound here rather than per cell type: every cell compares its own cwd
@@ -1219,14 +1225,14 @@ const gridCellProps = (cell: Cell) => ({
   defaultCwd: props.defaultCwd,
   // Not in the roster: its rows reorder by drag and ⋮, and the enlarged cell's left/right arrows
   // pointed across a list that runs top to bottom.
-  reorderable: (props.reorderable ?? false) && !(zoomed.value && props.listMode),
+  reorderable: (props.reorderable ?? false) && !(zoomed.value && listMode.value),
   rowMenu: thumbnailMenu(cell.uid),
 });
 
 // A filmstrip thumbnail has no room for the header's controls, so it gets the roster row's ⋮
 // instead: the same row data, the same menu, only reading left / right.
 function thumbnailMenu(uid: number): RowMenuModel | null {
-  if (!zoomed.value || props.listMode || uid === props.expandedUid) return null;
+  if (!zoomed.value || listMode.value || uid === props.expandedUid) return null;
   const moves = { canUp: canMoveCell(props.cells, uid, -1), canDown: canMoveCell(props.cells, uid, 1), reorderable: props.reorderable ?? false };
   return rowMenuFor(
     props.listRows.find((row) => row.uid === uid),
@@ -1245,6 +1251,8 @@ const gridCellEvents = (cell: Cell) => ({
   "toggle-tools": () => pressPane(cell.uid, "tools"),
   "toggle-prompts": () => pressPane(cell.uid, "prompts"),
   "toggle-transcript": () => pressPane(cell.uid, "transcript"),
+  // "Show me", not a toggle: the button is pressed from inside the terminal, never to put it away.
+  "open-transcript": () => openConversation(cell.uid),
   "toggle-collections": () => pressPane(cell.uid, "collections"),
   close: () => emit("close", cell.uid),
   move: (dir: -1 | 1) => emit("move", cell.uid, dir),
@@ -1265,6 +1273,15 @@ const canvasUnavailable = computed<"no-session" | "no-canvas-mcp" | null>(() => 
   return null;
 });
 type FilesPaneInstance = InstanceType<typeof FilesPane>;
+const transcriptPane = ref<InstanceType<typeof TranscriptPane> | null>(null);
+
+// Asked for from inside the terminal (#3650). Already open on this cell, it is read again from the
+// newest turn: the pane is a snapshot, and whoever pressed this wants the latest of it.
+function openConversation(uid: number): void {
+  const alreadyOpen = paneUid.value === uid && rightPane.value === "transcript";
+  void openPaneFor(uid, "transcript");
+  if (alreadyOpen) void transcriptPane.value?.reload();
+}
 const filesPane = ref<FilesPaneInstance | null>(null);
 // What the pane looked like in each cell, so coming back to a terminal doesn't mean opening
 // the same three directories again. Saved state only — the buffer went to disk on the way out
@@ -1489,7 +1506,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", reclampPane));
 // A width restored from storage was clamped against WHATEVER row existed when it was stored —
 // a wider window, or the other zoom mode. Re-clamp once the row is actually on screen, or a
 // remembered 900px opens against a 1000px row and leaves the terminal 100px wide.
-watch([paneOpen, zoomed, tiledPane, () => props.listMode], async ([open, isZoomed, isTiled]) => {
+watch([paneOpen, zoomed, tiledPane, () => listMode.value], async ([open, isZoomed, isTiled]) => {
   if (!open || !(isZoomed || isTiled)) return;
   await nextTick();
   setPaneWidth(paneWidth.value);
@@ -1521,6 +1538,8 @@ function setRosterCollapsed(collapsed: boolean, uid: number | null): void {
   remember(ROSTER_COLLAPSED_KEY, collapsed ? "1" : "0");
   void nextTick(() => rosterRoot.value?.querySelector<HTMLElement>(`[data-uid="${uid}"]`)?.focus({ preventScroll: true }));
 }
+/** What the roster takes from the row: nothing in office mode, which leaves the roster out. */
+const rosterShare = (): number => (officeMode.value ? 0 : shownRosterWidth());
 const shownRosterWidth = (): number => (rosterCollapsed.value ? RAIL_WIDTH_PX : rosterWidth.value);
 const stripHeight = ref(Number(stored(STRIP_HEIGHT_KEY)) || STRIP_HEIGHT_DEFAULT);
 // Each stage splitter divides what is left after its own separator (see SEPARATOR_PX).
@@ -1557,7 +1576,7 @@ function setRosterWidth(width: number): void {
   // for the reason setPaneWidth's parameter exists.
   // Skipped while the canvas is full-width: it is not sharing the row with a terminal, so its
   // remembered split width has nothing to be re-clamped against and must survive the drag intact.
-  if (rightPane.value && !paneFull.value) setPaneWidth(paneWidth.value, available - shownRosterWidth() - PANE_CHROME_PX);
+  if (rightPane.value && !paneFull.value) setPaneWidth(paneWidth.value, available - rosterShare() - PANE_CHROME_PX);
 }
 
 // Both floors change under a full-width transition, so both geometries are re-clamped after it.
@@ -1575,7 +1594,7 @@ watch(paneFull, async (full) => {
   // rather than one measured off a row the browser may not have laid out yet — the same reason
   // setPaneWidth takes an `available` parameter at all. Strip mode has no roster, so there the
   // pane is re-clamped directly.
-  if (props.listMode) setRosterWidth(rosterWidth.value);
+  if (listMode.value) setRosterWidth(rosterWidth.value);
   else if (!full) setPaneWidth(paneWidth.value);
 });
 
@@ -1632,12 +1651,12 @@ function onStripSplitterKey(e: KeyboardEvent): void {
 // there and leave the terminal a few pixels under its minimum until something else nudged it.
 const reclampStage = () => {
   if (!zoomed.value) return;
-  if (props.listMode) setRosterWidth(rosterWidth.value);
+  if (listMode.value) setRosterWidth(rosterWidth.value);
   else setStripHeight(stripHeight.value);
 };
 onMounted(() => window.addEventListener("resize", reclampStage));
 onBeforeUnmount(() => window.removeEventListener("resize", reclampStage));
-watch([zoomed, () => props.listMode, rightPane, rosterCollapsed], async () => {
+watch([zoomed, () => listMode.value, officeMode, rightPane, rosterCollapsed], async () => {
   await nextTick();
   reclampStage();
 });
@@ -1916,6 +1935,7 @@ function onRosterDragLeave(event: DragEvent) {
          silently mis-aligned the moment this padding changed. -->
     <aside
       v-if="zoomed && listMode"
+      v-show="!officeMode"
       ref="roster"
       data-testid="cockpit"
       class="relative flex min-w-0 shrink-0 grow-0 flex-col gap-[9px] overflow-y-auto bg-deep py-1.5 pr-0 pl-1.5"
@@ -2084,6 +2104,7 @@ function onRosterDragLeave(event: DragEvent) {
          it, so the pointer and the arrow keys both move it the other way (#1077). -->
     <div
       v-if="zoomed && listMode && !rosterCollapsed"
+      v-show="!officeMode"
       data-testid="roster-splitter"
       class="w-[5px] flex-none cursor-col-resize bg-border hover:bg-accent focus-visible:bg-accent"
       role="separator"
@@ -2199,6 +2220,7 @@ function onRosterDragLeave(event: DragEvent) {
              (server/session/transcript/transcript-view-read.ts). -->
         <TranscriptPane
           v-else-if="rightPane === 'transcript'"
+          ref="transcriptPane"
           :session-id="paneCellSessionOnHost"
           :cwd="paneCellCwd"
           :host="paneCellHost"

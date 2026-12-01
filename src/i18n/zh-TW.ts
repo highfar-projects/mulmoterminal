@@ -22,6 +22,7 @@ import { headerChipsZhTW } from "./headerChips/zh-TW";
 import { headerButtonsZhTW } from "./headerButtons/zh-TW";
 import { settingsControlsZhTW } from "./settingsControls/zh-TW";
 import { settingsHelpZhTW } from "./settingsHelp/zh-TW";
+import { settingsTabLabelsZhTW } from "./settingsTabLabels/zh-TW";
 import { shortcutsZhTW } from "./shortcuts/zh-TW";
 import { filesTreeZhTW } from "./filesTree/zh-TW";
 import { previewCodeCopyZhTW } from "./previewCodeCopy/zh-TW";
@@ -31,6 +32,7 @@ import { libraryViewZhTW } from "./libraryView/zh-TW";
 import { processesViewZhTW } from "./processesView/zh-TW";
 import { githubBoardZhTW } from "./githubBoard/zh-TW";
 import { transcriptPaneZhTW } from "./transcriptPane/zh-TW";
+import { officeZhTW } from "./office/zh-TW";
 
 // 繁體中文。`Messages` 就是 en.ts 的形狀，少一個鍵就會編譯失敗 —— 不會出現執行時悄悄退回
 // 英文、卻沒有人發現的狀況。
@@ -48,51 +50,7 @@ export const zhTW: Messages = {
     sectionsNav: "設定區段",
     sectionPicker: "設定區段",
 
-    groups: {
-      appearance: "外觀",
-      projects: "專案",
-      launch: "標頭與啟動",
-      input: "輸入",
-      models: "模型與伺服器",
-      notifications: "通知",
-      integrations: "整合",
-      sessions: "工作階段",
-      help: "說明",
-    },
-
-    tabs: {
-      language: "語言",
-      theme: "配色主題",
-      font: "終端機字型",
-      fontSize: "終端機字級",
-      scroll: "終端機捲動速度",
-      waitingRows: "等待中的列",
-      gridHeader: "網格標頭顯示",
-      toolbarPins: "工具列釘選",
-      dirAppearance: "目錄外觀",
-      dirSettings: "目錄設定",
-      dirOrder: "排列順序",
-      launchers: "啟動指令",
-      headerChrome: "標頭按鈕與資訊標籤",
-      terminalKeys: "終端機按鍵",
-      shortcuts: "鍵盤快速鍵",
-      voice: "語音輸入",
-      models: "模型與後端",
-      mcp: "MCP 伺服器",
-      sounds: "通知音效",
-      push: "Web Push 通知",
-      quickCommands: "手機常用語",
-      github: "GitHub 與 GitLab",
-      prRepos: "Pull Request 的儲存庫",
-      google: "Google 帳號",
-      botJobs: "機器人任務",
-      sessions: "工作階段與背景作業",
-      surviving: "重啟後仍存活的工作階段",
-      cost: "費用（估算）",
-      quit: "結束 MulmoTerminal",
-      help: "說明與使用者指南",
-      releaseNotes: "版本說明",
-    },
+    ...settingsTabLabelsZhTW,
 
     terminalKeys: {
       copyOnSelect: "選取一結束就複製",
@@ -598,6 +556,7 @@ export const zhTW: Messages = {
       manual: { label: "手動", detail: "自行排列：在清單中拖曳列的標題，或使用每個儲存格的移動按鈕" },
       priority: { label: "專案優先度", detail: "依各專案 .mulmoterminal.json 中 orderPriority 由小到大" },
     },
+    custom: { detail: "在 config.json 的 gridOrders 中定義", missing: "gridOrders 中已不存在：維持手動排列的順序" },
   },
   featureMenu: {
     trigger: "更多功能",
@@ -643,6 +602,7 @@ export const zhTW: Messages = {
   ...processesViewZhTW,
   ...githubBoardZhTW,
   ...transcriptPaneZhTW,
+  ...officeZhTW,
   tips: tipsZhTW,
   blueprints: blueprintsZhTW,
 };

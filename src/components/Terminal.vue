@@ -25,7 +25,9 @@ import type { TerminalAgent } from "../../common/sessionAgent";
 import RunMenu from "./RunMenu.vue";
 import LaunchConfigMenu from "./LaunchConfigMenu.vue";
 import CopyModeBanner from "./CopyModeBanner.vue";
+import AppScrollConversationButton from "./AppScrollConversationButton.vue";
 import { useCopyModeBanner } from "../composables/useCopyModeBanner";
+import { useHeldFlag } from "../composables/heldFlag";
 import CpuHeatOverlay from "./CpuHeatOverlay.vue";
 import TerminalBackground from "./TerminalBackground.vue";
 import SkillMenu from "./SkillMenu.vue";
@@ -106,6 +108,9 @@ const props = defineProps<{
   // The host's header-lead slot carries a path menu with "Insert a file path" (a session cell), so a
   // failed drop can point there even when the header buttons no longer include the paperclip.
   pathMenuPicker?: boolean;
+  // Whether the host can open this session's conversation pane, which is the way further back
+  // offered while the user is scrolled up inside a full-screen agent (#3650).
+  conversationOpenable?: boolean;
   // The CANVAS side of <cwd>/.mulmoterminal.json — palette, font — is NOT a prop: this
   // component resolves it from its own cwd (see `dirConfig` below). It used to arrive as four
   // props, and four separate hosts each had to remember to pass them; two didn't, so a shell
@@ -138,7 +143,10 @@ const emit = defineEmits<{
   // `canvas`: a deck from the Mulmo menu was seeded onto this session's Canvas and is waiting to
   // be shown. The card is already written when this fires; the grid owns the right pane, so
   // revealing it is the only part this component cannot do itself (#1948).
-  (e: "input" | "canvas"): void;
+  //
+  // `open-conversation`: the way further back than a full-screen agent scrolls (#3650). The pane
+  // is the grid's, like the Canvas.
+  (e: "input" | "canvas" | "open-conversation"): void;
 }>();
 
 // The durable runtime (socket + xterm) lives in the manager, keyed by a stable slot
@@ -175,6 +183,23 @@ const statusClass = computed(() => {
 const serverCwd = computed(() => conn.connView.get(slotKey)?.serverCwd ?? props.cwd ?? null);
 const inCopyMode = computed(() => conn.connView.get(slotKey)?.inCopyMode ?? false);
 const { copyModeBanner } = useCopyModeBanner();
+// The way further back than the terminal scrolls, only where the host can show it. In copy-mode tmux
+// scrolls and knows its top (#3649); outside it the program took the wheel, and all that is known is
+// that the user went up (#3650). The wheel's own flag is up for a copy-mode scroll too — tmux is the
+// program the browser sees — so it is held until the server's copy-mode answer has had time to land,
+// or the button would flash on the first notch of every copy-mode scroll.
+const APP_SCROLL_HOLD_MS = 400;
+const scrolledUpInApp = useHeldFlag(() => conn.connView.get(slotKey)?.scrolledUpInApp ?? false, APP_SCROLL_HOLD_MS);
+const offersConversation = computed(() => {
+  const atTopOfCopyMode = conn.connView.get(slotKey)?.copyModeAtTop ?? false;
+  return (inCopyMode.value ? atTopOfCopyMode : scrolledUpInApp.value) && props.conversationOpenable === true;
+});
+// Copy-mode is left first, so closing the conversation comes back to a live terminal rather than to
+// a history view where typing reaches nothing.
+function openConversation(): void {
+  if (inCopyMode.value) conn.exitCopyMode(slotKey);
+  emit("open-conversation");
+}
 const heatView = computed(() => {
   const view = conn.connView.get(slotKey);
   return { level: view?.heatLevel ?? 0, finales: view?.heatFinales ?? 0 };
@@ -797,8 +822,13 @@ onUnmounted(() => {
     <TerminalBackground :background="dirConfig.backgroundImage" :class="hideHeader ? 'top-0' : 'top-[34px]'" />
     <CpuHeatOverlay :session-id="sessionId" :heat-level="heatView.level" :heat-finales="heatView.finales" :class="hideHeader ? 'top-0' : 'top-[34px]'" />
     <!-- Below the header row, which it must not cover: that row holds the actions a user in this
-         state may reach for. 42px is the row's fixed 34px plus the same 8px gap as `top-2`. -->
-    <CopyModeBanner v-if="inCopyMode && copyModeBanner" :class="hideHeader ? 'top-2' : 'top-[42px]'" @exit="exitCopyMode" />
+         state may reach for. 42px is the row's fixed 34px plus the same 8px gap as `top-2`.
+         One column for both, so the button sits under the banner however many lines the banner
+         wraps to; the column itself takes no clicks, or it would cover the terminal's top rows. -->
+    <div class="pointer-events-none absolute inset-x-0 z-20 flex flex-col items-center gap-2" :class="hideHeader ? 'top-2' : 'top-[42px]'">
+      <CopyModeBanner v-if="inCopyMode && copyModeBanner" @exit="exitCopyMode" />
+      <AppScrollConversationButton v-if="offersConversation" @open="openConversation" />
+    </div>
     <Transition
       enter-active-class="transition-opacity duration-200 ease-[ease]"
       leave-active-class="transition-opacity duration-200 ease-[ease]"

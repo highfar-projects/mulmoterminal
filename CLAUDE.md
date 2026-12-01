@@ -6,7 +6,10 @@ anything not covered here.
 
 ## Stack & package manager
 - TypeScript. Web UI: **Vue 3 (Composition API)** + Vite (`src/`). Backend:
-  **Express** + **node-pty**, run via **tsx** (`server/`). Shared code in `common/`.
+  **Express** + **node-pty** (`server/`). Shared code in `common/`. A clone runs the server source
+  through **tsx**; the published package runs `build/` (from `yarn build`) under plain Node, and
+  ships no `server/` or `common/` TypeScript — so a file the server reads at runtime must be in
+  `files` or under `build/` (`bin/server-launch.js` decides which tree runs).
 - Package manager: **yarn** (yarn.lock). Use `yarn add`; don't hand-edit package.json.
 
 ## Run after changes
@@ -21,7 +24,9 @@ anything not covered here.
   references all five projects (app, node, server, and the two spec ones — including the specs
   colocated under `server/` rather than in `test/`). Adding a project means adding it there too,
   or nothing type-checks it and CI will not tell you.
-- `yarn build` — `vue-tsc -b && vite build`.
+- `yarn build` — `vue-tsc -b && vite build`, then `scripts/build-server.mjs` compiles the server, `common/` and
+  the local plugins' server modules into `build/` (#3677). It fails when a relative import in the output names no
+  file, which is how a missing `.js` extension shows up: the type check resolves with `bundler` and does not require one.
 - `yarn test` — **Vitest** (`test/**/*.spec.ts`). Mock external APIs; tests must run without API keys.
 - `yarn dev` — server + Vite together (local development).
 
