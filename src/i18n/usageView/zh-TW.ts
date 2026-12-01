@@ -34,4 +34,20 @@ export const usageViewZhTW = {
     cacheWrite: "快取寫入",
     unknownModel: "（未記錄模型）",
   },
+  history: {
+    title: "各視窗用到了多少",
+    intro:
+      "依訂閱記錄用量儀表測得的 5 小時視窗與每週視窗的數值。峰值是視窗重設時用到了多少。如果每週視窗總是在遠未用滿時就重設，代表有付了費卻沒用上的餘量。只有在儀表或本畫面開啟時才會測量，所以無人查看的視窗可能顯示得比實際低。",
+    loading: "正在讀取用量記錄…",
+    failed: "無法讀取用量記錄。",
+    empty: "還沒有記錄。用量儀表或本畫面開啟時會記錄。",
+    since: "開始記錄",
+    weekAverage: "每週峰值（平均）",
+    recentWeeks: "最近幾週",
+    weekNow: "本週",
+    fiveHourAverage: "5 小時峰值（平均）",
+    fiveHourFull: "用盡的 5 小時視窗",
+    resetOn: "{at} 重設",
+    defaultLogin: "預設登入",
+  },
 };

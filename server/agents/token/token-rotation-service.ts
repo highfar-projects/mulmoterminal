@@ -10,6 +10,7 @@ import { agentHome } from "../agent-homes.js";
 import { getTokenRotation } from "../../config/config-routes.js";
 import { DEFAULT_LOGIN_ID, type RotationToken } from "../../../common/tokenRotation.js";
 import type { RateLimits } from "../../../common/rateLimits.js";
+import type { RateLimitHistoryEntry } from "../../../common/rateLimitHistory.js";
 import type { ProbeStall } from "../../../common/probeStall.js";
 import type { LoginRateLimits } from "../rate-limit/rate-limit-routes.js";
 
@@ -41,6 +42,8 @@ export interface TokenRotationDeps {
   defaultLoginLimits: () => RateLimits | null;
   /** Sessions running on a credential now, by token id — what spreads parallel sessions (#2926). */
   liveSessions: (tokenId: string) => number;
+  /** Each token's readings, added to the usage history. */
+  history?: (entry: RateLimitHistoryEntry) => void;
 }
 
 export interface TokenRotationRuntime {
@@ -69,6 +72,7 @@ export function createTokenRotation(deps: TokenRotationDeps): TokenRotationRunti
       return deps.startHomeProbe(home, probeReportKey, onSettled, ROTATION_UNSET_ENV, {}, { [OAUTH_TOKEN_ENV]: secret });
     },
     claudeAvailable: deps.claudeAvailable,
+    ...(deps.history ? { history: deps.history } : {}),
   });
 
   // In memory: a restart forgets a mark, and the probe's reading takes over from there.

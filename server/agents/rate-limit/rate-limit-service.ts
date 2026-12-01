@@ -21,6 +21,8 @@ import type { ProbeStall } from "../../../common/probeStall.js";
 import { accountHome, codexSessionsUnder, distinctAccounts, homeEnv } from "../../session/session-home.js";
 import { latestRateLimitsInRollout } from "../codex/codex-rate-limits.js";
 import { rateLimitCacheFile, readRateLimitCache, createRateLimitCacheWriter } from "./rate-limit-persist.js";
+import { createRateLimitHistoryWriter, rateLimitHistoryFile, readRateLimitHistory } from "./rate-limit-history.js";
+import { summarizeRateLimitHistory, type RateLimitHistoryEntry } from "../../../common/rateLimitHistory.js";
 import type { RateLimitRouteDeps, LoginRateLimits } from "./rate-limit-routes.js";
 import type { ProbeOutcome } from "./rate-limit-probe.js";
 import { hasBinary } from "../../infra/process/has-binary.js";
@@ -107,7 +109,7 @@ export function startHomeProbe(
 
 /** Each configured account's meter (#2215): Codex read from the account's own rollouts, Claude probed
  *  under the account's own login — the same variable its cells are started with (session-home.ts). */
-const accountMeters = () =>
+const accountMeters = (history: (entry: RateLimitHistoryEntry) => void) =>
   createAccountRateLimits({
     accounts: distinctAccounts,
     homeOf: (account) => accountHome(account),
@@ -117,7 +119,11 @@ const accountMeters = () =>
     },
     startClaudeProbe: (home, probeReportKey, onSettled) => startHomeProbe(home, probeReportKey, onSettled, [], homeEnv("claude", home)),
     claudeAvailable: claudeIsRunnable,
+    history,
   });
+
+/** The server's own login (`/login`, no account) in the usage history. */
+const DEFAULT_HISTORY_LOGIN = "default";
 
 /** What index.ts takes: the routes' deps, and the choice of credential for a new session (#2919). */
 export type RateLimitService = Omit<RateLimitRouteDeps, "usageGauge"> & Omit<TokenRotationRuntime, "meters">;
@@ -150,8 +156,13 @@ export function createRateLimitService(liveSessions: (tokenId: string) => number
   let stopClaudeRateLimitProbe: (() => void) | null = null;
 
   const writeRateLimitCacheIfChanged = createRateLimitCacheWriter(rateLimitCacheFile());
+  const historyFile = rateLimitHistoryFile();
+  const recordHistory = createRateLimitHistoryWriter(historyFile);
   const store = createRateLimitStore(readRateLimitCache(rateLimitCacheFile()), (snapshot, agent) => {
     writeRateLimitCacheIfChanged(snapshot);
+    const reading = snapshot[agent];
+    if (reading)
+      recordHistory({ login: DEFAULT_HISTORY_LOGIN, label: DEFAULT_HISTORY_LOGIN, agent, limits: reading.limits, reportedAt_ms: reading.reportedAt_ms });
     if (agent === "claude") stopClaudeRateLimitProbe?.();
   });
 
@@ -195,12 +206,13 @@ export function createRateLimitService(liveSessions: (tokenId: string) => number
     });
   };
 
-  const accounts = accountMeters();
+  const accounts = accountMeters(recordHistory);
   const { meters: tokenMeters, ...rotationControls } = createTokenRotation({
     startHomeProbe,
     claudeAvailable: claudeIsRunnable,
     defaultLoginLimits: () => store.snapshot().claude?.limits ?? null,
     liveSessions,
+    history: recordHistory,
   });
   return {
     store,
@@ -210,6 +222,7 @@ export function createRateLimitService(liveSessions: (tokenId: string) => number
     claudeAvailable: claudeIsRunnable,
     now_ms: () => Date.now(),
     accounts: combinedMeters([accounts, tokenMeters]),
+    history: () => summarizeRateLimitHistory(readRateLimitHistory(historyFile), Date.now()),
     ...rotationControls,
   };
 }

@@ -34,4 +34,20 @@ export const usageViewKo = {
     cacheWrite: "캐시 쓰기",
     unknownModel: "(모델 기록 없음)",
   },
+  history: {
+    title: "각 창이 얼마나 찼는지",
+    intro:
+      "사용량 게이지가 측정한 5시간 창과 주간 창의 값을 구독별로 기록합니다. 피크는 창이 재설정될 때 얼마나 찼었는지입니다. 주간 창이 늘 가득 차기 훨씬 전에 재설정된다면 비용을 내고도 쓰지 않은 여유가 있다는 뜻입니다. 측정은 게이지나 이 화면이 열려 있을 때만 이루어지므로, 아무도 보지 않은 창은 실제보다 낮게 나올 수 있습니다.",
+    loading: "사용량 기록을 읽는 중…",
+    failed: "사용량 기록을 읽을 수 없습니다.",
+    empty: "아직 기록이 없습니다. 사용량 게이지나 이 화면이 열려 있는 동안 기록됩니다.",
+    since: "기록 시작",
+    weekAverage: "주간 피크(평균)",
+    recentWeeks: "최근 주",
+    weekNow: "이번 주",
+    fiveHourAverage: "5시간 피크(평균)",
+    fiveHourFull: "소진된 5시간 창",
+    resetOn: "{at}에 재설정",
+    defaultLogin: "기본 로그인",
+  },
 };

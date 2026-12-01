@@ -34,4 +34,20 @@ export const usageViewZhCN = {
     cacheWrite: "缓存写入",
     unknownModel: "（未记录模型）",
   },
+  history: {
+    title: "各窗口用到了多少",
+    intro:
+      "按订阅记录用量仪表测得的 5 小时窗口和每周窗口的数值。峰值是窗口重置时用到了多少。如果每周窗口总是在远未用满时就重置，说明有付了费却没用上的余量。只有在仪表或本页面打开时才会测量，所以无人查看的窗口可能显示得比实际低。",
+    loading: "正在读取用量记录…",
+    failed: "无法读取用量记录。",
+    empty: "还没有记录。用量仪表或本页面打开时会记录。",
+    since: "开始记录",
+    weekAverage: "每周峰值（平均）",
+    recentWeeks: "最近几周",
+    weekNow: "本周",
+    fiveHourAverage: "5 小时峰值（平均）",
+    fiveHourFull: "用尽的 5 小时窗口",
+    resetOn: "{at} 重置",
+    defaultLogin: "默认登录",
+  },
 };
