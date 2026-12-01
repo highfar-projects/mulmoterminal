@@ -16,6 +16,7 @@ import { createRateLimitStore, currentClaudeLimits, type ProbeState, type RateLi
 import { createRateLimitCacheWriter, rateLimitCacheFile, readRateLimitCache } from "./rate-limit-persist.js";
 import type { ClaudeStatus } from "../statusline.js";
 import type { ProbeStall } from "../../../common/probeStall.js";
+import type { RateLimitHistoryEntry } from "../../../common/rateLimitHistory.js";
 
 /** What one account's gauge needs, as the route sends it. */
 export interface AccountRateLimitReading {
@@ -54,6 +55,8 @@ export interface AccountRateLimitDeps<T extends MeteredLogin = AgentAccount> {
   claudeAvailable: () => boolean;
   /** Where a login's readings are cached; a spec points it away from ~/.mulmoterminal. */
   cacheFile?: (login: string) => string;
+  /** Told every reading that carried windows, for the usage history (rate-limit-history.ts). */
+  history?: (entry: RateLimitHistoryEntry) => void;
 }
 
 /** One account's gauge, from its store: Claude's windows only while they are recent enough to vouch
@@ -84,18 +87,36 @@ interface Meter {
 const PROBE_REPORT_KEY_BYTES = 8;
 
 /** A login's meter, seeded from its cache file and registered under the login. */
-function newMeter(login: string, cacheFile: (login: string) => string, meters: Map<string, Meter>): Meter {
+type HistoryRecord = (agent: RateLimitHistoryEntry["agent"], limits: RateLimits, reportedAt_ms: number) => void;
+
+function newMeter(login: string, cacheFile: (login: string) => string, meters: Map<string, Meter>, history?: HistoryRecord): Meter {
   const file = cacheFile(login);
   const write = createRateLimitCacheWriter(file);
   // The change hook is where the default service stops its probe once windows arrive; an
-  // account's does the same, and persists its own snapshot.
+  // account's does the same, persists its own snapshot, and adds the reading to the history.
   const store = createRateLimitStore(readRateLimitCache(file), (snapshot, agent) => {
     write(snapshot);
+    const reading = snapshot[agent];
+    if (reading) history?.(agent, reading.limits, reading.reportedAt_ms);
     if (agent === "claude") meters.get(login)?.stopProbe?.();
   });
   const meter: Meter = { store, stopProbe: null };
   meters.set(login, meter);
   return meter;
+}
+
+/** The history hook for one login. The label is looked up when a reading lands, so a renamed account
+ *  is recorded under its new name. */
+function historyRecord<T extends MeteredLogin>(
+  deps: AccountRateLimitDeps<T>,
+  login: string,
+  account: T,
+  loginOf: (account: T) => string,
+): HistoryRecord | undefined {
+  const { history } = deps;
+  if (!history) return undefined;
+  return (agent, limits, reportedAt_ms) =>
+    history({ login, label: deps.accounts().find((other) => loginOf(other) === login)?.label ?? account.label, agent, limits, reportedAt_ms });
 }
 
 export function createAccountRateLimits<T extends MeteredLogin = AgentAccount>(deps: AccountRateLimitDeps<T>) {
@@ -110,7 +131,9 @@ export function createAccountRateLimits<T extends MeteredLogin = AgentAccount>(d
 
   const meterFor = (account: T): Meter => {
     const login = loginOf(account);
-    return meters.get(login) ?? newMeter(login, deps.cacheFile ?? rateLimitCacheFile, meters);
+    const existing = meters.get(login);
+    if (existing) return existing;
+    return newMeter(login, deps.cacheFile ?? rateLimitCacheFile, meters, historyRecord(deps, login, account, loginOf));
   };
 
   const startProbe = (account: T, meter: Meter, now_ms: number): void => {

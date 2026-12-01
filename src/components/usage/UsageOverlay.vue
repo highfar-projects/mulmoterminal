@@ -1,11 +1,12 @@
 <script setup lang="ts">
 // What each rotation token has left of its 5h and 7d windows (#2919), one row per token, shown while
-// token rotation is on; and the retrospective of the last weeks (#3335), always. Polls the same readings as the
+// token rotation is on; how full each login's windows got before they reset; and the retrospective of the last weeks (#3335), always. Polls the same readings as the
 // toolbar's gauge, and only while it is open.
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import FullScreenOverlay from "../FullScreenOverlay.vue";
 import UsageRetrospective from "./UsageRetrospective.vue";
+import UsageWindowHistory from "./UsageWindowHistory.vue";
 import { useUsageView } from "../../composables/useUsageView";
 import { useEscapeToClose } from "../../composables/useEscapeToClose";
 import { useRateLimits } from "../../composables/useRateLimits";
@@ -110,6 +111,7 @@ const barClass = (window: TokenUsageWindow): string => ((window.leftPercent ?? 0
           </tbody>
         </table>
       </template>
+      <UsageWindowHistory />
       <UsageRetrospective />
     </div>
   </FullScreenOverlay>

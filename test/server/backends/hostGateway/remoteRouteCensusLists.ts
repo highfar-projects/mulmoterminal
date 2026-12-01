@@ -107,6 +107,9 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
     "GET /api/external/sessions/:param/asks/:param",
     "POST /api/external/sessions/:param/asks",
   ],
+  "Fork-only: the usage history is what THIS machine's meters recorded of its own logins; /usage is not offered for a remote host.": [
+    "GET /api/rate-limits/history",
+  ],
   "Fork-only: it restarts this server, or runs or manages a container on this machine.": [
     "GET /api/devcontainer/status",
     "GET /api/launch-configs",

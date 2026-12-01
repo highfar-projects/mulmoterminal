@@ -48,6 +48,17 @@ const meters = (accounts: AgentAccount[], over: Partial<AccountRateLimitDeps> = 
   });
 
 describe("createAccountRateLimits (#2215)", () => {
+  it("adds every reading to the history under the login and the account's label", () => {
+    const entries: unknown[] = [];
+    const m = meters([CW, WORK], { history: (entry) => entries.push(entry) });
+    m.refresh(NOW, RATE_LIMIT_STALE_MS);
+    m.reportClaudeStatus(probes[0]?.key ?? "", { limits: LIMITS, afterApiResponse: true }, NOW);
+    expect(entries).toEqual([
+      { login: "codex:/h/codex-work", label: "Codex work", agent: "codex", limits: LIMITS, reportedAt_ms: NOW },
+      { login: "claude:/h/claude-work", label: "Work", agent: "claude", limits: LIMITS, reportedAt_ms: NOW },
+    ]);
+  });
+
   it("reports nothing with no accounts — the route's body is then unchanged", () => {
     const m = meters([]);
     m.refresh(NOW, RATE_LIMIT_STALE_MS);

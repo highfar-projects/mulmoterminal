@@ -14,6 +14,7 @@ import { isProbeReportKey, readClaudeStatus } from "../statusline.js";
 import { currentClaudeLimits } from "./rate-limit-store.js";
 import type { ProbeState } from "./rate-limit-store.js";
 import type { RateLimitSnapshot, RateLimitStore } from "./rate-limit-store.js";
+import type { RateLimitHistorySummary } from "../../../common/rateLimitHistory.js";
 
 export interface RateLimitRouteDeps {
   store: RateLimitStore;
@@ -34,6 +35,8 @@ export interface RateLimitRouteDeps {
   /** Each account's meter (#2215). Absent in the specs that predate accounts; with no accounts
    *  configured it reports nothing, and the response is exactly what it always was. */
   accounts?: LoginRateLimits;
+  /** How full each login's windows got over the recorded weeks. Absent in the specs that predate it. */
+  history?: () => RateLimitHistorySummary;
 }
 
 /** What the routes ask of a set of per-login meters — the accounts', and the rotation tokens' (#2919). */
@@ -89,6 +92,11 @@ export function mountRateLimitRoutes(app: Express, deps: RateLimitRouteDeps): vo
 
   app.get("/api/rate-limits", (_req, res) => {
     res.json(responseBody(deps, deps.now_ms()));
+  });
+
+  // A pure read of what was already recorded: it starts no probe.
+  app.get("/api/rate-limits/history", (_req, res) => {
+    res.json(deps.history?.() ?? { logins: [] });
   });
 }
 

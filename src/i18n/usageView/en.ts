@@ -34,4 +34,20 @@ export const usageViewEn = {
     cacheWrite: "Cache write",
     unknownModel: "(model not recorded)",
   },
+  history: {
+    title: "How full each window got",
+    intro:
+      "Every 5-hour and weekly reading the usage gauge takes is kept, per subscription. A window's peak is how full it was when it reset; a weekly window that keeps resetting well below full is room paid for and left unused. Readings are only taken while the gauge or this screen is open, so a window nobody looked at can read lower than it was.",
+    loading: "Reading the usage history…",
+    failed: "Could not read the usage history.",
+    empty: "Nothing recorded yet. Readings are added while the usage gauge or this screen is open.",
+    since: "Since",
+    weekAverage: "Weekly peak (avg)",
+    recentWeeks: "Recent weeks",
+    weekNow: "This week",
+    fiveHourAverage: "5h peak (avg)",
+    fiveHourFull: "5h windows run out",
+    resetOn: "Reset on {at}",
+    defaultLogin: "Default login",
+  },
 };
