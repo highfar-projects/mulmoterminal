@@ -47,6 +47,10 @@ const ALT_BUFFER_ON = "\x1b[?1049h";
 const ALT_BUFFER_OFF = "\x1b[?1049l";
 const CLAUDE_TRACKING_REQUEST = "\x1b[?1002;1006h";
 
+// What tmux sends the outer terminal on every redraw — a resize, a re-attach (#3653). Measured off
+// a tmux 3.6a client with `mouse on`: the modes are reset and set again in the same write.
+const TMUX_REDRAW_MODES = "\x1b[?1006l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006h\x1b[?1000h\x1b[?1002h";
+
 const write = (term: Terminal, data: string) => new Promise<void>((resolve) => term.write(data, resolve));
 
 const openTerminals: Terminal[] = [];
@@ -65,7 +69,9 @@ const syncFrames: FrameScheduler = (fn) => {
   return () => {};
 };
 
-async function openWiredTerminal(options: { tracked?: boolean; scrollSpeed?: number; schedule?: FrameScheduler } = {}): Promise<Wired> {
+async function openWiredTerminal(
+  options: { tracked?: boolean; scrollSpeed?: number; schedule?: FrameScheduler; onScrolledUp?: (up: boolean) => void } = {},
+): Promise<Wired> {
   const term = new Terminal({ cols: COLS, rows: ROWS, allowProposedApi: true });
   openTerminals.push(term);
   const swallowedMouseModes = new Set<number>();
@@ -74,6 +80,7 @@ async function openWiredTerminal(options: { tracked?: boolean; scrollSpeed?: num
   const wheelControl = guardMouseTracking(term, swallowedMouseModes, {
     scrollSpeed: () => options.scrollSpeed ?? 1,
     schedule: options.schedule ?? syncFrames,
+    ...(options.onScrolledUp ? { onScrolledUp: options.onScrolledUp } : {}),
   });
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -459,6 +466,15 @@ describe("restoreToBottom on a real terminal", () => {
     expect(sent).toEqual([]);
   });
 
+  it("keeps the debt through tmux's reset-and-set on a redraw", async () => {
+    const { term, screen, sent, wheel: control } = await openWiredTerminal();
+    wheel(screen, -SIX_NOTCHES_PX);
+    await write(term, TMUX_REDRAW_MODES);
+    sent.length = 0;
+    control.restoreToBottom();
+    expect(downReports(sent)).toHaveLength(6);
+  });
+
   // The debt belongs to the app that was scrolled, and nothing identifies an app. If it survives
   // one exiting, the NEXT full-screen app is scrolled by a gesture made in the previous one — and
   // between the two there may be no restore and no wheel event to notice the gap, so the clearing
@@ -472,5 +488,90 @@ describe("restoreToBottom on a real terminal", () => {
     sent.length = 0;
     control.restoreToBottom();
     expect(sent).toEqual([]);
+  });
+});
+
+// What the conversation button is shown from (#3650): the debt crossing zero, told once per crossing.
+describe("onScrolledUp on a real terminal", () => {
+  const wheel = (screen: HTMLElement, deltaY: number) =>
+    screen.dispatchEvent(new WheelEvent("wheel", { deltaY, clientX: 115, clientY: 250, bubbles: true, cancelable: true }));
+  const SIX_NOTCHES_PX = 120;
+
+  async function watched(options: { tracked?: boolean; schedule?: FrameScheduler } = {}) {
+    const told: boolean[] = [];
+    const wired = await openWiredTerminal({ ...options, onScrolledUp: (up) => told.push(up) });
+    return { ...wired, told };
+  }
+
+  it("says nothing before the user scrolls", async () => {
+    const { told } = await watched();
+    expect(told).toEqual([]);
+  });
+
+  it("says up once, however far the user goes", async () => {
+    const { screen, told } = await watched();
+    wheel(screen, -SIX_NOTCHES_PX);
+    wheel(screen, -SIX_NOTCHES_PX);
+    expect(told).toEqual([true]);
+  });
+
+  it("says down only once the user is all the way back", async () => {
+    const { screen, told } = await watched();
+    wheel(screen, -SIX_NOTCHES_PX);
+    wheel(screen, -SIX_NOTCHES_PX);
+    wheel(screen, SIX_NOTCHES_PX);
+    expect(told).toEqual([true]);
+    wheel(screen, SIX_NOTCHES_PX);
+    expect(told).toEqual([true, false]);
+  });
+
+  it("says nothing for a wheel DOWN at the bottom, which the debt does not go below", async () => {
+    const { screen, told } = await watched();
+    wheel(screen, SIX_NOTCHES_PX);
+    expect(told).toEqual([]);
+  });
+
+  it("says down when a submit's return to the bottom has paid the debt", async () => {
+    const { screen, told, wheel: control } = await watched();
+    wheel(screen, -SIX_NOTCHES_PX);
+    control.restoreToBottom();
+    expect(told).toEqual([true, false]);
+  });
+
+  it("waits for the LAST batch of a paced return before saying down", async () => {
+    const frames: (() => void)[] = [];
+    const { screen, told, wheel: control } = await watched({ schedule: (fn) => (frames.push(fn), () => {}) });
+    wheel(screen, -SIX_NOTCHES_PX);
+    control.restoreToBottom(); // the first batch is paid now, the rest wait for frames
+    expect(told).toEqual([true]);
+    frames.splice(0).forEach((fn) => fn());
+    expect(told).toEqual([true, false]);
+  });
+
+  it("says down when the app leaves the alternate buffer", async () => {
+    const { term, screen, told } = await watched();
+    wheel(screen, -SIX_NOTCHES_PX);
+    await write(term, ALT_BUFFER_OFF);
+    expect(told).toEqual([true, false]);
+  });
+
+  it("says down when the app drops mouse tracking without leaving the buffer", async () => {
+    const { term, screen, told } = await watched();
+    wheel(screen, -SIX_NOTCHES_PX);
+    await write(term, "\x1b[?1002;1006l");
+    expect(told).toEqual([true, false]);
+  });
+
+  it("stays up through tmux's reset-and-set on a redraw (#3653)", async () => {
+    const { term, screen, told } = await watched();
+    wheel(screen, -SIX_NOTCHES_PX);
+    await write(term, TMUX_REDRAW_MODES);
+    expect(told).toEqual([true]);
+  });
+
+  it("says nothing for an app that never asked for the mouse — xterm owns that wheel", async () => {
+    const { screen, told } = await watched({ tracked: false });
+    wheel(screen, -SIX_NOTCHES_PX);
+    expect(told).toEqual([]);
   });
 });

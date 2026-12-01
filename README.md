@@ -342,7 +342,7 @@ npx github:highfar-projects/mulmoterminal#main     # the same, pinned to the new
   `npm error code ECOMPROMISED` / `Lock compromised`. Volta can pin an older npm than Node's own:
   check `npm -v`, and with Volta start it as
   `volta run --node 24.21.0 --bundled-npm npx github:highfar-projects/mulmoterminal`.
-- **The first start takes a few minutes**: npm installs the build tools and builds the web UI
+- **The first start takes a few minutes**: npm installs the build tools and builds the web UI and the server
   (`prepare` → `scripts/build-if-missing.mjs`). Later starts reuse npm's cache.
 - **No update notice from npm.** The registry's `mulmoterminal` is upstream's, so the startup check
   never offers `npx mulmoterminal@latest`, which would replace the fork. It compares the commit it
@@ -560,6 +560,14 @@ this machine, and `--port <port>` stops only that one). All three run the same s
 with `tmux` installed the agent sessions survive and come back under **Settings → Sessions that
 survived a restart**; without it they end with the server.
 
+**Installing a plugin.** `npx mulmoterminal@latest plugin add <npm name | github:owner/repo[#tag]>`
+downloads a [gui-chat-protocol](https://www.npmjs.com/package/gui-chat-protocol) plugin, checks it,
+asks, and adds it to the workspace's `plugins/plugins.json` — the ledger MulmoClaude reads too.
+`plugin list` and `plugin remove <name>` go with it, and **Settings → Installed plugins** does the
+same from the app (Check shows what would be installed; Install takes exactly that); restart the
+server afterwards. Nothing the plugin ships runs until then. A private GitHub repository needs
+`GITHUB_TOKEN` set to a token that can read it. [Guide](docs/guide/en/installed-plugins.md#install).
+
 **First-run setup (optional).** `npx mulmoterminal@latest init` checks your environment (Node ≥ 24.15
 and every CLI in the table above), says how to update when Node is behind the latest LTS of its line
 or Claude Code is behind its `stable` release, seeds the launcher's **directory
@@ -608,14 +616,14 @@ and is not repeated. Disable with `MULMOTERMINAL_NO_UPDATE_CHECK=1` (or `NO_UPDA
 
 Options: `--cwd <dir>` (working directory — relative paths allowed; defaults to the
 directory you run the command from), `--port <n>` (default 34567; the
-`PORT` environment variable is used when the flag is absent), `--no-open`,
-`--version`, `--help`.
+`PORT` environment variable is used when the flag is absent), `--office` (open in office mode,
+one chat with the agent — see **Office mode** below), `--no-open`, `--version`, `--help`.
 
 ```bash
 npx mulmoterminal@latest --cwd ./my-project   # work in a specific directory
 ```
 
-The published package ships the server (run via `tsx`) plus the pre-built web UI;
+The published package ships the server compiled to JavaScript (run under plain Node) plus the pre-built web UI;
 `npx mulmoterminal@latest` checks for the `claude` CLI — or for whichever agent you set as the
 default — picks a free port, starts the server, and opens the browser. For local development from a clone, see
 [Running](#running).
@@ -983,6 +991,12 @@ itself — a shell, or Codex's normal screen — scrolls through tmux: a wheel-u
 copy-mode, where keys move through the history instead of reaching the program. While a pane is
 in it, the cell shows a **"Viewing history" banner** with a **Back to input** button; `q` works
 too. Leaving sends nothing to the program, and keys typed right after the button are not lost.
+In an agent cell whose conversation can be read (Claude, Codex, Cursor, Copilot, Grok,
+Antigravity), reaching the **top** of that history adds a second button under the banner,
+**Earlier messages in the conversation view**: it leaves copy-mode and opens the cell's
+Conversation pane, which reads back to the first turn. With Claude Code's full-screen view
+(`"tui": "fullscreen"`), which scrolls inside the program rather than through tmux, the same
+button appears once you have scrolled back in it.
 
 **Installing tmux** (optional):
 
@@ -1045,7 +1059,7 @@ server under **WSL**.
 | Layer    | Technology |
 | -------- | ---------- |
 | Frontend | Vue 3 (`<script setup>` + TypeScript), Vue Router, Vite, xterm.js (`@xterm/*`), CodeMirror 6, socket.io-client |
-| Backend  | Node (ESM, TypeScript run via `tsx`), Express 5, `ws` (terminal WebSocket), `node-pty`, socket.io, `@modelcontextprotocol/sdk` (in-process GUI MCP) |
+| Backend  | Node (ESM, TypeScript: compiled into `build/` for the package, run via `tsx` from a clone), Express 5, `ws` (terminal WebSocket), `node-pty`, socket.io, `@modelcontextprotocol/sdk` (in-process GUI MCP) |
 | Plugins  | GUI-protocol Vue plugins (`@mulmoclaude/*`, `@mulmochat-plugin/*`): markdown, form, image, chart, HTML, collection, accounting, mulmoscript (MulmoCast video/slides), google |
 | Tests    | Vitest + @vue/test-utils + jsdom |
 
@@ -1450,7 +1464,7 @@ yarn dev:server         # backend only  (node --import tsx --env-file-if-exists=
 yarn dev:client         # Vite dev server only
 
 yarn typecheck          # type-check everything (vue-tsc -b)
-yarn build              # type-check + vite build -> dist/
+yarn build              # type-check + vite build -> dist/, then the server -> build/
 yarn server             # run backend; serves dist/ + the APIs on :34567
 yarn test               # vitest run
 ```
@@ -1458,7 +1472,8 @@ yarn test               # vitest run
 `yarn typecheck` covers the whole repo. The root `tsconfig.json` is a solution
 file that references all five projects, so one `vue-tsc -b` builds them:
 `tsconfig.app.json` (client), `tsconfig.node.json` (vite config),
-`tsconfig.server.json` (backend, run directly via `tsx` with no build step),
+`tsconfig.server.json` (backend, run directly via `tsx` in development; `yarn build`
+also compiles it into `build/` through `tsconfig.build-server.json`),
 plus `tsconfig.test.json` and `tsconfig.test-server.json` for the specs — which
 need checking of their own because vitest strips types rather than checking
 them. They exist as separate projects because each has its own compiler options
@@ -2032,7 +2047,7 @@ load a server it has not APPROVED and says nothing when it skips one, so each en
 | | Workspace cell / single view | Project-directory grid cell |
 |---|---|---|
 | How it arrives | generated per spawn into `--mcp-config` (Claude), `-c mcp_servers.<id>.url=` (Codex) or `--additional-mcp-config` (Copilot) | the user's OWN per-folder config — `.mcp.json`, `claude mcp add -s local` |
-| Server id | **`mt`** | **`mulmoterminal-render`**, `-data`, `-media`, `-external` — one per tool group |
+| Server id | **`mt`** | **`mulmoterminal-render`**, `-data`, `-media`, `-external`, `-plugins` — one per tool group |
 | Tools carried | all of them, on one URL | only the groups that directory registered |
 | Tool name looks like | `mcp__mt__presentChart` | `mcp__mulmoterminal-render__presentChart` |
 
@@ -2046,7 +2061,7 @@ servers are named by group alone, because Muse composes the tool name out of bot
 | | Muse cell (anywhere) |
 |---|---|
 | How it arrives | a `mulmoterminal` plugin installed for the machine, re-registered whenever the bridge path or port changes |
-| Server id | **`render`**, `data`, `media`, `external` — inside the `mulmoterminal` plugin |
+| Server id | **`render`**, `data`, `media`, `external`, `plugins` — inside the `mulmoterminal` plugin |
 | Tools carried | only the groups that directory registered; the rest serve an empty toolset |
 | Tool name looks like | `mcp__plugin_mulmoterminal_render__presentChart` |
 
@@ -2320,11 +2335,28 @@ narrow and tall for one record you are discussing — and each position keeps it
     `questionPaneEnabled` is on: that setting is about a pane beside a terminal you can see,
     and under the chat the dialog is on a screen you cannot. Anything
     else the session waits on — a permission prompt, a plan approval, a login — exists only as
-    a screen, so the view says so and offers the terminal. **Sending is paused meanwhile**.
+    a screen, so **the part of the terminal that holds it opens in a framed window over the
+    chat**, labelled **Answer here**, with the keys going to it; it closes once the dialog is
+    answered. **Sending is paused meanwhile.** A line under the conversation says what the
+    session is waiting on and still offers **Open terminal**; while the Changes panel or a close
+    confirmation is over the chat the window is not drawn, and that line is what remains.
+  - **While a new session starts**, before the agent has said anything, the same window shows
+    what it started with, labelled **Session start**, and closes at the session's first hook.
   - **The terminal underneath counts as not viewed**, so a permission prompt marks the cell as
     waiting on you even while it is enlarged. A finished turn in the enlarged cell is marked
     read, since its reply is in the chat in front of you.
   - It shows the **newest page** of the conversation; for older turns, use the Conversation pane.
+- **Office mode** — `npx mulmoterminal@latest --office`, or the `/office` address of a running
+  server, shows the app as **one chat with the agent**: the workspace's Claude cell enlarged in
+  the chat view, with the toolbar, roster and cell headers left out. It is the same server,
+  grid, cells and sessions shown differently, not a second app.
+  - A bar at the top has **New chat**, **Chats** (the workspace's conversations, to go back to
+    one), **Settings**, and **MulmoTerminal**, back to the full app.
+  - The tab remembers it, so a reload stays in office mode; another tab on the plain address is
+    the normal MulmoTerminal.
+  - It keeps its own grid, in this browser only, so it starts with one new chat rather than the
+    terminals already open, and a conversation open in a tab on the plain address shows as
+    busy in its list. A conversation cannot be closed from inside office mode.
 - **Notifications** (🔔) — a toolbar bell with an unread badge and a dropdown of active
   notifications; click a row to jump to its session.
 - **Star MulmoTerminal** — a star button in the grid toolbar that stars the project on GitHub
@@ -2598,7 +2630,8 @@ From a shell: `mulmoterminal room read <room>` · `room post <room> <text…> [-
 | Endpoint | Purpose |
 | -------- | ------- |
 | `POST /api/mcp/:sessionId` | Per-session GUI MCP server (Streamable HTTP; `GET`/`DELETE` → 405). |
-| `POST /api/plugin/:toolName` | GUI-plugin dispatch (incl. `spawnBackgroundChat`, `manageAccounting`, `presentHtml`). `spawnBackgroundChat` takes an optional `guiGroups` (claude, codex and copilot): a list of tool groups (`render`, `data`, `media`, `external`) the spawned session is limited to, `[]` for no GUI tool. The limit holds across a resume, including a codex resume opened by its rollout id. It is not a sandbox: the tools stay callable over HTTP. Session-to-session tools: `sendToSession` / `waitForSessionReply` (message a session you started, then read its answer), `reviewSettings` (the repository's declared reviewer, the skill it follows, round limit and LGTMs needed), `requestReview` / `endReview` (run one review round of a PR in the reviewer session; when `reviewer` is left out, MulmoTerminal starts the repository's declared reviewer itself in a worktree of the PR's head and keeps it for later rounds; a codex reviewer never stops on an approval prompt, and sandbox refusals return as failures; close it after the merge), `startIssueSession` (start an implementer on an issue in its own worktree, up to the global limit; a codex implementer never stops on an approval prompt, and sandbox refusals return as failures. Both keep these grants when their cell is reopened after codex has exited and the conversation is resumed.) Details: [review loop](docs/guide/en/config.md#dir-review), [how many issues run at once](docs/guide/en/config.md#max-issue-sessions). |
+| `POST /api/plugin/:toolName` | GUI-plugin dispatch (incl. `spawnBackgroundChat`, `manageAccounting`, `presentHtml`). `spawnBackgroundChat` takes an optional `guiGroups` (claude, codex and copilot): a list of tool groups (`render`, `data`, `media`, `external`, `plugins`) the spawned session is limited to, `[]` for no GUI tool. The limit holds across a resume, including a codex resume opened by its rollout id. It is not a sandbox: the tools stay callable over HTTP. Session-to-session tools: `sendToSession` / `waitForSessionReply` (message a session you started, then read its answer), `reviewSettings` (the repository's declared reviewer, the skill it follows, round limit and LGTMs needed), `requestReview` / `endReview` (run one review round of a PR in the reviewer session; when `reviewer` is left out, MulmoTerminal starts the repository's declared reviewer itself in a worktree of the PR's head and keeps it for later rounds; a codex reviewer never stops on an approval prompt, and sandbox refusals return as failures; close it after the merge), `startIssueSession` (start an implementer on an issue in its own worktree, up to the global limit; a codex implementer never stops on an approval prompt, and sandbox refusals return as failures. Both keep these grants when their cell is reopened after codex has exited and the conversation is resumed.) Details: [review loop](docs/guide/en/config.md#dir-review), [how many issues run at once](docs/guide/en/config.md#max-issue-sessions). |
+| `GET /api/plugins/runtime/list`, `GET /api/plugins/runtime/:pkg/:version/*` | Plugins installed into the workspace ledger (`<workspace>/plugins/plugins.json`, shared with MulmoClaude): the list the browser loads their Views from, and the files of each extracted plugin. Their tools are offered in the `plugins` tool group and are never pre-approved by MulmoTerminal — but most agents are started in a mode that does not ask before a tool runs, so only a Codex cell in a project folder reliably asks ([guide](docs/guide/en/installed-plugins.md#approval)); a tool MulmoTerminal ships keeps its name. Paths and shapes are MulmoClaude's. |
 | `POST /api/session/:id/close` | End a session **and close the cell showing it**, as if its agent had exited (`/exit`) — the counterpart of `spawnBackgroundChat` for an agent that replaces its worker. Answers `{ ok, ended }`, where `ended` says whether the tmux session is really gone. The session is never adopted later as an unplaced cell. (`POST /api/session/:id/terminate` ends a session but leaves its cell showing `[session ended]`; a cell's own restart uses it.) |
 | `GET /api/agent/toolResults/:id` · `POST /api/agent/toolResult` | GUI-panel result history / persist. |
 | `GET /api/tools` · `GET /api/tool-calls/:id` | Available tools / tool-call history. |
@@ -2650,7 +2683,7 @@ connection (or reattach to an existing background PTY).
 | `{ "type": "session", "id": string }` | Sent immediately on connect — the session id this socket is bound to (lets the client learn a new session's generated id). |
 | `{ "type": "output", "data": string }` | PTY output to write to the terminal. On reattach, the first `output` frame is the replayed tail buffer (≤ 64 KB). |
 | `{ "type": "exit", "exitCode": number, "signal": number, "lifetimeMs": number, "reattached": boolean, "ended": boolean }` | The pty exited; the socket then closes. `ended` is true only when the SESSION ended (tmux closed with the program) — a tmux client killed from outside, or an exit after an explicit close or restart, sends `false`. Under tmux `exitCode` is the client's and reads `0` even when the program failed. `lifetimeMs` is this pty's, which on a reattach (`reattached: true`) is not the program's. An agent cell closes itself on `ended` unless the program died while starting. The three newer fields are additive; a client treats their absence as "not ended". |
-| `{ "type": "paneMode", "inCopyMode": boolean }` | tmux-backed sessions only: whether the pane is in tmux copy-mode, where keys go to tmux instead of the program. Sent when it changes, and again to a reattached socket. |
+| `{ "type": "paneMode", "inCopyMode": boolean, "atTop": boolean }` | tmux-backed sessions only: whether the pane is in tmux copy-mode, where keys go to tmux instead of the program, and whether copy-mode has reached the top of the pane's history (always `false` outside copy-mode). Sent when either changes, and again to a reattached socket. `atTop` is additive; a client treats its absence as `false`. |
 
 **Client → server** (JSON text frames):
 

@@ -2061,10 +2061,10 @@
   resolved "https://registry.yarnpkg.com/@mulmoclaude/common/-/common-1.6.0.tgz#b20164c81ce1e4fadf7bb827b62a0719ff2d3e20"
   integrity sha512-pXVxlmI63AJtOTdDk81M2a9U6f5RcqfKoqgVbK+INm/OsN3hEWASCj8hFyiZSdQ0q2jzjPpGqcZI9JGbNQFRqQ==
 
-"@mulmoclaude/core@^7.3.1":
-  version "7.3.1"
-  resolved "https://registry.yarnpkg.com/@mulmoclaude/core/-/core-7.3.1.tgz#c6c050d48d46c8977b709e70666425b7bea2c9e9"
-  integrity sha512-fcw9JlnEgRu3ehpFBP88h26iMXPP2dswaXf0HwMg7KLMW+GMGPiexC0gno5LNeZbQP5mRfVLODFDIags46B0Vg==
+"@mulmoclaude/core@^7.5.0":
+  version "7.5.0"
+  resolved "https://registry.yarnpkg.com/@mulmoclaude/core/-/core-7.5.0.tgz#76f9fa0a99939575694834dd8766d156fa32f819"
+  integrity sha512-hRp+Q/ptH5x+Ta7E6c22RJB8QEQBNmjMGQzJIVo7nJ2XpUp+I3EhULEX9wpc2Vd6qyAqxbF92+IHIryyCYqotg==
   dependencies:
     "@duckdb/node-api" "^2.0.0-r.1"
     "@gui-chat-plugin/common" "^0.1.0"
@@ -9040,10 +9040,15 @@ wrappy@1:
   resolved "https://registry.yarnpkg.com/wrappy/-/wrappy-1.0.2.tgz#b5243d8f3ec1aa35f1364605bc0d1036e30ab69f"
   integrity sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==
 
-ws@8.23.0, ws@^8.18.0, ws@^8.21.0, ws@^8.23.0, ws@~8.21.0:
-  version "8.23.0"
-  resolved "https://registry.yarnpkg.com/ws/-/ws-8.23.0.tgz#e1af4314ad9d4cfde4684d08a9f09b322830e84e"
-  integrity sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==
+ws@^8.18.0, ws@^8.21.0, ws@^8.23.0, ws@^8.23.1:
+  version "8.23.1"
+  resolved "https://registry.yarnpkg.com/ws/-/ws-8.23.1.tgz#7e32c1948f0a77872fa2fd0580970683986b5fdc"
+  integrity sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==
+
+ws@~8.21.0:
+  version "8.21.3"
+  resolved "https://registry.yarnpkg.com/ws/-/ws-8.21.3.tgz#660b4faddb6a3e575c86e078126919961f4de4fc"
+  integrity sha512-201TZ/kPWxoPr/OKWjquZR1SWKXcvxdH+e1xrx89b3YbmzLMFCLfnaG1HFIgWzJOEWZ7MvpK++odZufgYR50Rw==
 
 xml-name-validator@^5.0.0:
   version "5.0.0"

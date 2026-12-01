@@ -35,6 +35,7 @@ import { headerChipsEn } from "./headerChips/en";
 import { headerButtonsEn } from "./headerButtons/en";
 import { settingsControlsEn } from "./settingsControls/en";
 import { settingsHelpEn } from "./settingsHelp/en";
+import { settingsTabLabelsEn } from "./settingsTabLabels/en";
 import { shortcutsEn } from "./shortcuts/en";
 import { filesTreeEn } from "./filesTree/en";
 import { previewCodeCopyEn } from "./previewCodeCopy/en";
@@ -43,6 +44,7 @@ import { skillsViewEn } from "./skillsView/en";
 import { libraryViewEn } from "./libraryView/en";
 import { processesViewEn } from "./processesView/en";
 import { githubBoardEn } from "./githubBoard/en";
+import { officeEn } from "./office/en";
 export const en = {
   settings: {
     title: "Settings",
@@ -51,51 +53,7 @@ export const en = {
     sectionsNav: "Settings sections",
     sectionPicker: "Settings section",
 
-    groups: {
-      appearance: "Appearance",
-      projects: "Projects",
-      launch: "Header & launch",
-      input: "Input",
-      models: "Models & servers",
-      notifications: "Notifications",
-      integrations: "Integrations",
-      sessions: "Sessions",
-      help: "Help",
-    },
-
-    tabs: {
-      language: "Language",
-      theme: "Theme",
-      font: "Terminal font",
-      fontSize: "Terminal font size",
-      scroll: "Terminal scroll speed",
-      waitingRows: "Waiting rows",
-      gridHeader: "Grid header read-outs",
-      toolbarPins: "Toolbar pins",
-      dirAppearance: "Directory appearance",
-      dirSettings: "Directory settings",
-      dirOrder: "Sort order",
-      launchers: "Launch commands",
-      headerChrome: "Header buttons and chips",
-      terminalKeys: "Terminal keys",
-      shortcuts: "Keyboard shortcuts",
-      voice: "Voice input",
-      models: "Models and backends",
-      mcp: "MCP servers",
-      sounds: "Notification sounds",
-      push: "Web Push notifications",
-      quickCommands: "Phone quick commands",
-      github: "GitHub and GitLab",
-      prRepos: "Pull request repos",
-      google: "Google account",
-      botJobs: "Bot jobs",
-      sessions: "Sessions and background tasks",
-      surviving: "Sessions that survived a restart",
-      cost: "Cost (estimated)",
-      quit: "Quit MulmoTerminal",
-      help: "Help & user guide",
-      releaseNotes: "Release notes",
-    },
+    ...settingsTabLabelsEn,
 
     terminalKeys: {
       copyOnSelect: "Copy a selection as soon as it settles",
@@ -628,6 +586,7 @@ export const en = {
       manual: { label: "Manual", detail: "Arrange cells yourself: drag a row by its header in the roster, or use the move buttons" },
       priority: { label: "Project priority", detail: "By each project's orderPriority in .mulmoterminal.json, lowest first" },
     },
+    custom: { detail: "Defined in gridOrders in config.json", missing: "No longer in gridOrders: cells stay in the order you arranged" },
   },
   featureMenu: {
     trigger: "More features",
@@ -672,6 +631,7 @@ export const en = {
   ...libraryViewEn,
   ...processesViewEn,
   ...githubBoardEn,
+  ...officeEn,
   tips: tipsEn,
   blueprints: blueprintsEn,
 } as const;

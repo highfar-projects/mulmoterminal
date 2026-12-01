@@ -22,6 +22,7 @@ import { headerChipsKo } from "./headerChips/ko";
 import { headerButtonsKo } from "./headerButtons/ko";
 import { settingsControlsKo } from "./settingsControls/ko";
 import { settingsHelpKo } from "./settingsHelp/ko";
+import { settingsTabLabelsKo } from "./settingsTabLabels/ko";
 import { shortcutsKo } from "./shortcuts/ko";
 import { filesTreeKo } from "./filesTree/ko";
 import { previewCodeCopyKo } from "./previewCodeCopy/ko";
@@ -31,6 +32,7 @@ import { libraryViewKo } from "./libraryView/ko";
 import { processesViewKo } from "./processesView/ko";
 import { githubBoardKo } from "./githubBoard/ko";
 import { transcriptPaneKo } from "./transcriptPane/ko";
+import { officeKo } from "./office/ko";
 
 // 한국어. `Messages`는 en.ts의 모양 그대로라서 키를 하나라도 빠뜨리면 컴파일이 실패한다 ——
 // 실행 중에 조용히 영어로 되돌아가 아무도 눈치채지 못하는 상태는 생기지 않는다.
@@ -45,51 +47,7 @@ export const ko: Messages = {
     sectionsNav: "설정 항목",
     sectionPicker: "설정 항목",
 
-    groups: {
-      appearance: "화면",
-      projects: "프로젝트",
-      launch: "헤더와 실행",
-      input: "입력",
-      models: "모델과 서버",
-      notifications: "알림",
-      integrations: "연동",
-      sessions: "세션",
-      help: "도움말",
-    },
-
-    tabs: {
-      language: "언어",
-      theme: "테마",
-      font: "터미널 글꼴",
-      fontSize: "터미널 글자 크기",
-      scroll: "터미널 스크롤 속도",
-      waitingRows: "기다리는 행",
-      gridHeader: "그리드 헤더 표시",
-      toolbarPins: "툴바 고정",
-      dirAppearance: "디렉터리 모양",
-      dirSettings: "디렉터리 설정",
-      dirOrder: "정렬 순서",
-      launchers: "실행 명령",
-      headerChrome: "헤더 버튼과 칩",
-      terminalKeys: "터미널 키",
-      shortcuts: "키보드 단축키",
-      voice: "음성 입력",
-      models: "모델과 백엔드",
-      mcp: "MCP 서버",
-      sounds: "알림음",
-      push: "Web Push 알림",
-      quickCommands: "휴대폰 상용구",
-      github: "GitHub와 GitLab",
-      prRepos: "풀 리퀘스트 저장소",
-      google: "Google 계정",
-      botJobs: "봇 작업",
-      sessions: "세션과 백그라운드 작업",
-      surviving: "재시작에서 살아남은 세션",
-      cost: "비용(추정)",
-      quit: "MulmoTerminal 종료",
-      help: "도움말과 사용자 가이드",
-      releaseNotes: "릴리스 노트",
-    },
+    ...settingsTabLabelsKo,
 
     terminalKeys: {
       copyOnSelect: "선택이 끝나는 즉시 복사하기",
@@ -608,6 +566,7 @@ export const ko: Messages = {
       manual: { label: "수동", detail: "직접 정렬합니다. 목록에서는 행의 헤더를 드래그하거나 각 셀의 이동 버튼을 사용합니다" },
       priority: { label: "프로젝트 우선순위", detail: "각 프로젝트 .mulmoterminal.json 의 orderPriority 가 작은 순" },
     },
+    custom: { detail: "config.json 의 gridOrders 에서 정의한 정렬", missing: "gridOrders 에 더 이상 없습니다. 직접 정렬한 순서 그대로입니다" },
   },
   featureMenu: {
     trigger: "기타 기능",
@@ -653,6 +612,7 @@ export const ko: Messages = {
   ...processesViewKo,
   ...githubBoardKo,
   ...transcriptPaneKo,
+  ...officeKo,
   tips: tipsKo,
   blueprints: blueprintsKo,
 };

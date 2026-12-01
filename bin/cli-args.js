@@ -13,7 +13,7 @@ import { isIP } from "node:net";
 import { LAUNCH_COMMAND } from "./launch-command.js";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { NODE_DOWNLOAD_URL } from "./node-install.js";
 
 // The v4 loopback every local client of this server dials by literal — `guiMcpUrlTemplate` in
@@ -227,6 +227,15 @@ export function browserUrl(port) {
   return new URL(`http://localhost:${port}`).origin;
 }
 
+/** The page `--office` opens: the app as a chat with one agent (plans/launch-mulmooffice.md).
+ *  The router's own `/office` route, pinned to this by a spec since the two cannot share a module. */
+export const OFFICE_PATH = "/office";
+
+/** Where the browser is sent once the server answers: the address itself, or office mode's page on it. */
+export function pageToOpen(url, office) {
+  return office ? `${url}${OFFICE_PATH}` : url;
+}
+
 /**
  * Where to send the browser, and what to say about it — as one decision, because the two answers
  * have to agree.
@@ -290,6 +299,18 @@ export function chooseCwd(args, env) {
   // called "--port"), so anything flag-shaped is treated as absent.
   if (value === undefined || value.startsWith("-")) return { error: "--cwd requires a directory path" };
   return { path: value, mustExist: true };
+}
+
+/**
+ * The workspace a `chooseCwd` result names, made absolute against `baseDir`. Every command that
+ * takes `--cwd` goes through this, so the launcher and `plugin` agree on which folder a set of
+ * arguments means — and on refusing an explicit `--cwd` that is not an existing directory.
+ */
+export function resolveWorkspace(choice, baseDir, isDirectory) {
+  if ("error" in choice) return choice;
+  const abs = resolve(baseDir, choice.path);
+  if (choice.mustExist && !isDirectory(abs)) return { error: `--cwd is not a directory: ${abs}` };
+  return { path: abs };
 }
 
 /**
@@ -480,8 +501,8 @@ export function unsupportedNodeMessage(version, execPath, upgrade) {
  * `--launch-dir` too: the spawn's own cwd is the package directory, so the server cannot see where
  * the user ran the command, and a `./` path in config.json (`playfulMedia`) is read from there.
  */
-export function serverNodeArgs(serverEntry, launchDir, port, declaredAgent = null, envFiles = serverEnvFiles(launchDir)) {
-  const base = ["--import", "tsx", ...envFiles.map((file) => `--env-file-if-exists=${file}`), serverEntry, "--port", String(port), "--launch-dir", launchDir];
+export function serverNodeArgs(loaderArgs, serverEntry, launchDir, port, declaredAgent = null, envFiles = serverEnvFiles(launchDir)) {
+  const base = [...loaderArgs, ...envFiles.map((file) => `--env-file-if-exists=${file}`), serverEntry, "--port", String(port), "--launch-dir", launchDir];
   return declaredAgent === null ? base : [...base, "--agent", declaredAgent];
 }
 

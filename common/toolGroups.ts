@@ -17,7 +17,10 @@
 //   data     — reads/writes the workspace's structured data (collections, accounting).
 //   media    — generation that is slow, costly, and lands files on disk.
 //   external — reaches a third-party account or API.
-export const TOOL_GROUPS = ["render", "data", "media", "external"] as const;
+//   plugins  — tools from plugins the user installed into the workspace ledger
+//              (`<workspace>/plugins/plugins.json`). Their code is the user's choice, not this
+//              repo's, so what a call can do is unknown: the group is never pre-approved.
+export const TOOL_GROUPS = ["render", "data", "media", "external", "plugins"] as const;
 
 export type ToolGroup = (typeof TOOL_GROUPS)[number];
 
@@ -34,7 +37,8 @@ export const isToolGroup = (value: unknown): value is ToolGroup => TOOL_GROUPS.s
 // and that is exactly the line the grouping exists to draw. Neither media tool is in
 // AUTO_ALLOWED_TOOLS, so enabling the group still leaves Claude Code's permission prompt in
 // front of the spend (same reasoning as presentDocument below).
-export const CANVAS_TOOL_GROUPS: readonly ToolGroup[] = ["render", "media"];
+// `plugins` is in because an installed plugin's result is drawn in the same panel by its own View.
+export const CANVAS_TOOL_GROUPS: readonly ToolGroup[] = ["render", "media", "plugins"];
 
 // The groups the COLLECTIONS pane is made of. `data` is the group manageCollection and
 // presentCollection belong to, and the pane is a window onto exactly that store — a directory
@@ -68,6 +72,7 @@ export const TOOL_GROUP_HEADINGS: Record<ToolGroup, string> = {
   data: "Workspace data",
   media: "Canvas",
   external: "External accounts",
+  plugins: "Installed plugins",
 };
 
 // Which group each GUI tool belongs to.
@@ -109,6 +114,16 @@ const GROUP_BY_TOOL = new Map<string, ToolGroup>([
   ["presentBrep", "render"],
   // The cell's own right pane (#3022): show a file, or a checklist for the human. Render because
   // they only put something in front of the user — what they send back is typed by the user's Send.
+  // retouchPhoto draws a photo with adjustments on the Canvas and writes nothing: the JPEG save is a
+  // download the user starts in the browser. That is render's line, not media's "slow, costly, lands
+  // files on disk" — and in media it was missing from every cell whose directory left media off.
+  ["retouchPhoto", "render"],
+  // composeLayers draws a document of layers by the same rule: photos read through the one-file grant, nothing
+  // written but the PNG / JPEG download the user starts.
+  ["composeLayers", "render"],
+  // drawVector draws a vector document as an SVG image on the card; it reads nothing and writes nothing but the
+  // SVG / PNG download the user starts.
+  ["drawVector", "render"],
   ["showInPane", "render"],
   ["requestCheck", "render"],
 
@@ -262,6 +277,13 @@ export const LEGACY_GUI_SERVER_IDS: readonly string[] = ["mulmoterminal-gui"];
 // round costs more attention than it buys from an agent that already has a shell. If that
 // trade is ever revisited, moving the name to NEVER_AUTO_APPROVED_TOOLS is the whole change for
 // claude; for codex a group is approved as a whole, so it would also have to leave `render`.
+//
+// `retouchPhoto` clears the bar with room to spare: no process, no network, no cost, and nothing
+// written. It does read the image at the path it is given, through the one-file grant, but nothing
+// of the file comes back to the agent — its result carries only the path and the values — so the
+// photo reaches the user's own Canvas and no further, and only image types are accepted.
+// `composeLayers` is the same case: it reads only the photos its layers name, the same way, and returns
+// only the document. `drawVector` reads no file at all.
 export const AUTO_ALLOWED_TOOLS: readonly string[] = [
   "presentForm",
   "presentChart",
@@ -274,6 +296,9 @@ export const AUTO_ALLOWED_TOOLS: readonly string[] = [
   "presentBrep",
   "showInPane",
   "requestCheck",
+  "retouchPhoto",
+  "composeLayers",
+  "drawVector",
 ];
 
 /** Tools that must keep the agent's permission prompt on EVERY claude session, including the

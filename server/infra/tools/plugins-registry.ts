@@ -22,7 +22,7 @@
 // plugins.json.
 import fs from "fs";
 import path from "path";
-import { fileURLToPath, pathToFileURL } from "url";
+import { pathToFileURL } from "url";
 import type { Express } from "express";
 import { isPluginFactory } from "gui-chat-protocol";
 import type { FileOps, PluginRuntime, PluginFactoryResult, ToolDefinition } from "gui-chat-protocol";
@@ -35,13 +35,21 @@ import { jingleScriptFileOps } from "../../backends/files/jinglescriptFiles.js";
 import { createPluginRuntime } from "./pluginRuntime.js";
 import { resolvePluginTools } from "./tool-precedence.js";
 import { HOST_TOOL_DEFINITIONS } from "./host-tools.js";
-import { groupOfTool, toolGroupServerId, GUI_SERVER_ID, AUTO_ALLOWED_TOOLS, NEVER_AUTO_APPROVED_TOOLS, type ToolGroup } from "../../../common/toolGroups.js";
+import { toolGroupServerId, GUI_SERVER_ID, AUTO_ALLOWED_TOOLS, NEVER_AUTO_APPROVED_TOOLS, type ToolGroup } from "../../../common/toolGroups.js";
+import type { RuntimePlugin } from "@mulmoclaude/core/runtime-plugins";
+import { CLAUDE_CWD } from "../../config/env.js";
+import { loadInstalledPlugins } from "./runtime-plugins.js";
+import { mountRuntimePluginRoutes } from "../../routes/runtime-plugin-routes.js";
+import { mountRuntimePluginInstallRoutes } from "../../routes/runtime-plugin-install-routes.js";
+import { githubTokenFrom } from "../../../bin/github-token.js";
+import { admitRuntimeTools } from "./runtimeToolAdmission.js";
+import { isInstalledTool, servedToolGroup, setInstalledToolNames } from "./servedToolGroup.js";
 import { missingRequiredEnv, soleExecutor, isExecutor } from "./server-tool-load.js";
 import { isRecord } from "../../../common/isRecord.js";
+import { codePath } from "../fs/package-root.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-// ../../.. climbs server/infra/tools/ → server/infra/ → server/ → package root, where plugins/ lives.
-const PLUGINS_DIR = path.join(__dirname, "..", "..", "..", "plugins");
+// Compiled with the server: the local plugins' server modules are TypeScript in the source tree.
+const PLUGINS_DIR = codePath("plugins");
 
 // The gui-chat-protocol ToolContext.app — host-provided backends a plugin's
 // execute() may call (e.g. @mulmochat-plugin/generate-image calls
@@ -267,11 +275,41 @@ async function loadLocal(name: string): Promise<LoadedPlugin> {
 const config = loadConfig();
 // Top-level await: the loaded set is ready by the time importers use it. Server-tool
 // packages can contribute more than one tool each, so flatten their results.
-export const plugins = [
+const shippedPlugins = [
   ...(await Promise.all(config.packages.map(loadPackage))),
   ...(await Promise.all(config.servers.map(loadServerToolPackage))).flat(),
   ...(await Promise.all(config.local.map(loadLocal))),
 ];
+
+// An installed plugin is offered as a tool like a shipped one, with the same per-tool context. A
+// definition with no matching handler still lists (as in MulmoClaude) and fails when called.
+function installedAsLoaded(plugin: RuntimePlugin): LoadedPlugin {
+  const { definition, execute } = plugin;
+  return {
+    toolName: definition.name,
+    definition,
+    execute: (args?: unknown) => {
+      if (execute === null) throw new Error(`Installed plugin "${plugin.name}" exports no "${definition.name}" handler.`);
+      return execute(executeContextFor(definition.name), args ?? {});
+    },
+  };
+}
+
+const { admitted: installedPlugins, rejected: rejectedInstalled } = admitRuntimeTools(
+  await loadInstalledPlugins(CLAUDE_CWD),
+  (plugin) => plugin.definition.name,
+  [...shippedPlugins.map((p) => p.toolName), ...HOST_TOOL_DEFINITIONS.map((d) => d.name)],
+);
+for (const { plugin, toolName, reason } of rejectedInstalled) {
+  const holder = reason === "shipped" ? "MulmoTerminal ships a tool with that name" : "a plugin earlier in the ledger already offers it";
+  console.warn(`[plugins/runtime] ${plugin.name}@${plugin.version}: tool "${toolName}" is not offered — ${holder}`);
+}
+setInstalledToolNames(installedPlugins.map((plugin) => plugin.definition.name));
+
+/** The installed plugins that are offered, for the routes that list them and serve their files. */
+export const installedRuntimePlugins: readonly RuntimePlugin[] = installedPlugins;
+
+export const plugins = [...shippedPlugins, ...installedPlugins.map(installedAsLoaded)];
 
 // A name can be claimed twice; tool-precedence.ts decides who keeps it, so the advertised
 // list below is built from the same answer the dispatch map is. Both collisions used to pass
@@ -297,17 +335,22 @@ const byName = new Map(dispatchablePlugins.map((p) => [p.toolName, p]));
 // built-in host tools (which the server dispatches itself; see host-tools.ts).
 export const toolDefinitions = [...dispatchablePlugins.map((p) => p.definition), ...HOST_TOOL_DEFINITIONS];
 
-// JSON-serializable summaries (no schema) for the GUI's tools pane.
+// JSON-serializable summaries (no schema) for the GUI's tools pane. `group` is the server's answer,
+// because only the server knows which tools came from the ledger: the page's static table does not.
 export const toolSummaries = toolDefinitions.map((d) => ({
   toolName: d.name,
   title: d.name,
   description: d.description,
+  group: servedToolGroup(d.name),
 }));
 
 // Mount the uniform dispatch route. The MCP broker POSTs a tool's args to
 // /api/plugin/<toolName>; the plugin's execute returns the result envelope
 // { data?, jsonData?, message?, instructions?, title? } the broker forwards.
 export function mountAllRoutes(app: Express) {
+  // Installed plugins: the list the browser loads their Views from, and their files.
+  mountRuntimePluginRoutes(app, installedRuntimePlugins, CLAUDE_CWD);
+  mountRuntimePluginInstallRoutes(app, { workspace: CLAUDE_CWD, loaded: installedRuntimePlugins, githubToken: githubTokenFrom(process.env) });
   app.post("/api/plugin/:toolName", async (req, res) => {
     const plugin = byName.get(req.params.toolName);
     if (!plugin) return res.status(404).json({ error: `Unknown tool: ${req.params.toolName}` });
@@ -329,12 +372,13 @@ export function mountAllRoutes(app: Express) {
 // nothing, which is exactly what lets the grid pass `render` unconditionally.
 export function allowedToolNames(group: ToolGroup | null = null) {
   const serverId = group === null ? GUI_SERVER_ID : toolGroupServerId(group);
-  const defs = group === null ? toolDefinitions : toolDefinitions.filter((d) => groupOfTool(d.name) === group);
+  const defs = group === null ? toolDefinitions : toolDefinitions.filter((d) => servedToolGroup(d.name) === group);
   // NEVER_AUTO_APPROVED_TOOLS is filtered HERE rather than at the call site because this function
   // is the auto-approval list itself: a second caller that forgot the filter would re-open the
   // hole silently. Filtering here does not take the tool away — availability comes from
   // --mcp-config, which still carries it. It only means the agent has to ask.
-  return defs.filter((d) => !NEVER_AUTO_APPROVED_TOOLS.includes(d.name)).map((d) => `mcp__${serverId}__${d.name}`);
+  // An installed plugin's tool is never pre-approved either: its code is whatever the user installed.
+  return defs.filter((d) => !NEVER_AUTO_APPROVED_TOOLS.includes(d.name) && !isInstalledTool(d.name)).map((d) => `mcp__${serverId}__${d.name}`);
 }
 
 // The fully-qualified names a GRID cell pre-approves: the auto-allowed tools, each under the
@@ -343,7 +387,7 @@ export function allowedToolNames(group: ToolGroup | null = null) {
 // see AUTO_ALLOWED_TOOLS for the one that forces them apart.
 export function autoAllowedToolNames() {
   return AUTO_ALLOWED_TOOLS.flatMap((name) => {
-    const group = groupOfTool(name);
+    const group = servedToolGroup(name);
     return group === null ? [] : [`mcp__${toolGroupServerId(group)}__${name}`];
   });
 }

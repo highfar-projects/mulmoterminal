@@ -2,15 +2,15 @@
 
 // MulmoTerminal launcher — `npx mulmoterminal` entry point.
 //
-// Ships the server source (TypeScript) + a pre-built client (Vite dist/), and
-// runs the server via tsx. Mirrors the mulmoclaude launcher.
+// Ships the compiled server (build/) + a pre-built client (Vite dist/) and runs the server under
+// plain Node; a git checkout runs the TypeScript source through tsx instead (server-launch.js).
 
 import { execSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { homedir, release } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { computeUpdateNotice, isUpdateCheckDisabled } from "./update-check.js";
 import { detectNpxCacheDir, npxCacheHintLines } from "./npx-cache-hint.js";
@@ -23,7 +23,10 @@ import { waitUntilReady } from "./wait-ready.js";
 import {
   bindHostFor,
   chooseCwd,
+  resolveWorkspace,
   launchTarget,
+  pageToOpen,
+  OFFICE_PATH,
   companionHostsFor,
   launcherReachHost,
   probeFailureIsPortInUse,
@@ -49,10 +52,12 @@ import { configuredDefaultAgent, gateFor, isKnownAgent, missingAgentMessage, par
 import { setProcessTitle } from "./process-title.js";
 import { nodeUpgradeGuide } from "./node-install.js";
 import { installParentShutdown } from "./child-shutdown.js";
+import { serverLaunch } from "./server-launch.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PKG_DIR = join(__dirname, "..");
-const SERVER_ENTRY = join(PKG_DIR, "server", "index.ts");
+const SERVER = serverLaunch(PKG_DIR, existsSync);
+const SERVER_ENTRY = SERVER.script("index");
 const DEFAULT_PORT = 34567;
 // The address every port question in this file is about. Read once: a probe that asked about a
 // different address than the server binds is #1876, and asking the same variable the server asks
@@ -170,7 +175,7 @@ const PATH_TOOLS = [
 // The variables WSL exports into a login shell, then the kernel that names itself
 // (`…-microsoft-standard-WSL2`, `…-Microsoft` on WSL1) for the processes those variables never
 // reach. Mirrors `isWsl()` in server/files/wsl.ts, which this file cannot import: bin runs as
-// plain JS, the server runs through tsx. Keep the two in step.
+// plain JS before anything is compiled or loaded. Keep the two in step.
 function isWslHost() {
   if (process.platform !== "linux") return false;
   return Boolean(process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) || /microsoft/i.test(release());
@@ -241,7 +246,7 @@ function passStartupGate(args) {
 
 // `npx mulmoterminal init` — idempotent first-run setup. Environment/CLI checks + the
 // optional interactive-config launch live here (PATH-command detection); the config
-// derivation + write is the tsx-run server/cli-init.ts.
+// derivation + write is server/cli-init.ts, run the way the server is (server-launch.js).
 async function runInit(initArgs) {
   log("Setting up MulmoTerminal…\n");
 
@@ -271,7 +276,7 @@ async function runInit(initArgs) {
   // Config half: derive working-dir presets from Claude history + write config.json.
   console.log("");
   const initExit = await new Promise((res) => {
-    const child = spawn(process.execPath, ["--import", "tsx", join(PKG_DIR, "server", "cli-init.ts"), ...initArgs], {
+    const child = spawn(process.execPath, [...SERVER.loaderArgs, SERVER.script("cli-init"), ...initArgs], {
       cwd: PKG_DIR,
       env: { ...process.env },
       stdio: "inherit",
@@ -298,10 +303,11 @@ async function runInit(initArgs) {
 
 // `npx mulmoterminal google <command>` — Google account linking. Consent needs a
 // loopback listener on this machine, so it can't be driven from the web UI (a phone
-// browser can't reach 127.0.0.1 here); the flow lives in the tsx-run server/cli-google.ts.
+// browser can't reach 127.0.0.1 here); the flow lives in server/cli-google.ts, run the way the
+// server is (server-launch.js).
 function runGoogle(googleArgs) {
   return new Promise((res) => {
-    const child = spawn(process.execPath, ["--import", "tsx", join(PKG_DIR, "server", "cli-google.ts"), ...googleArgs], {
+    const child = spawn(process.execPath, [...SERVER.loaderArgs, SERVER.script("cli-google"), ...googleArgs], {
       cwd: PKG_DIR,
       env: { ...process.env },
       stdio: "inherit",
@@ -401,14 +407,10 @@ function decideOrExit(choice) {
 // Resolve the workspace directory claude runs in (and whose sessions the sidebar
 // lists), always absolute. An explicit --cwd that isn't an existing directory is a hard
 // error (catches typos before launch); an inherited one is the workspace the server creates.
+const isDirectory = (abs) => existsSync(abs) && statSync(abs).isDirectory();
+
 function resolveCwd(args) {
-  const { path: chosen, mustExist } = decideOrExit(chooseCwd(args, process.env));
-  const abs = resolve(process.cwd(), chosen);
-  if (mustExist && (!existsSync(abs) || !statSync(abs).isDirectory())) {
-    error(`--cwd is not a directory: ${abs}`);
-    process.exit(1);
-  }
-  return abs;
+  return decideOrExit(resolveWorkspace(chooseCwd(args, process.env), process.cwd(), isDirectory)).path;
 }
 
 // Ask the OS for a free port (listen on 0) and return the one it assigned, or null. Only
@@ -526,7 +528,7 @@ function announceReady(url, note, noOpen, sshHint, port) {
 // live process). Resolves with HOW that server ended — code, signal, whether it ever reached the
 // port, and the tail of its stderr — and exits the process nowhere: what an exit means is
 // superviseServer's decision, and keeping the two apart is what makes the second one testable.
-function runServer({ port, probedAddress, localhostIsUnambiguous, noOpen, launch, onChild }) {
+function runServer({ port, probedAddress, localhostIsUnambiguous, noOpen, office, launch, onChild }) {
   const { cwd, declaredAgent } = launch;
   return new Promise((resolveExit) => {
     log(`Starting MulmoTerminal on port ${port}...`);
@@ -535,7 +537,7 @@ function runServer({ port, probedAddress, localhostIsUnambiguous, noOpen, launch
     // and without reading stderr the launcher cannot tell that from a real bug.
     // The .env comes from where the user ran the command — the spawn's own cwd is the
     // package directory, so serverNodeArgs makes that path absolute (#795).
-    const server = spawn(process.execPath, serverNodeArgs(SERVER_ENTRY, process.cwd(), port, declaredAgent), {
+    const server = spawn(process.execPath, serverNodeArgs(SERVER.loaderArgs, SERVER_ENTRY, process.cwd(), port, declaredAgent), {
       cwd: PKG_DIR,
       env: serverSpawnEnv(process.env, cwd),
       // "ipc" is the fourth entry and the reason the readiness check can stop guessing: the
@@ -578,9 +580,13 @@ function runServer({ port, probedAddress, localhostIsUnambiguous, noOpen, launch
       readyStarted = true;
       const localhostIsOurs = localhostIsUnambiguous && serverSaysLocalhostIsOurs !== false;
       const { url, note } = launchTarget(reachHost, port, localhostIsOurs);
-      cancelReady = waitUntilReady(port, () => announceReady(url, note, noOpen, sshTunnelHintLines(process.env, port, readRemoteServer()), port), {
-        host: reachHost,
-      });
+      cancelReady = waitUntilReady(
+        port,
+        () => announceReady(pageToOpen(url, office), note, noOpen, sshTunnelHintLines(process.env, port, readRemoteServer(), office ? OFFICE_PATH : ""), port),
+        {
+          host: reachHost,
+        },
+      );
     };
     // The same message answers a second question now: whether this lifetime ever bound at all,
     // which is what a restart is allowed to depend on. Recorded BEFORE the address is looked at —
@@ -684,6 +690,10 @@ Commands:
   room <cmd>        Take part in a conversation room from a shell:
                     room read <id> / room post <id> <text…> / room list.
                     Needs a running server
+  plugin <cmd>      Install a gui-chat-protocol plugin from npm or a GitHub release into
+                    the workspace: plugin add <npm name | github:owner/repo[#tag]> [--yes] /
+                    plugin remove <name> / plugin list ("plugin --help" for the rest).
+                    Restart the server afterwards
   remote-token [--new]
                     Print (or first write) the token a gateway needs to reach this
                     server through its gatewayPort, in ~/.mulmoterminal/remote-token
@@ -698,6 +708,9 @@ Options:
                     used when this flag is absent). If it is in use, you are asked
                     whether to start a second instance on a free port; with a port
                     named, or with no terminal to ask, startup stops instead.
+  --office          Open in office mode: one chat with the agent, with the terminals
+                    and the grid out of the way. The same server; the full app stays
+                    at the address without /office.
   --no-open         Don't open the browser automatically
   --version         Show version
   --help            Show this help
@@ -728,6 +741,7 @@ const LAZY_SUBCOMMANDS = new Map([
   ["stop", async (rest) => (await import("./stop.js")).runStop(rest)],
   ["remote-token", async (rest) => (await import("./remote-token.js")).runRemoteToken(rest)],
   ["room", async (rest) => (await import("./room.js")).runRoom(rest)],
+  ["plugin", async (rest) => (await import("./plugin.js")).runPlugin(rest)],
 ]);
 
 async function main() {
@@ -778,6 +792,7 @@ async function main() {
   const { port: requestedPort, explicit: portExplicit } = decideOrExit(parsePortArg(args, process.env, DEFAULT_PORT));
   if (portExplicit && !args.includes("--port")) notePortFromEnvironment(requestedPort);
   const noOpen = args.includes("--no-open");
+  const office = args.includes("--office");
   const cwd = resolveCwd(args);
   log(`Workspace: ${cwd}`);
 
@@ -805,7 +820,7 @@ async function main() {
   // loses this terminal has something to search for (#1820). The server child names itself the
   // same, so `pkill mulmoterminal` reaches whichever half is found first.
   setProcessTitle(port);
-  const supervised = { port, probedAddress, localhostIsUnambiguous, noOpen, launch: { cwd, declaredAgent }, onChild: trackChild };
+  const supervised = { port, probedAddress, localhostIsUnambiguous, noOpen, office, launch: { cwd, declaredAgent }, onChild: trackChild };
   await superviseServer(supervised, { restarts: 0, everServed: false, consecutiveFailures: 0 });
   error(portInUseMessage(port, portExplicit));
   process.exit(1);

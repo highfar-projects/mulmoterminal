@@ -1164,6 +1164,8 @@ describe("parseGridState / migrateLegacy / initialState", () => {
     expect(parseGridState(JSON.stringify({ cells, sortMode: "auto" }))?.sortMode).toBe("auto");
     expect(parseGridState(JSON.stringify({ cells }))?.sortMode).toBe("manual"); // absent -> manual
     expect(parseGridState(JSON.stringify({ cells, sortMode: "bogus" }))?.sortMode).toBe("manual"); // invalid -> manual
+    expect(parseGridState(JSON.stringify({ cells, sortMode: "custom:working-first" }))?.sortMode).toBe("custom:working-first"); // a user order (#3668)
+    expect(parseGridState(JSON.stringify({ cells, sortMode: "custom:Bad Id" }))?.sortMode).toBe("manual"); // not an id a user order can have
   });
   it("round-trips a persisted arrangement and defaults to grid", () => {
     const cells = [cell(0, U(0))];

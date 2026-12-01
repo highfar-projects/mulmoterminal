@@ -1,0 +1,514 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, shallowRef, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import type { ToolResult, ToolResultComplete } from "gui-chat-protocol";
+import { ADJUSTMENT_GROUPS, ADJUSTMENT_SPECS, formatAdjustment, NEUTRAL_ADJUSTMENTS, type AdjustmentName, type Adjustments } from "./adjustments";
+import { GEOMETRY_SPECS, isMirrored, NEUTRAL_GEOMETRY, orientedSize, sliderOnScreen, turnedOnScreen, type Geometry, type GeometryName } from "./geometry";
+import { turnPerspective } from "./perspective";
+import {
+  aspectRatio,
+  CROP_ASPECTS,
+  fitAspect,
+  FULL_FRAME,
+  mirrorCropHorizontally,
+  mirrorCropVertically,
+  turnCrop,
+  type CropAspectName,
+  type CropRect,
+} from "./crop";
+import CropOverlay from "./CropOverlay.vue";
+import { tiltShiftBand, tiltShiftGuideStyle } from "./tiltShift";
+import { autoRequestText, handBackText, isRetouchData, shownMasks, retouchedFileName, shownAdjustments, shownFilter, shownGeometry } from "./retouchData";
+import type { Filter } from "./filters";
+import FilterRow from "./FilterRow.vue";
+import { photoStats } from "./photoStats";
+import { masksInWholeFrame, normalizeMasks, type Mask, type MaskShape } from "./masks";
+import MaskPanel from "./MaskPanel.vue";
+import MaskHandles from "./MaskHandles.vue";
+import BrushCanvas from "./BrushCanvas.vue";
+import { DEFAULT_BRUSH, type BrushTool } from "./brush.js";
+import { loadGrantedImage, paintMaskOverlay, paintPreview, previewPixels, saveFullResolution, thumbnailPixels, type Tone } from "./canvasRender";
+import { RETOUCH_MESSAGES } from "./i18n";
+
+const props = defineProps<{
+  selectedResult: ToolResultComplete;
+  sendTextMessage: (text: string) => boolean;
+}>();
+const emit = defineEmits<{ updateResult: [update: Partial<ToolResult>] }>();
+
+const { t } = useI18n({ messages: RETOUCH_MESSAGES });
+
+const data = computed(() => (isRetouchData(props.selectedResult.data) ? props.selectedResult.data : null));
+const adjustments = ref<Adjustments>(data.value ? shownAdjustments(data.value, props.selectedResult.viewState) : { ...NEUTRAL_ADJUSTMENTS });
+const geometry = ref<Geometry>(data.value ? shownGeometry(data.value, props.selectedResult.viewState) : { ...NEUTRAL_GEOMETRY });
+const filter = ref<Filter | null>(data.value ? shownFilter(data.value, props.selectedResult.viewState) : null);
+const masks = ref<Mask[]>(data.value ? shownMasks(data.value, props.selectedResult.viewState) : []);
+const showMasks = ref(false);
+// The mask being edited: its handles are on the photo and the overlay shows only it.
+const selectedMask = ref<number | null>(null);
+const maskOverlay = ref<HTMLCanvasElement | null>(null);
+// What the saved photo gets: masks in the finished (cropped) frame they are set in.
+const finishedTone = computed<Tone>(() => ({ adjustments: adjustments.value, filter: filter.value, masks: masks.value }));
+// What the preview paints: while the crop is edited the whole frame shows, so the masks move into it.
+const tone = computed<Tone>(() =>
+  cropping.value ? { ...finishedTone.value, masks: masksInWholeFrame(masks.value, geometry.value.crop) } : finishedTone.value,
+);
+// The level grid shows while a geometry slider (straighten or perspective) has focus, to line edges up against, as phone editors do.
+const straightening = ref(false);
+// Which adjustment slider has focus, so the tilt-shift band can be drawn while one of its sliders is in use.
+const focusedAdjustment = ref<AdjustmentName | null>(null);
+const cropping = ref(false);
+const cropAspect = ref<CropAspectName>("free");
+
+const canvas = ref<HTMLCanvasElement | null>(null);
+const image = shallowRef<HTMLImageElement | null>(null);
+const original = shallowRef<ImageData | null>(null);
+const thumbnail = shallowRef<ImageData | null>(null);
+const status = ref<"loading" | "ready" | "failed">("loading");
+const showOriginal = ref(false);
+const saving = ref(false);
+const sent = ref(false);
+
+onMounted(async () => {
+  if (!data.value) return;
+  try {
+    image.value = await loadGrantedImage(data.value.imagePath);
+    original.value = previewPixels(image.value);
+    thumbnail.value = thumbnailPixels(image.value);
+    status.value = "ready";
+  } catch (error) {
+    console.error("[retouchPhoto]", error);
+    status.value = "failed";
+  }
+});
+
+const pendingFrame = ref<number | null>(null);
+
+function schedulePaint() {
+  if (pendingFrame.value !== null) return;
+  pendingFrame.value = requestAnimationFrame(() => {
+    pendingFrame.value = null;
+    if (canvas.value && original.value) paintPreview(canvas.value, original.value, tone.value, previewGeometry.value, showOriginal.value);
+    if (canvas.value && maskOverlay.value && showsMaskOverlay.value)
+      paintMaskOverlay(maskOverlay.value, canvas.value.width, canvas.value.height, overlayMasks.value);
+  });
+}
+
+// While the crop is edited the whole frame shows, with the crop drawn over it.
+const previewGeometry = computed<Geometry>(() => (cropping.value ? { ...geometry.value, crop: FULL_FRAME } : geometry.value));
+
+const showsMaskOverlay = computed(() => showMasks.value && masks.value.length > 0 && !showOriginal.value);
+const overlayMasks = computed(() => {
+  const chosen = selectedMask.value === null ? undefined : tone.value.masks[selectedMask.value];
+  return chosen ? [chosen] : tone.value.masks;
+});
+const editedMask = computed(() => (selectedMask.value === null ? null : (masks.value[selectedMask.value] ?? null)));
+// Handles sit in the finished frame, which is not what shows while the crop is edited.
+// The card's brush, not the mask's: it is how the next stroke paints, and is not saved.
+const brushTool = ref<BrushTool>({ ...DEFAULT_BRUSH });
+const showsMaskHandles = computed(() => editedMask.value !== null && !cropping.value && !showOriginal.value && status.value === "ready");
+
+watch([tone, previewGeometry, showOriginal, original, canvas, showsMaskOverlay, maskOverlay, selectedMask], schedulePaint, { deep: true });
+
+function setMasks(next: Mask[]) {
+  masks.value = next;
+  sent.value = false;
+}
+
+function setMaskShape(shape: MaskShape) {
+  setMasks(masks.value.map((mask, index) => (index === selectedMask.value ? { ...mask, shape } : mask)));
+}
+
+function setAdjustment(name: AdjustmentName, event: Event) {
+  if (!(event.target instanceof HTMLInputElement)) return;
+  adjustments.value = { ...adjustments.value, [name]: Number(event.target.value) };
+  sent.value = false;
+}
+
+function setGeometry(name: GeometryName, event: Event) {
+  if (!(event.target instanceof HTMLInputElement)) return;
+  geometry.value = { ...geometry.value, [name]: sliderOnScreen(geometry.value, name, Number(event.target.value)) };
+  sent.value = false;
+}
+
+/** A button's geometry edit, kept at once: unlike a slider there is no later `change` to persist on. */
+function editGeometry(next: Partial<Geometry>) {
+  geometry.value = { ...geometry.value, ...next };
+  sent.value = false;
+  persist();
+}
+
+// A ratio turned a quarter is its own inverse; one the menu does not offer becomes free.
+const TURNED_ASPECT: Partial<Record<CropAspectName, CropAspectName>> = { free: "free", original: "original", square: "square", "16:9": "9:16", "9:16": "16:9" };
+
+function turn(direction: 1 | -1) {
+  cropAspect.value = TURNED_ASPECT[cropAspect.value] ?? "free";
+  // The perspective is set before the flips, so it turns the way the stored rotation does, not the way the screen does.
+  const stored = isMirrored(geometry.value) ? -direction : direction;
+  const perspective = turnPerspective(
+    { vertical: geometry.value.perspectiveVertical, horizontal: geometry.value.perspectiveHorizontal },
+    stored === 1 ? 1 : -1,
+  );
+  editGeometry({
+    rotate: turnedOnScreen(geometry.value, direction),
+    crop: turnCrop(geometry.value.crop, direction),
+    perspectiveVertical: perspective.vertical,
+    perspectiveHorizontal: perspective.horizontal,
+  });
+}
+
+const flipHorizontally = () => editGeometry({ flipHorizontal: !geometry.value.flipHorizontal, crop: mirrorCropHorizontally(geometry.value.crop) });
+const flipVertically = () => editGeometry({ flipVertical: !geometry.value.flipVertical, crop: mirrorCropVertically(geometry.value.crop) });
+
+/** The frame the crop cuts from, in preview pixels: the photo after its quarter turns. */
+const frameSize = computed(() => (original.value ? orientedSize(original.value.width, original.value.height, geometry.value.rotate) : { width: 1, height: 1 }));
+
+/** Width / height of the picture as shown: the turned frame, cut to its crop. */
+const shownAspect = computed(() => (frameSize.value.width * geometry.value.crop.width) / (frameSize.value.height * geometry.value.crop.height));
+
+const cropLock = computed(() => {
+  const ratio = aspectRatio(cropAspect.value, frameSize.value.width, frameSize.value.height);
+  return ratio === null ? null : { ratio, frameWidth: frameSize.value.width, frameHeight: frameSize.value.height };
+});
+
+function setCrop(rect: CropRect) {
+  geometry.value = { ...geometry.value, crop: rect };
+  sent.value = false;
+}
+
+function chooseAspect(event: Event) {
+  const choice = CROP_ASPECTS.find((aspect) => event.target instanceof HTMLSelectElement && aspect.name === event.target.value);
+  if (!choice) return;
+  cropAspect.value = choice.name;
+  if (cropLock.value) editGeometry({ crop: fitAspect(cropLock.value.ratio, frameSize.value.width, frameSize.value.height) });
+}
+
+function resetCrop() {
+  cropAspect.value = "free";
+  editGeometry({ crop: { ...FULL_FRAME } });
+}
+
+function setFilter(next: Filter | null) {
+  filter.value = next;
+  sent.value = false;
+}
+
+function persist() {
+  emit("updateResult", {
+    viewState: {
+      ...props.selectedResult.viewState,
+      adjustments: { ...adjustments.value },
+      geometry: { ...geometry.value },
+      filter: filter.value,
+      masks: normalizeMasks(masks.value),
+    },
+  });
+}
+
+function resetToAgent() {
+  if (!data.value) return;
+  adjustments.value = shownAdjustments(data.value, undefined);
+  geometry.value = shownGeometry(data.value, undefined);
+  filter.value = shownFilter(data.value, undefined);
+  masks.value = shownMasks(data.value, undefined);
+  selectedMask.value = null;
+  cropAspect.value = "free";
+  sent.value = false;
+  persist();
+}
+
+const askedForAuto = ref(false);
+
+// The card measures, the agent decides: the numbers go with the request so the agent weighs them with what it sees.
+function askForAuto() {
+  if (!data.value || !original.value) return;
+  askedForAuto.value = props.sendTextMessage(autoRequestText(data.value.imagePath, photoStats(original.value.data)));
+}
+
+function sendToAgent() {
+  if (!data.value) return;
+  sent.value = props.sendTextMessage(handBackText(data.value.imagePath, adjustments.value, geometry.value, filter.value, masks.value));
+}
+
+async function save() {
+  if (!data.value || !image.value) return;
+  saving.value = true;
+  try {
+    await saveFullResolution(image.value, finishedTone.value, geometry.value, retouchedFileName(data.value.imagePath));
+  } catch (error) {
+    console.error(`[retouchPhoto] could not save ${data.value.imagePath}`, error);
+  } finally {
+    saving.value = false;
+  }
+}
+
+const formatValue = (name: AdjustmentName): string => formatAdjustment(name, adjustments.value[name]);
+
+const shownDegrees = (name: GeometryName): number => sliderOnScreen(geometry.value, name, geometry.value[name]);
+const formatGeometry = (name: GeometryName): string =>
+  GEOMETRY_SPECS.find((spec) => spec.name === name)?.unit === "degrees" ? `${shownDegrees(name).toFixed(1)}°` : String(shownDegrees(name));
+const GRID_CELLS = 9;
+
+const TILT_SHIFT_SLIDERS: readonly AdjustmentName[] = ["tiltShift", "tiltShiftPosition", "tiltShiftWidth", "tiltShiftAngle"];
+const showsTiltShiftGuide = computed(
+  () => focusedAdjustment.value !== null && TILT_SHIFT_SLIDERS.includes(focusedAdjustment.value) && !showOriginal.value && !cropping.value,
+);
+
+// Light and colour are what a photo most often needs; the rest start folded so the card starts short.
+const INITIALLY_OPEN: ReadonlySet<string> = new Set(["light", "colour"]);
+
+const SPECS_BY_GROUP = Object.fromEntries(ADJUSTMENT_GROUPS.map((group) => [group, ADJUSTMENT_SPECS.filter((spec) => spec.group === group)]));
+
+const NAMED_ASPECTS: readonly CropAspectName[] = ["free", "original", "square"];
+const aspectLabel = (name: CropAspectName): string => (NAMED_ASPECTS.includes(name) ? t(`retouchPhoto.geometry.aspects.${name}`) : name);
+</script>
+
+<template>
+  <div v-if="data" class="flex flex-col gap-3 bg-white p-3 text-sm text-gray-900">
+    <div class="truncate text-xs text-gray-500" :title="data.imagePath">{{ data.imagePath }}</div>
+    <div v-if="data.note" class="text-gray-700">{{ data.note }}</div>
+    <!-- Stuck to the top of the pane, so the photo stays in view while a slider far below it is moved. It sticks below
+         the pane's own padding, so a white band above it covers what would otherwise show through that gap. -->
+    <div class="sticky top-0 z-10 flex min-h-40 items-center justify-center rounded bg-gray-100 shadow-[0_-16px_0_0_#ffffff]" data-testid="retouch-stage">
+      <p v-if="status === 'loading'" class="text-gray-500">{{ t("retouchPhoto.loading") }}</p>
+      <p v-else-if="status === 'failed'" class="text-red-700">{{ t("retouchPhoto.loadFailed", { path: data.imagePath }) }}</p>
+      <div v-show="status === 'ready'" class="relative max-w-full">
+        <canvas ref="canvas" class="block max-h-[45vh] max-w-full object-contain" />
+        <canvas
+          v-if="showsMaskOverlay"
+          ref="maskOverlay"
+          data-testid="retouch-mask-overlay"
+          class="pointer-events-none absolute inset-0 h-full w-full"
+          aria-hidden="true"
+        />
+        <div
+          v-if="straightening && !showOriginal"
+          data-testid="retouch-grid"
+          class="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3"
+          aria-hidden="true"
+        >
+          <div v-for="cell in GRID_CELLS" :key="cell" class="border border-white/60" />
+        </div>
+        <div v-if="showsTiltShiftGuide" data-testid="retouch-tilt-shift-guide" class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+          <div class="absolute border-y-2 border-dashed border-white/80" :style="tiltShiftGuideStyle(tiltShiftBand(adjustments), shownAspect)" />
+        </div>
+        <!-- Keyed by the mask, so choosing another one mid-drag ends that drag instead of carrying it onto the new mask. -->
+        <BrushCanvas
+          v-if="showsMaskHandles && editedMask?.shape.kind === 'brush'"
+          :key="selectedMask ?? -1"
+          :shape="editedMask.shape"
+          :tool="brushTool"
+          :aspect="shownAspect"
+          :name="editedMask.name"
+          @update="setMaskShape"
+          @commit="persist"
+        />
+        <MaskHandles
+          v-else-if="showsMaskHandles && editedMask"
+          :key="selectedMask ?? -1"
+          :shape="editedMask.shape"
+          :aspect="shownAspect"
+          :name="editedMask.name"
+          @update="setMaskShape"
+          @commit="persist"
+        />
+        <CropOverlay
+          v-if="cropping && !showOriginal"
+          :rect="geometry.crop"
+          :lock="cropLock"
+          :label="t('retouchPhoto.geometry.cropArea')"
+          @update="setCrop"
+          @commit="persist"
+        />
+      </div>
+    </div>
+    <FilterRow
+      :thumbnail="thumbnail"
+      :adjustments="adjustments"
+      :geometry="geometry"
+      :filter="filter"
+      :disabled="status !== 'ready'"
+      @update="setFilter"
+      @commit="persist"
+    />
+    <!-- Each group folds under its heading, so the card starts short; a folded group keeps its values. -->
+    <details
+      v-for="group in ADJUSTMENT_GROUPS"
+      :key="group"
+      :open="INITIALLY_OPEN.has(group)"
+      :data-testid="`retouch-fold-${group}`"
+      class="rounded border border-gray-200 px-2 py-1"
+    >
+      <summary class="cursor-pointer py-0.5 text-xs font-semibold uppercase tracking-wide text-gray-500" :data-testid="`retouch-group-${group}`">
+        {{ t(`retouchPhoto.groups.${group}`) }}
+      </summary>
+      <div class="grid grid-cols-[8rem_1fr_3rem] items-center gap-x-3 gap-y-1 pb-1">
+        <template v-for="spec in SPECS_BY_GROUP[group]" :key="spec.name">
+          <label :for="`retouch-${spec.name}`" class="text-gray-700">{{ t(`retouchPhoto.adjustments.${spec.name}`) }}</label>
+          <input
+            :id="`retouch-${spec.name}`"
+            type="range"
+            :min="spec.min"
+            :max="spec.max"
+            :step="spec.step"
+            :value="adjustments[spec.name]"
+            :disabled="status !== 'ready'"
+            class="w-full"
+            @input="setAdjustment(spec.name, $event)"
+            @change="persist"
+            @focus="focusedAdjustment = spec.name"
+            @blur="focusedAdjustment = null"
+          />
+          <span class="text-right tabular-nums text-gray-600">{{ formatValue(spec.name) }}</span>
+        </template>
+      </div>
+    </details>
+    <details :open="INITIALLY_OPEN.has('geometry')" data-testid="retouch-fold-geometry" class="rounded border border-gray-200 px-2 py-1">
+      <summary class="cursor-pointer py-0.5 text-xs font-semibold uppercase tracking-wide text-gray-500" data-testid="retouch-group-geometry">
+        {{ t("retouchPhoto.geometry.orientation") }}
+      </summary>
+      <div class="grid grid-cols-[8rem_1fr_3rem] items-center gap-x-3 gap-y-1 pb-1">
+        <template v-for="spec in GEOMETRY_SPECS" :key="spec.name">
+          <label :for="`retouch-${spec.name}`" class="text-gray-700">{{ t(`retouchPhoto.geometry.${spec.name}`) }}</label>
+          <input
+            :id="`retouch-${spec.name}`"
+            type="range"
+            :min="spec.min"
+            :max="spec.max"
+            :step="spec.step"
+            :value="shownDegrees(spec.name)"
+            :disabled="status !== 'ready'"
+            class="w-full"
+            @input="setGeometry(spec.name, $event)"
+            @change="persist"
+            @focus="straightening = true"
+            @blur="straightening = false"
+          />
+          <span class="text-right tabular-nums text-gray-600">{{ formatGeometry(spec.name) }}</span>
+        </template>
+      </div>
+    </details>
+    <div class="flex flex-wrap gap-2" role="group" :aria-label="t('retouchPhoto.geometry.orientation')">
+      <button
+        type="button"
+        data-testid="retouch-rotate-left"
+        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100 disabled:opacity-50"
+        :disabled="status !== 'ready'"
+        @click="turn(-1)"
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">rotate_left</span>{{ t("retouchPhoto.geometry.rotateLeft") }}
+      </button>
+      <button
+        type="button"
+        data-testid="retouch-rotate-right"
+        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100 disabled:opacity-50"
+        :disabled="status !== 'ready'"
+        @click="turn(1)"
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">rotate_right</span>{{ t("retouchPhoto.geometry.rotateRight") }}
+      </button>
+      <button
+        type="button"
+        data-testid="retouch-flip-horizontal"
+        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100 disabled:opacity-50 aria-pressed:bg-gray-200"
+        :aria-pressed="geometry.flipHorizontal"
+        :disabled="status !== 'ready'"
+        @click="flipHorizontally"
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">flip</span>{{ t("retouchPhoto.geometry.flipHorizontal") }}
+      </button>
+      <button
+        type="button"
+        data-testid="retouch-flip-vertical"
+        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100 disabled:opacity-50 aria-pressed:bg-gray-200"
+        :aria-pressed="geometry.flipVertical"
+        :disabled="status !== 'ready'"
+        @click="flipVertically"
+      >
+        <span class="material-symbols-outlined rotate-90" aria-hidden="true">flip</span>{{ t("retouchPhoto.geometry.flipVertical") }}
+      </button>
+      <button
+        type="button"
+        data-testid="retouch-crop"
+        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100 disabled:opacity-50 aria-pressed:bg-gray-200"
+        :aria-pressed="cropping"
+        :disabled="status !== 'ready'"
+        @click="cropping = !cropping"
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">crop</span>{{ t("retouchPhoto.geometry.crop") }}
+      </button>
+    </div>
+    <div v-if="cropping" class="flex flex-wrap items-center gap-2">
+      <label for="retouch-crop-aspect" class="text-gray-700">{{ t("retouchPhoto.geometry.aspect") }}</label>
+      <select id="retouch-crop-aspect" class="rounded border border-gray-300 px-2 py-1" :value="cropAspect" @change="chooseAspect">
+        <option v-for="aspect in CROP_ASPECTS" :key="aspect.name" :value="aspect.name">{{ aspectLabel(aspect.name) }}</option>
+      </select>
+      <button
+        type="button"
+        data-testid="retouch-crop-reset"
+        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100"
+        @click="resetCrop"
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">crop_free</span>{{ t("retouchPhoto.geometry.resetCrop") }}
+      </button>
+    </div>
+    <MaskPanel
+      :masks="masks"
+      :selected="selectedMask"
+      :disabled="status !== 'ready'"
+      :aspect="shownAspect"
+      :tool="brushTool"
+      @update="setMasks"
+      @select="selectedMask = $event"
+      @commit="persist"
+      @tool="brushTool = $event"
+    />
+    <div class="flex flex-wrap gap-2">
+      <button
+        type="button"
+        data-testid="retouch-auto"
+        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100 disabled:opacity-50"
+        :disabled="status !== 'ready'"
+        @click="askForAuto"
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">auto_fix_high</span>{{ askedForAuto ? t("retouchPhoto.autoAsked") : t("retouchPhoto.auto") }}
+      </button>
+      <button
+        v-if="masks.length > 0"
+        type="button"
+        data-testid="retouch-show-masks"
+        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100 disabled:opacity-50 aria-pressed:bg-gray-200"
+        :aria-pressed="showMasks"
+        :disabled="status !== 'ready'"
+        :title="masks.map((mask) => mask.name).join(' / ')"
+        @click="showMasks = !showMasks"
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">layers</span>{{ t("retouchPhoto.showMasks", { count: masks.length }) }}
+      </button>
+      <button
+        type="button"
+        data-testid="retouch-compare"
+        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100 disabled:opacity-50 aria-pressed:bg-gray-200"
+        :aria-pressed="showOriginal"
+        :disabled="status !== 'ready'"
+        @click="showOriginal = !showOriginal"
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">compare</span>{{ t("retouchPhoto.before") }}
+      </button>
+      <button type="button" class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100" @click="resetToAgent">
+        <span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>{{ t("retouchPhoto.reset") }}
+      </button>
+      <button type="button" class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100" @click="sendToAgent">
+        <span class="material-symbols-outlined" aria-hidden="true">send</span>{{ sent ? t("retouchPhoto.sent") : t("retouchPhoto.send") }}
+      </button>
+      <button
+        type="button"
+        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100 disabled:opacity-50"
+        :disabled="status !== 'ready' || saving"
+        @click="save"
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">download</span>{{ saving ? t("retouchPhoto.saving") : t("retouchPhoto.save") }}
+      </button>
+    </div>
+  </div>
+</template>

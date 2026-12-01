@@ -8,8 +8,9 @@ description: A browser-terminal cockpit for running several AI coding agents in 
 
 # MulmoTerminal Guide (English)
 
-> **15.1.0 is out.** Settings has a new **Sort order** section: reorder the launcher's directories
-> with up/down arrows, without renumbering their ranks. [Setup guide](v15.1.0.html)
+> **15.2.0 is out.** The agent can **retouch a photo** with you and **lay out an image from layers**
+> on the Canvas, `--office` opens MulmoTerminal as a single chat, and **Settings → Installed plugins**
+> adds gui-chat-protocol plugins shared with MulmoClaude. [Setup guide](v15.2.0.html)
 
 ## What is MulmoTerminal? {#what-is}
 
@@ -236,6 +237,7 @@ installing Node.js / Claude Code / git / gh on macOS and Windows, the
     - [From a collection to an app](from-collection.html) (turn a collection or a shared app into an app you own, with Blueprints)
     - [Blueprints (experimental)](blueprints.html) (a guide for testers)
     - [MulmoCast videos](mulmocast.html) (Remotion scenes)
+    - [Installed plugins](installed-plugins.html) (add a gui-chat-protocol plugin from npm or GitHub, shared with MulmoClaude)
 14. [GitHub — cross-repo PRs & Issues](github.html) (open PRs and issues from your registered repos, on one screen)
 15. [Using another model via OpenRouter](providers.html) (run Kimi / DeepSeek / Gemini, with measured data)
 16. [Several subscriptions side by side](accounts.html) (beta: some cells on a second Claude Code / Codex login, with its usage in the toolbar)

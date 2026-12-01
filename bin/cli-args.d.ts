@@ -8,8 +8,11 @@ export declare function companionHostsFor(boundAddress: string): string[];
 export declare function launcherReachHost(bindHost: string): string | null;
 export declare function launcherUrl(reachHost: string, port: number): string;
 export declare function browserUrl(port: number): string;
+export declare const OFFICE_PATH: string;
+export declare function pageToOpen(url: string, office: boolean): string;
 export declare function launchTarget(reachHost: string, port: number, localhostIsUnambiguous: boolean): { url: string; note: string | null };
 export declare function chooseCwd(args: string[], env: Record<string, string | undefined>): CwdChoice;
+export declare function resolveWorkspace(choice: CwdChoice, baseDir: string, isDirectory: (abs: string) => boolean): { path: string } | { error: string };
 export declare function portInUseMessage(port: number, explicit: boolean): string;
 export declare function portInUseAction(explicit: boolean, isTTY: boolean | undefined): "ask" | "stop";
 export declare function secondInstancePrompt(port: number): string;
@@ -18,7 +21,14 @@ export declare const SECOND_INSTANCE_NOTE: string;
 export declare const MIN_NODE_LABEL: string;
 export declare function nodeMeetsMinimum(version: string): boolean;
 export declare function unsupportedNodeMessage(version: string, execPath: string, upgrade: NodeUpgradeGuide): string;
-export declare function serverNodeArgs(serverEntry: string, launchDir: string, port: number, declaredAgent?: string | null, envFiles?: string[]): string[];
+export declare function serverNodeArgs(
+  loaderArgs: string[],
+  serverEntry: string,
+  launchDir: string,
+  port: number,
+  declaredAgent?: string | null,
+  envFiles?: string[],
+): string[];
 export declare function serverEnvFiles(launchDir: string, deps?: { exists?: (file: string) => boolean; home?: string }): string[];
 export declare function serverSpawnEnv(env: Record<string, string | undefined>, cwd: string): Record<string, string | undefined>;
 export interface RunningInstance {
