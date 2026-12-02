@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from "vitest";
 import { machineLabel, spawnFailureText, withDockerMissingHint } from "../../../server/config/devcontainer-missing-tool";
 
