@@ -226,7 +226,13 @@ const localSession = computed(() => onThisMachine(props.remoteHost, props.sessio
 const isRemote = computed(() => isRemoteHost(props.remoteHost));
 // A remote cell's socket runs through a tunnel the user opened themselves, so "disconnected" alone
 // sends them looking at MulmoTerminal when the usual cause is that `ssh -L` has ended.
-const tunnelHint = computed(() => (isRemote.value && status.value === "disconnected" ? t("tips.cell.remoteTunnelDown", { host: props.remoteHost }) : null));
+// DIVERGES FROM UPSTREAM (fork-only): not once the session itself has ended. Its socket closes then
+// too, but the host answered — it reported the exit — so blaming the tunnel sent the user looking
+// at a connection that was fine while the real cause (the exit status above it) went unread.
+const sessionEnded = computed(() => conn.connView.get(slotKey)?.sessionEnded === true);
+const tunnelHint = computed(() =>
+  isRemote.value && status.value === "disconnected" && !sessionEnded.value ? t("tips.cell.remoteTunnelDown", { host: props.remoteHost }) : null,
+);
 const dirConfigCwd = computed(() => dirKeyOf(props.remoteHost, serverCwd.value ?? props.dirCwd ?? null));
 // This terminal's directory as the header, menus and git chip ask about it: on its host (dirAddress.ts).
 const menuDir = computed(() => dirKeyOf(props.remoteHost, serverCwd.value));
