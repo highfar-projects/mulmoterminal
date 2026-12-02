@@ -6,6 +6,7 @@ import { CLAUDE_CWD, PORT } from "../../../config/env.js";
 import { hookSocketPath } from "../../../infra/hook-socket.js";
 import { devcontainerAuthEnv } from "../../../infra/claude-credentials.js";
 import { isDevcontainerRunning } from "../../../config/devcontainer-flag.js";
+import { resumeOrNewPrefix } from "../../../config/devcontainer-resume.js";
 import { guiMcpEnv, carriesFullGuiMcp, directoryGroupsMcpConfigJson, fullGuiAllowedTools, restrictedAllowedTools } from "../setup/mcp-config.js";
 import type { ToolGroup } from "../../../../common/toolGroups.js";
 import {
@@ -309,9 +310,12 @@ function sessionProgram(
   const inner: { file: string; prefixArgs: string[] } = launch ?? { file: claudeBin, prefixArgs: [] };
   if (devcontainer.enabled) {
     // No preflight here either: the claude that runs is the container's, not the host's.
+    // A resume was decided against the HOST's transcripts; the container may not have them, and
+    // then falls back to a new conversation under the same id (config/devcontainer-resume.ts).
+    const command = [inner.file, ...inner.prefixArgs];
     return {
       file: "devcontainer",
-      prefixArgs: ["exec", "--workspace-folder", devcontainer.cwd, inner.file, ...inner.prefixArgs],
+      prefixArgs: ["exec", "--workspace-folder", devcontainer.cwd, ...(resume ? resumeOrNewPrefix(command, resume, sessionId) : command)],
       spawnEnv: env,
       note,
     };
