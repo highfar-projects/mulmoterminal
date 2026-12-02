@@ -98,7 +98,7 @@ import { handoffTargets, pullLastTurn, pullSinceRelay, slotLabel, type HandoffTa
 import { findPartner, isSendAction, runRelay, type RelayAction, type RelaySelf } from "../composables/useRelayActions";
 import { gridSessionJump } from "../composables/gridSessionJump";
 import { useRelayButton } from "../composables/useRelayButton";
-import { dirApiUrl, dirKeyOf } from "../composables/dirAddress";
+import { dirAddressOf, dirApiUrl, dirKeyOf } from "../composables/dirAddress";
 import { slotsChanged } from "../composables/slotsVersion";
 import { relayButtonLabel } from "../composables/relayButtonLabel";
 import { cellSendButton } from "../composables/cellSendButton";
@@ -293,18 +293,21 @@ const { config: dirConfig, cellStyle } = useCellChrome(dirKey);
 // exists here and nobody has built it yet" — a state dirConfig alone can't distinguish from "no
 // devcontainer at all".
 const devcontainerInfo = ref<DevcontainerStatus | null>(null);
-async function refreshDevcontainerInfo(dir: string | null): Promise<void> {
-  if (!dir) {
+async function refreshDevcontainerInfo(key: string | null): Promise<void> {
+  if (!key) {
     devcontainerInfo.value = null;
     return;
   }
-  const status = await devcontainerStatus(dir);
+  const { host, cwd: dir } = dirAddressOf(key);
+  const status = await devcontainerStatus(dir, host);
   // A stale response landing after cwd moved on must not overwrite whatever the newer request is
   // about to answer with.
-  if (localCwd.value === dir) devcontainerInfo.value = status;
+  if (dirKey.value === key) devcontainerInfo.value = status;
 }
-// Only a directory on this machine: a remote cell's container is its host's business.
-watch(localCwd, (dir) => void refreshDevcontainerInfo(dir), { immediate: true });
+// DIVERGES FROM UPSTREAM's remote-cell rule (fork-only feature): a remote cell's container is its
+// HOST's, so it is asked there through the gateway (common/remoteRoutes.ts) rather than withheld —
+// withheld, a cell in a WSL peer's directory never showed the badge at all.
+watch(dirKey, (key) => void refreshDevcontainerInfo(key), { immediate: true });
 const devcontainerName = computed(() => devcontainerInfo.value?.containerName ?? null);
 // Copying the name, not just showing it in the tooltip: reported live — a `docker exec`/`docker
 // logs` typed by hand is exactly the friction a click should remove, and the name is exactly
@@ -375,14 +378,14 @@ async function runDevcontainerBuild(rebuild: boolean, onDone: (ok: boolean) => v
   // Only a rebuild removes a container a session may be running in; the first build leaves this
   // session on the host where it started.
   if (rebuild) beginDevcontainerOp(dir);
-  const result = await buildDevcontainer(dir, { rebuild });
+  const result = await buildDevcontainer(dir, { rebuild, host: props.remoteHost });
   if (rebuild) settleDevcontainerOp(dir, result.ok);
   devcontainerBuilding.value = false;
   if (devcontainerBuildTimer) {
     clearInterval(devcontainerBuildTimer);
     devcontainerBuildTimer = null;
   }
-  await refreshDevcontainerInfo(localCwd.value);
+  await refreshDevcontainerInfo(dirKey.value);
   if (!result.ok) window.alert(`Could not ${rebuild ? "rebuild" : "build"} the devcontainer.\n\n${result.message}`);
   else onDone(result.ok);
 }
@@ -439,10 +442,10 @@ async function stopDevcontainerNow(): Promise<void> {
   }
   devcontainerStopping.value = true;
   beginDevcontainerOp(dir);
-  const result = await stopDevcontainer(dir);
+  const result = await stopDevcontainer(dir, props.remoteHost);
   settleDevcontainerOp(dir, result.ok);
   devcontainerStopping.value = false;
-  await refreshDevcontainerInfo(localCwd.value);
+  await refreshDevcontainerInfo(dirKey.value);
   if (!result.ok) window.alert(`Could not stop the devcontainer.\n\n${result.message}`);
 }
 // Personal-fork fix (server/config/devcontainer-claude-persistence.ts): a devcontainer.json that
@@ -463,9 +466,9 @@ async function fixClaudeJsonPersistenceNow(): Promise<void> {
     return;
   }
   devcontainerFixingPersistence.value = true;
-  const result = await fixClaudeJsonPersistence(dir);
+  const result = await fixClaudeJsonPersistence(dir, props.remoteHost);
   devcontainerFixingPersistence.value = false;
-  await refreshDevcontainerInfo(localCwd.value);
+  await refreshDevcontainerInfo(dirKey.value);
   window.alert(result.ok ? `Fixed.\n\n${result.message}` : `Could not fix it.\n\n${result.message}`);
 }
 function onDevcontainerBadgeClick(): void {
