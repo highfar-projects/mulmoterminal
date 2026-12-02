@@ -10,6 +10,7 @@
 // personal fork, and this gap already cost a real conversation history once (grucha, 2026-09).
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
+import { spawnFailureText } from "./devcontainer-missing-tool.js";
 import path from "node:path";
 import { parse as parseJsonc, modify, applyEdits } from "jsonc-parser";
 import { isRecord } from "../../common/isRecord.js";
@@ -125,7 +126,7 @@ export function applyClaudeJsonPersistenceFixLive(dir: string, gap: ClaudePersis
     const chunks: Buffer[] = [];
     child.stdout.on("data", (c: Buffer) => chunks.push(c));
     child.stderr.on("data", (c: Buffer) => chunks.push(c));
-    child.on("error", (err) => resolve({ ok: false, output: String(err) }));
+    child.on("error", (err) => resolve({ ok: false, output: spawnFailureText("devcontainer", err) }));
     child.on("close", (code) => resolve({ ok: code === 0, output: Buffer.concat(chunks).toString("utf8") }));
   });
 }

@@ -16,6 +16,7 @@ import { worktreeRepoRootMount } from "../git/worktrees.js";
 import { hookSocketDir } from "../infra/hook-socket.js";
 import { DROPS_ROOT, usableRoot as usableDropsRoot } from "../session/session-drops.js";
 import { usableSettingsDir } from "../session/session-settings.js";
+import { spawnFailureText, withDockerMissingHint } from "./devcontainer-missing-tool.js";
 
 /** Whether `dir` has a devcontainer config, checked the same way the `devcontainer` CLI itself
  *  resolves one (`.devcontainer/devcontainer.json`, else `.devcontainer.json`). */
@@ -110,10 +111,11 @@ export async function runDevcontainerUp(
     const chunks: Buffer[] = [];
     child.stdout.on("data", (c: Buffer) => chunks.push(c));
     child.stderr.on("data", (c: Buffer) => chunks.push(c));
-    child.on("error", (err) => resolve({ ok: false, output: String(err), workspaceFolder: null }));
+    child.on("error", (err) => resolve({ ok: false, output: spawnFailureText("devcontainer", err), workspaceFolder: null }));
     child.on("close", (code) => {
       const output = Buffer.concat(chunks).toString("utf8");
-      resolve({ ok: code === 0, output, workspaceFolder: code === 0 ? remoteWorkspaceFolderFrom(output) : null });
+      if (code !== 0) resolve({ ok: false, output: withDockerMissingHint(output), workspaceFolder: null });
+      else resolve({ ok: true, output, workspaceFolder: remoteWorkspaceFolderFrom(output) });
     });
   });
 }
@@ -236,7 +238,7 @@ export async function stopDevcontainer(dir: string): Promise<{ ok: boolean; outp
     const chunks: Buffer[] = [];
     child.stdout.on("data", (c: Buffer) => chunks.push(c));
     child.stderr.on("data", (c: Buffer) => chunks.push(c));
-    child.on("error", (err) => resolve({ ok: false, output: String(err) }));
+    child.on("error", (err) => resolve({ ok: false, output: spawnFailureText("docker", err) }));
     child.on("close", (code) => resolve({ ok: code === 0, output: Buffer.concat(chunks).toString("utf8") }));
   });
 }
