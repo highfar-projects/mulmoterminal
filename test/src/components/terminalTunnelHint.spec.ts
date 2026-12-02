@@ -8,10 +8,10 @@ vi.mock("../../../src/composables/usePubSub", () => ({
   usePubSub: () => ({ subscribe: () => () => {}, onReconnect: () => () => {} }),
 }));
 
-const conn = vi.hoisted(() => ({ view: null as Map<string, { status: string }> | null }));
+const conn = vi.hoisted(() => ({ view: null as Map<string, { status: string; sessionEnded?: boolean }> | null }));
 vi.mock("../../../src/composables/useTerminalConnections", async () => {
   const { reactive } = await import("vue");
-  const connView = reactive(new Map<string, { status: string }>());
+  const connView = reactive(new Map<string, { status: string; sessionEnded?: boolean }>());
   conn.view = connView;
   return {
     connView,
@@ -47,8 +47,8 @@ beforeEach(() => {
   conn.view?.clear();
 });
 
-const mountWith = async (remoteHost: string | null, status: string) => {
-  conn.view?.set(KEY, { status });
+const mountWith = async (remoteHost: string | null, status: string, sessionEnded = false) => {
+  conn.view?.set(KEY, { status, sessionEnded });
   const w = mount(Terminal, { props: { sessionId: "s-1", connectKey: 1, persistKey: KEY, cwd: "/srv/p", remoteHost } });
   await flushPromises();
   return w;
@@ -66,6 +66,11 @@ describe("the tunnel hint", () => {
     expect((await mountWith("lx", "connecting")).find('[data-testid="term-tunnel-hint"]').exists()).toBe(false);
     expect((await mountWith("lx", "connected")).find('[data-testid="term-tunnel-hint"]').exists()).toBe(false);
     expect((await mountWith(null, "disconnected")).find('[data-testid="term-tunnel-hint"]').exists()).toBe(false);
+  });
+
+  // Fork-only: the host answered with the exit, so the tunnel is not what went wrong.
+  it("is not shown once the session itself has ended", async () => {
+    expect((await mountWith("lx", "disconnected", true)).find('[data-testid="term-tunnel-hint"]').exists()).toBe(false);
   });
 
   it("goes away when the tunnel is back", async () => {
