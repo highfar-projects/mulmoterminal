@@ -12,6 +12,7 @@ import {
   FORWARD_TIMEOUT_MS,
   RAW_FORWARD_TIMEOUT_MS,
   SLOW_FORWARD_TIMEOUT_MS,
+  BUILD_FORWARD_TIMEOUT_MS,
   mountRemoteForwardRoutes,
   mountRemoteRawForwardRoutes,
   timeoutFor,
@@ -285,6 +286,7 @@ describe("timeoutFor", () => {
   it("gives a route as long as the browser waits for it", () => {
     expect(timeoutFor(read)).toBe(FORWARD_TIMEOUT_MS);
     expect(timeoutFor({ ...read, wait: "slow" })).toBe(SLOW_FORWARD_TIMEOUT_MS);
+    expect(timeoutFor({ ...read, method: "POST", access: "write", wait: "build" })).toBe(BUILD_FORWARD_TIMEOUT_MS);
     expect(timeoutFor({ ...read, method: "POST", access: "write", body: "raw" })).toBe(RAW_FORWARD_TIMEOUT_MS);
   });
 });

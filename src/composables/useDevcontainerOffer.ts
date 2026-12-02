@@ -19,6 +19,12 @@
 import { fetchWithTimeout, DEVCONTAINER_UP_TIMEOUT_MS } from "../utils/fetchWithTimeout";
 import { jsonBody } from "../jsonBody";
 import { isRecord } from "../../common/isRecord";
+import { pathOnHost, repoWritePath } from "../components/remoteCell";
+
+// Every helper below takes the cell's host: a remote cell's directory (a WSL peer's) has its
+// devcontainer on THAT machine, asked through the gateway (common/remoteRoutes.ts). Null or
+// omitted is this server, as before.
+type Host = string | null | undefined;
 
 const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -42,9 +48,9 @@ export interface DevcontainerStatus {
   claudeJsonPersistenceGap: boolean;
 }
 
-export async function devcontainerStatus(cwd: string): Promise<DevcontainerStatus | null> {
+export async function devcontainerStatus(cwd: string, host?: Host): Promise<DevcontainerStatus | null> {
   try {
-    const res = await fetchWithTimeout(`/api/devcontainer/status?cwd=${encodeURIComponent(cwd)}`);
+    const res = await fetchWithTimeout(`${pathOnHost(host, "/api/devcontainer/status")}?cwd=${encodeURIComponent(cwd)}`);
     const body = await jsonBody(res);
     return {
       hasConfig: isRecord(body) && body.hasConfig === true,
@@ -66,10 +72,10 @@ export interface DevcontainerBuildResult {
 /** `rebuild: true` (TerminalCell.vue's devcontainer badge, once a directory is already enabled)
  * removes and recreates the existing container — plain `up` against one already running would
  * just reattach to it, not rebuild anything. */
-export async function buildDevcontainer(cwd: string, { rebuild = false }: { rebuild?: boolean } = {}): Promise<DevcontainerBuildResult> {
+export async function buildDevcontainer(cwd: string, { rebuild = false, host }: { rebuild?: boolean; host?: Host } = {}): Promise<DevcontainerBuildResult> {
   try {
     const res = await fetchWithTimeout(
-      "/api/devcontainer/up",
+      repoWritePath(host, "/api/devcontainer/up", cwd),
       { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd, rebuild }) },
       DEVCONTAINER_UP_TIMEOUT_MS,
     );
@@ -88,10 +94,10 @@ export async function buildDevcontainer(cwd: string, { rebuild = false }: { rebu
  *  installing a package the image should have had, adding a mount, editing devcontainer.json
  *  before a rebuild. Shares DevcontainerBuildResult's shape with buildDevcontainer since
  *  TerminalCell.vue reports both the same way — ok, or a message to show. */
-export async function stopDevcontainer(cwd: string): Promise<DevcontainerBuildResult> {
+export async function stopDevcontainer(cwd: string, host?: Host): Promise<DevcontainerBuildResult> {
   try {
     const res = await fetchWithTimeout(
-      "/api/devcontainer/down",
+      repoWritePath(host, "/api/devcontainer/down", cwd),
       { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd }) },
       DEVCONTAINER_UP_TIMEOUT_MS,
     );
@@ -109,10 +115,10 @@ export async function stopDevcontainer(cwd: string): Promise<DevcontainerBuildRe
  *  edits this directory's devcontainer.json so the fix survives every future rebuild, and — since
  *  a config edit alone only takes effect on the NEXT rebuild — also applies it inside whatever
  *  container is running right now, if any, so a conversation history is not made to wait for one. */
-export async function fixClaudeJsonPersistence(cwd: string): Promise<DevcontainerBuildResult> {
+export async function fixClaudeJsonPersistence(cwd: string, host?: Host): Promise<DevcontainerBuildResult> {
   try {
     const res = await fetchWithTimeout(
-      "/api/devcontainer/fix-claude-json-persistence",
+      repoWritePath(host, "/api/devcontainer/fix-claude-json-persistence", cwd),
       { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd }) },
       DEVCONTAINER_UP_TIMEOUT_MS,
     );

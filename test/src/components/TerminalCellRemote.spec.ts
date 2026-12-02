@@ -74,7 +74,10 @@ const CWD = "/srv/remote/project";
 let requested: string[] = [];
 // What GET /api/remote-hosts/ids answers, or null for a request that never answers.
 let configuredIds: string[] | null = ["lx"];
+// Whether the directory has a devcontainer, as /api/devcontainer/status answers (fork-only).
+let devcontainerHere = false;
 beforeEach(() => {
+  devcontainerHere = false;
   requested = [];
   passed.remoteHost = [];
   relay.cwds = [];
@@ -90,6 +93,9 @@ beforeEach(() => {
       if (ids === null) return new Promise(() => {});
       return { ok: true, json: async () => ({ ids }) };
     }
+    if (String(url).includes("/api/devcontainer/status"))
+      return { ok: true, json: async () => ({ hasConfig: devcontainerHere, enabled: false, containerName: null, claudeJsonPersistenceGap: false }) };
+    if (String(url).includes("/api/devcontainer/up")) return { ok: true, json: async () => ({ ok: true }) };
     if (String(url).includes("/worktrees/diff"))
       return { ok: true, json: async () => ({ isWorktree: true, base: "main", ahead: 1, dirty: 0, files: [], patch: "", truncated: false }) };
     if (String(url).includes("/worktrees/")) return { ok: true, json: async () => ({ ok: true, branch: "fix-x" }) };
@@ -145,6 +151,24 @@ describe("a remote cell", () => {
     ["/remote/lx/api/git-status", "/remote/lx/api/pr-phase", "/remote/lx/api/dir-config"].forEach((route) =>
       expect(requested).toContain(`${route}?cwd=${remoteCwd}`),
     );
+  });
+
+  // Fork-only: the devcontainer is the REMOTE's (Docker beside a WSL peer), so its badge is asked
+  // and built there; withheld, a WSL cell showed no badge at all.
+  it("shows its directory's devcontainer badge from its host, and builds it there", async () => {
+    devcontainerHere = true;
+    const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
+    const remote = mountCell("lx");
+    await flushPromises();
+    const remoteCwd = encodeURIComponent(CWD);
+    expect(requested).toContain(`/remote/lx/api/devcontainer/status?cwd=${remoteCwd}`);
+    const badge = remote.find('[data-testid="cell-devcontainer-badge"]');
+    expect(badge.exists()).toBe(true);
+    await badge.trigger("click");
+    await flushPromises();
+    expect(requested).toContain(`/remote/lx/api/devcontainer/up?cwd=${remoteCwd} {"cwd":"${CWD}","rebuild":false}`);
+    expect(requested.filter(mentionsCell)).toEqual([]);
+    alert.mockRestore();
   });
 
   it("closes without telling this server to end a session it does not have", async () => {

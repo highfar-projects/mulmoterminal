@@ -25,6 +25,10 @@ export const FORWARD_TIMEOUT_MS = 15_000;
 export const RAW_FORWARD_TIMEOUT_MS = 300_000;
 // A slow route (a search, a whole index) is one the browser itself waits this long for.
 export const SLOW_FORWARD_TIMEOUT_MS = 60_000;
+// A devcontainer build on the remote (fork-only). Not the browser's own 10 minutes: Node's fetch
+// gives up on a response whose headers have not arrived in 300s, so waiting longer here would only
+// be undici's error instead of ours. The remote's build carries on either way.
+export const BUILD_FORWARD_TIMEOUT_MS = 300_000;
 export const FORWARD_RESPONSE_MAX_BYTES = 8 * 1024 * 1024;
 const REMOTE_API = /^\/remote\/[^/]+\/api\//;
 
@@ -64,6 +68,7 @@ function requestInit(req: Request, route: RemoteRoute, host: RemoteHost, signal:
 
 export function timeoutFor(route: RemoteRoute): number {
   if (route.body === "raw") return RAW_FORWARD_TIMEOUT_MS;
+  if (route.wait === "build") return BUILD_FORWARD_TIMEOUT_MS;
   return route.wait === "slow" ? SLOW_FORWARD_TIMEOUT_MS : FORWARD_TIMEOUT_MS;
 }
 

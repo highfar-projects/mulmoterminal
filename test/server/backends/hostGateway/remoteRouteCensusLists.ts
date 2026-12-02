@@ -101,7 +101,7 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
     "POST /api/plugins/runtime/uninstall",
   ],
   // Fork-only routes. Each acts on this server's own machine, and the UI offers none of them on a
-  // remote cell (the launch-config menu and the devcontainer badge are local-cell only).
+  // remote cell (the launch-config menu is local-cell only; the devcontainer routes are forwarded).
   "Fork-only: a local program asks this server's sessions; its callers are never a browser.": [
     "GET /api/external/sessions",
     "GET /api/external/sessions/:param/asks/:param",
@@ -110,14 +110,7 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
   "Fork-only: the usage history is what THIS machine's meters recorded of its own logins; /usage is not offered for a remote host.": [
     "GET /api/rate-limits/history",
   ],
-  "Fork-only: it restarts this server, or runs or manages a container on this machine.": [
-    "GET /api/devcontainer/status",
-    "GET /api/launch-configs",
-    "POST /api/devcontainer/down",
-    "POST /api/devcontainer/fix-claude-json-persistence",
-    "POST /api/devcontainer/up",
-    "POST /api/restart",
-  ],
+  "Fork-only: it restarts this server, or lists the launch configs of this machine.": ["GET /api/launch-configs", "POST /api/restart"],
   "Fork-only: it deletes one of this machine's conversations from the resume list.": ["DELETE /api/session/:param"],
 };
 

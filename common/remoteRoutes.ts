@@ -32,8 +32,9 @@ export interface RemoteRoute {
   body?: "raw";
   /** The request headers forwarded besides the gateway's own; any other is dropped. */
   headers?: readonly string[];
-  /** slow: the remote may take as long as the browser waits for it (a search, a whole file index). */
-  wait?: "slow";
+  /** slow: the remote may take as long as the browser waits for it (a search, a whole file index).
+   *  build: longer still — a devcontainer image built on the remote (fork-only). */
+  wait?: "slow" | "build";
   /** The JSON body's fields naming a path, each an absolute path inside `cwd` when present. For a
    *  route that reads its directory from the body: the query's `cwd` is what the gateway pins it to. */
   bodyWithin?: readonly string[];
@@ -153,6 +154,13 @@ export const REMOTE_ROUTES = {
   worktreePr: repoWrite("/api/worktrees/pr", ["cwd"]),
   worktreeRemove: repoWrite("/api/worktrees/remove", ["repoDir", "path"]),
   workComment: repoWrite("/api/work-comment", ["cwd"]),
+  // DIVERGES FROM UPSTREAM (fork-only): the devcontainer badge of a cell whose directory is on the
+  // remote. The container is the REMOTE's (Docker beside a WSL peer), so its status, build, stop and
+  // the .claude.json fix are all asked there; withheld, a WSL cell never showed the badge at all.
+  devcontainerStatus: { method: "GET", path: "/api/devcontainer/status", key: "cwd", access: "read", query: ["cwd"] },
+  devcontainerUp: { ...repoWrite("/api/devcontainer/up", ["cwd"]), wait: "build" },
+  devcontainerDown: { ...repoWrite("/api/devcontainer/down", ["cwd"]), wait: "build" },
+  devcontainerFixPersistence: { ...repoWrite("/api/devcontainer/fix-claude-json-persistence", ["cwd"]), wait: "build" },
   claudeSessions: sessionList(AGENT_SESSION_LIST_PATHS.claude),
   codexSessions: sessionList(AGENT_SESSION_LIST_PATHS.codex),
   antigravitySessions: sessionList(AGENT_SESSION_LIST_PATHS.antigravity),
