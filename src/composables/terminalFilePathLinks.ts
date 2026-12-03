@@ -18,6 +18,11 @@
 //
 // With `windowsPaths`, `\` separates too and a one-letter drive (`C:\x\a.md`, `D:/w/b.ts`) stays on
 // the token. It is opt-in because on macOS and Linux `\` is an ordinary character in a file name.
+//
+// Also with `windowsPaths`, a drive path that runs to the end of the line is linked whole even
+// unenclosed, spaces and brackets included: `ファイル：D:\資料\2026-11 要望\【様】案内_2.xlsx`.
+// Windows folder and file names hold both freely, and a path printed on a line of its own (a list
+// item, after a label) has nothing around it to enclose it.
 
 import { locationAfterPath, type FileLocation } from "./filePathLocation";
 
@@ -79,7 +84,7 @@ function splitLocation(content: string): { pathLength: number; location?: FileLo
 
 // A later word that is a flag or a path of its own makes the text a command line
 // (`/bin/bash -lc cat /tmp/a.md`), not one path.
-const STARTS_ARGUMENT = /^(?:-|\/|~[\\/]|\.\.?[\\/])/;
+const STARTS_ARGUMENT = /^(?:-|\/|~[\\/]|\.\.?[\\/]|[A-Za-z]:[\\/])/;
 
 // Whether `words` (the path split at its spaces) read as one path: no word before the last ends in an
 // extension (`./a.md and ./b.md`), none after the first starts an argument, and the last holds a
@@ -124,11 +129,39 @@ function findEnclosedFilePaths(line: string, windowsPaths: boolean): FilePathLin
 
 const insideAny = (start: number, spans: FilePathLink[]): boolean => spans.some((span) => start >= span.start && start < span.end);
 
+// A drive standing at the start of a word: not `ab:`, not the `C:` of `file:///C:/`.
+const DRIVE_START = /(?<![A-Za-z0-9_\\/])[A-Za-z]:[\\/]/g;
+
+// The drive path that runs from `start` to the end of the line, or null when the rest does not read
+// as one path. Unlike an enclosed one, the FILE name may hold a space (`2026-11 要望.txt`): what
+// rules out a command (`C:\bin\tool.exe a.txt`) is the extension on an earlier word.
+function pathToLineEnd(line: string, start: number): FilePathLink | null {
+  const content = withoutTrailingPeriods(line.slice(start).trimEnd());
+  const { pathLength, location } = splitLocation(content);
+  const path = content.slice(0, pathLength);
+  const words = path.split(/ +/);
+  if (!endsInFileExtension(path) || words.slice(0, -1).some(endsInFileExtension)) return null;
+  if (words.slice(1).some((word) => STARTS_ARGUMENT.test(word))) return null;
+  const end = start + content.length;
+  return location ? { start, end, text: toSlashes(path), location } : { start, end, text: toSlashes(path) };
+}
+
+function findPathsToLineEnd(line: string, taken: FilePathLink[]): FilePathLink[] {
+  for (const match of line.matchAll(DRIVE_START)) {
+    if (insideAny(match.index, taken)) continue;
+    const found = pathToLineEnd(line, match.index);
+    if (found) return [found];
+  }
+  return [];
+}
+
 export function findFilePathLinks(line: string, options: FilePathLinkOptions = {}): FilePathLink[] {
   const windowsPaths = options.windowsPaths === true;
   const enclosed = line.includes(" ") ? findEnclosedFilePaths(line, windowsPaths) : [];
-  const tokens = findPathTokens(line, windowsPaths).filter((link) => !insideAny(link.start, enclosed));
-  return [...enclosed, ...tokens].sort((a, b) => a.start - b.start);
+  const toLineEnd = windowsPaths ? findPathsToLineEnd(line, enclosed) : [];
+  const whole = [...enclosed, ...toLineEnd];
+  const tokens = findPathTokens(line, windowsPaths).filter((link) => !insideAny(link.start, whole));
+  return [...whole, ...tokens].sort((a, b) => a.start - b.start);
 }
 
 function findPathTokens(line: string, windowsPaths: boolean): FilePathLink[] {
