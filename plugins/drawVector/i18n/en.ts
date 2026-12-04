@@ -1,5 +1,6 @@
 export const drawVectorEn = {
   preview: "The drawing, {width} x {height}",
+  export: "Export",
   saveSvg: "Save as SVG",
   savePng: "Save as PNG",
   pngWidth: "PNG width (px)",
@@ -7,6 +8,8 @@ export const drawVectorEn = {
   send: "Send this to the agent",
   sent: "Sent",
   reset: "Back to the agent's version",
+  undo: "Undo",
+  redo: "Redo",
   hint: "Press an object to select it; drag to move it, a corner to scale it, the round handle to turn it.",
   locked: "{name} is locked.",
   handles: {
@@ -39,6 +42,8 @@ export const drawVectorEn = {
     locked: "Lock {name}",
     up: "Move up",
     down: "Move down",
+    duplicate: "Duplicate",
+    remove: "Delete",
   },
   paint: {
     title: "Fill and outline",

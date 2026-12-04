@@ -2,6 +2,7 @@ export const composeLayersJa = {
   loading: "写真を読み込んでいます…",
   imageFailed: "{path} を読み込めませんでした。そのレイヤーは描いていません。",
   preview: "合成した画像（{width} x {height} px）",
+  export: "書き出し",
   savePng: "PNG で保存",
   saveJpeg: "JPEG で保存",
   saving: "保存しています…",
@@ -10,6 +11,8 @@ export const composeLayersJa = {
   send: "この状態をエージェントに送る",
   sent: "送りました",
   reset: "エージェントの版に戻す",
+  undo: "元に戻す",
+  redo: "やり直す",
   layers: {
     title: "レイヤー",
     visible: "{name} を表示",

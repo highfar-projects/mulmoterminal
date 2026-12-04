@@ -317,8 +317,10 @@ export const tipsZhCN: Messages["tips"] = {
   toolbar: {
     views: "视图",
     switchView: "切换视图",
-    gridTitle: "网格（多个终端）",
-    gridLabel: "网格视图",
+    gridTitle: "终端（以网格排列）",
+    gridLabel: "终端",
+    officeTitle: "Office（通过聊天制作文档）",
+    officeLabel: "Office",
     collections: "集合",
     collectionsOneChat: "集合 — 此处打开了 1 个聊天",
     collectionsChats: "集合 — 此处打开了 {count} 个聊天",
@@ -358,6 +360,7 @@ export const tipsZhCN: Messages["tips"] = {
     remoteConnected: "已连接远程主机",
     remoteReconnecting: "正在重新连接远程主机",
     load: "平均负载 {averages} — {cores} 核（{ratio} 倍）",
+    serverLag: "最近 1 分钟内服务器响应最多延迟 {seconds} 秒，输入和粘贴会因此等待。这台机器上有东西拖住了服务器。",
   },
   rateLimit: {
     noClaude: "无法显示 Claude 用量 — 在 PATH 中找不到 `claude` 命令。",

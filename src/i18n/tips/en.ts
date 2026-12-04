@@ -318,8 +318,10 @@ export const tipsEn = {
   toolbar: {
     views: "Views",
     switchView: "Switch view",
-    gridTitle: "Grid (multiple terminals)",
-    gridLabel: "Grid view",
+    gridTitle: "Terminals (the grid of terminals)",
+    gridLabel: "Terminals",
+    officeTitle: "Office (documents, by chat)",
+    officeLabel: "Office",
     collections: "Collections",
     collectionsOneChat: "Collections — 1 chat open here",
     collectionsChats: "Collections — {count} chats open here",
@@ -359,6 +361,7 @@ export const tipsEn = {
     remoteConnected: "Remote host connected",
     remoteReconnecting: "Remote host reconnecting",
     load: "Load average {averages} — {cores} cores ({ratio}x)",
+    serverLag: "The server answered up to {seconds} s late in the last minute: typing and pasting wait for it. Something on this machine is holding it up.",
   },
   rateLimit: {
     noClaude: "Claude usage unavailable — the `claude` command was not found on PATH.",

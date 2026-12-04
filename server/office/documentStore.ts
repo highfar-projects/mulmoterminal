@@ -7,6 +7,8 @@ import path from "node:path";
 import { OFFICE_DOCUMENT_KINDS } from "../../common/officeDocuments.js";
 import { isRecord } from "../../common/isRecord.js";
 import type { DocRecord, DocVersion } from "./documentRecord.js";
+import { copiesToPrune, copyOfVersion } from "./versionCopies.js";
+import { isStoreId, storeDir } from "./storeId.js";
 
 const RECORD_FILE = "doc.json";
 const VERSIONS_DIR = "versions";
@@ -72,19 +74,25 @@ export interface DocumentStore {
   /** Write the record, and with `body` keep it as the newest version's copy. Copies of versions the
    *  record no longer lists are removed. */
   save: (doc: DocRecord, body?: Body) => Promise<void>;
-  /** Where version `n`'s copy is, whether or not it is still there. */
-  versionFile: (doc: DocRecord, n: number) => string;
-  readVersion: (doc: DocRecord, n: number) => Promise<string | null>;
+  /** Version `n`'s copy and where it is, or null when there is none. */
+  readVersion: (doc: DocRecord, n: number) => Promise<{ file: string; text: string } | null>;
+  /** Forget the document: its record and its copies of versions. The file in the workspace is not
+   *  touched. False when there is no such document. */
+  remove: (id: string) => Promise<boolean>;
 }
 
 export function createDocumentStore(root: string): DocumentStore {
   let loaded: Promise<Map<string, DocRecord>> | null = null;
-  const dirOf = (id: string): string => path.join(root, id);
-  const versionFile = (doc: DocRecord, n: number): string => path.join(dirOf(doc.id), VERSIONS_DIR, `${n}${path.extname(doc.file)}`);
+  const dirOf = (id: string): string => storeDir(root, id);
+  const versionsDir = (doc: DocRecord): string => path.join(dirOf(doc.id), VERSIONS_DIR);
+  const copies = (doc: DocRecord): Promise<string[]> => readdir(versionsDir(doc)).catch(() => []);
 
-  async function readRecord(id: string): Promise<DocRecord | null> {
+  // A record counts only in the directory named by its own id: the id is what later becomes a path to
+  // write or remove, and one that says otherwise (`../elsewhere`) would point outside the store.
+  async function readRecord(name: string): Promise<DocRecord | null> {
     try {
-      return recordOf(JSON.parse(await readFile(path.join(dirOf(id), RECORD_FILE), "utf8")));
+      const doc = recordOf(JSON.parse(await readFile(path.join(dirOf(name), RECORD_FILE), "utf8")));
+      return doc?.id === name ? doc : null;
     } catch {
       return null;
     }
@@ -102,22 +110,28 @@ export function createDocumentStore(root: string): DocumentStore {
   };
 
   async function pruneVersions(doc: DocRecord): Promise<void> {
-    const dir = path.join(dirOf(doc.id), VERSIONS_DIR);
-    const kept = new Set(doc.versions.map((version) => path.basename(versionFile(doc, version.n))));
-    const present = await readdir(dir).catch(() => []);
-    await Promise.all(present.filter((name) => !kept.has(name)).map((name) => rm(path.join(dir, name), { force: true })));
+    const kept = new Set(doc.versions.map((version) => version.n));
+    const stale = copiesToPrune(await copies(doc), kept, path.extname(doc.file));
+    await Promise.all(stale.map((name) => rm(path.join(versionsDir(doc), name), { force: true })));
+  }
+
+  async function readVersion(doc: DocRecord, n: number): Promise<{ file: string; text: string } | null> {
+    const name = copyOfVersion(await copies(doc), n, path.extname(doc.file));
+    if (name === null) return null;
+    const file = path.join(versionsDir(doc), name);
+    const text = await readFile(file, "utf8").catch(() => null);
+    return text === null ? null : { file, text };
   }
 
   return {
     all: async () => [...(await index()).values()],
     get: async (id) => (await index()).get(id) ?? null,
-    versionFile,
-    readVersion: (doc, n) => readFile(versionFile(doc, n), "utf8").catch(() => null),
+    readVersion,
     async save(doc, body) {
       const records = await index();
-      await mkdir(path.join(dirOf(doc.id), VERSIONS_DIR), { recursive: true });
+      await mkdir(versionsDir(doc), { recursive: true });
       const newest = doc.versions.at(-1);
-      if (body && newest && newest.digest === body.digest) await writeFile(versionFile(doc, newest.n), body.text);
+      if (body && newest && newest.digest === body.digest) await writeFile(path.join(versionsDir(doc), `${newest.n}${path.extname(doc.file)}`), body.text);
       // Written beside the record and moved over it, so a stop half way leaves the record that was
       // there, and remembered only once it is on disk.
       const file = path.join(dirOf(doc.id), RECORD_FILE);
@@ -125,6 +139,15 @@ export function createDocumentStore(root: string): DocumentStore {
       await rename(`${file}.tmp`, file);
       records.set(doc.id, doc);
       await pruneVersions(doc);
+    },
+    // Only an id the store itself listed is turned into a directory to remove, never one as asked.
+    async remove(id) {
+      const records = await index();
+      const doc = isStoreId(id) ? records.get(id) : undefined;
+      if (!doc) return false;
+      await rm(dirOf(doc.id), { recursive: true, force: true });
+      records.delete(doc.id);
+      return true;
     },
   };
 }

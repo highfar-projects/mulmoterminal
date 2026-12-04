@@ -145,22 +145,26 @@ export const settingsControlsKo = {
   },
   // 설정 → 모델 → 설치한 플러그인 (plans/feat-3642-plugin-settings.md).
   installedPlugins: {
+    makePlugin: "플러그인 만들기",
+    makePluginHint:
+      "만들고 싶은 도구에 대해 에이전트가 한 번에 하나씩 묻고, 템플릿으로 만들어 여기에 설치한 뒤 함께 시험합니다. 아래 기능은 이미 있는 플러그인을 설치만 합니다.",
     intro:
-      "이 워크스페이스의 대장(plugins/plugins.json)에 설치한 플러그인입니다. MulmoClaude도 같은 대장을 읽습니다. 각 플러그인은 에이전트가 부를 수 있는 도구를 더하고 결과를 Canvas에 그립니다. 변경은 MulmoTerminal을 다음에 시작할 때 적용됩니다.",
+      "이 워크스페이스의 대장(plugins/plugins.json)에 설치한 플러그인입니다. MulmoClaude도 같은 대장을 읽습니다. 각 플러그인은 에이전트가 부를 수 있는 도구를 더하고 결과를 Canvas에 그립니다. 실행 중인 MulmoTerminal은 변경 후 잠시 뒤 반영하며, 그 뒤에 여는 셀에서 쓸 수 있습니다.",
     noSource: "출처 기록 없음",
     offers: "도구 {tool} 제공",
-    notLoaded: "아직 불러오지 않았습니다. MulmoTerminal을 다시 시작하면 불러옵니다. 다시 시작해도 불러오지 않으면 서버 출력에 이유가 나옵니다.",
+    notLoaded: "불러오지 않았습니다. 실행 중인 MulmoTerminal은 변경 후 잠시 뒤에 불러옵니다. 계속 이 상태라면 서버 출력에 이유가 나옵니다.",
     none: "설치한 플러그인이 없습니다.",
     add: "플러그인 추가",
     addHint:
       "npm 패키지 이름({'@'}버전 또는 {'@'}태그를 붙여도 됨), 또는 github:owner/repo(#태그는 선택). GitHub 릴리스에는 .tgz가 하나 첨부되어 있어야 합니다. 확인은 내려받아 무엇인지 보여 줄 뿐 아무것도 설치하지 않습니다.",
     check: "확인",
     replaces: "설치된 {version}을(를) 바꿉니다",
-    notRunNow: "이 코드는 지금 실행되지 않습니다. MulmoTerminal이 다음에 시작할 때 실행됩니다.",
+    notRunNow: "이 코드는 지금 실행되지 않습니다. MulmoTerminal이 플러그인을 불러올 때 실행됩니다(실행 중이라면 잠시 뒤입니다).",
     install: "설치",
     cancel: "취소",
     working: "패키지를 내려받아 확인하는 중…",
-    restart: "MulmoTerminal을 다시 시작하면 적용됩니다. 실행 중인 서버는 시작할 때 불러온 플러그인을 그대로 씁니다.",
+    restart:
+      "실행 중인 MulmoTerminal은 잠시 뒤 변경을 반영합니다. 반영된 뒤에 여는 셀에서 쓸 수 있고, 이미 실행 중인 Claude Code와 이 페이지에도 알립니다. 이미 실행 중인 다른 에이전트는 다시 시작하면 변경이 보입니다.",
     confirmRemove: "{name}을(를) 대장에서 뺄까요? 패키지 파일과 저장된 데이터는 남고, MulmoClaude에서도 더 이상 불러오지 않습니다.",
   },
 };

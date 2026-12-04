@@ -22,8 +22,8 @@
 // the socket open here means coming back reattaches an already-live session — no
 // `claude --resume`, no "restoring session" token cost — instead of a cold resume.
 //
-// Each terminal "slot" is addressed by a stable key: the grid cell's uid
-// (`cell-<uid>`), the single view's `single`, or an ephemeral id for command/Run
+// Each terminal "slot" is addressed by a stable key: the grid cell's own id
+// (`cell-<id>`, cellSlotKey.ts), the single view's `single`, or an ephemeral id for command/Run
 // terminals (which are NOT persisted — their process is unresumable, so their slot
 // is released on unmount like before).
 import { reactive, watch } from "vue";
@@ -60,8 +60,8 @@ import { getTerminalSubmitMode } from "./terminalSubmitMode";
 import { clipboardActionFor } from "../../common/terminalClipboard";
 import { xtermImeKeyVerdict } from "./imeComposition";
 import { getActiveKeymap } from "./activeKeymap";
-import { wireCopyOnSelect } from "./terminalCopyOnSelect";
 import { forgetFilePathLinks, registerFilePathLinks } from "./terminalFileLinks";
+import { wireCopyOnSelect } from "./terminalCopyOnSelect";
 
 export type ConnStatus = "connecting" | "connected" | "disconnected";
 
@@ -183,8 +183,7 @@ interface Conn {
   // (#846) — an observer left on the dead host would report the state of an element nothing
   // renders into.
   onScreenObserver: IntersectionObserver | null;
-  // Resize frames to the pty. A new width waits to settle — see ptyWidthSettle for why that and
-  // nothing else does (#2943).
+  // Resize frames to the pty: a new width waits to settle (ptyWidthSettle says why only that).
   ptySize: PtySizeSender;
 }
 
@@ -234,13 +233,6 @@ function fitAndSyncSize(c: Conn): void {
   }
   c.ptySize.sync();
   c.term.scrollToBottom();
-}
-
-// One resize frame on the slot's socket; false when there is no open one to carry it.
-function sendResizeFrame(c: Conn, { cols, rows }: { cols: number; rows: number }): boolean {
-  if (c.released || c.ws?.readyState !== WebSocket.OPEN) return false;
-  c.ws.send(JSON.stringify({ type: "resize", cols, rows }));
-  return true;
 }
 
 // Feed the gate above. `host` rather than xterm's own `.xterm-screen`: it is the element this
@@ -493,8 +485,8 @@ function ensure(key: string, target: ConnTarget, font: TerminalFont): Conn {
     onScreenObserver: null,
     // Both callbacks run later, never during this initializer, so they may name `c`.
     ptySize: createPtySizeSender(
-      (size) => sendResizeFrame(c, size),
-      () => ({ cols: c.term.cols, rows: c.term.rows }),
+      () => (c.released ? null : c.ws),
+      () => c.term,
     ),
   };
   conns.set(key, c);
@@ -592,8 +584,7 @@ function connect(c: Conn) {
   const url = connWsUrl(c.target, resumeId, location.host, secure, { cols: c.term.cols, rows: c.term.rows });
   const sock = new WebSocket(url);
   c.ws = sock;
-  // A width waiting to settle was meant for the socket being replaced; onopen sends the new one
-  // the terminal's current size.
+  // A width waiting to settle was meant for the socket being replaced; onopen sends the size anew.
   c.ptySize.reset();
 
   sock.onopen = () => {
@@ -604,8 +595,7 @@ function connect(c: Conn) {
     c.warnedDroppedInput = false;
     c.lastDroppedInputNoticeMs = Number.NEGATIVE_INFINITY;
     setStatus(c, "connected");
-    // A new socket starts a new count: whatever the old one sent, this pty has been told nothing
-    // over it yet beyond the URL's geometry, so the size goes now and no stale wait carries over.
+    // A new socket has been told nothing beyond the URL's geometry: the size goes now, not after a wait.
     c.ptySize.sendNow();
   };
   sock.onmessage = (event) => {
@@ -677,18 +667,17 @@ function handleMessage(c: Conn, event: MessageEvent) {
 export function attach(key: string, target: ConnTarget, handlers: ConnHandlers, el: HTMLElement, theme?: ITheme, font: TerminalFont = DEFAULT_FONT) {
   const created = !conns.has(key);
   const c = ensure(key, target, font);
-  // A view naming a session the slot is NOT running gets a reconnect, never the reuse. Slot keys
-  // are positional (`cell-<uid>`, renumbered from array position on every grid parse) while this
-  // map outlives components — so a view can inherit a slot another cell filled: after an HMR
-  // reload of GridView, or via the ghost a closed cell used to leave behind. The reuse then showed
-  // a claude cell some earlier shell's terminal, and the onSession replay below wrote that wrong
-  // pairing back into the persisted grid (#1533). A view with no opinion (sessionId null — a fresh
+  // A view naming a session the slot is NOT running gets a reconnect, never the reuse: the reuse
+  // would show it another session's terminal, and the onSession replay below would write that wrong
+  // pairing back into the persisted grid (#1533). Slots are keyed by the cell's id now (#3672), so a
+  // new cell can no longer meet another cell's slot (a restored or offered cell gets a new id, so a
+  // new slot). What still reaches this is the same cell remounting while asking for a session its
+  // live slot is not running, and reconnecting is the right answer to that whatever caused it. A view with no opinion (sessionId null — a fresh
   // launch, or a parent that never learned the id) keeps the reuse: for a remount of the same cell
-  // that replay is the repair path, and this guard must not break it.
+  // that replay is the repair path.
   // A slot that has not learned an id yet is a mismatch too, not a blank slate (review on #1534):
   // it was created for a FRESH launch whose socket may still be connecting, and its `session`
-  // frame — the old cell's — would land on whatever view holds the slot now. Only a view with no
-  // opinion of its own (sessionId null) keeps the reuse.
+  // frame would land on whatever view holds the slot now.
   const inherited = !created && target.sessionId !== null && c.knownSessionId !== target.sessionId;
   if (inherited) {
     const held = c.knownSessionId ?? "a fresh session still starting";

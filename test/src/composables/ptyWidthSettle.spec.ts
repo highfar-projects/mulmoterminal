@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 // every Terminal the manager builds is recorded, so a test can move its cols the way FitAddon.fit()
 // would on a real host — the double's fit() leaves the size alone.
 const { termState: mockTermState, keyState: mockKeyState } = await vi.hoisted(async () => (await import("../../helpers/xtermDouble")).createXtermState());
-const builtTerms = vi.hoisted(() => [] as { cols: number; rows: number }[]);
+const builtTerms = vi.hoisted((): { cols: number; rows: number }[] => []);
 
 vi.mock("@xterm/xterm", async () => {
   const { Terminal } = (await import("../../helpers/xtermDouble")).xtermModule(mockTermState, mockKeyState);
@@ -25,23 +25,30 @@ import * as conn from "../../../src/composables/useTerminalConnections";
 import { PTY_WIDTH_SETTLE_MS, widthSettleStep } from "../../../src/composables/ptyWidthSettle";
 import { FakeWebSocket } from "../../helpers/xtermDouble";
 
-// #2943: every width change the pty sees adds a copy of a Claude cell's screen to the tmux history,
+// Every width change the pty sees adds a copy of a Claude cell's screen to the tmux history,
 // so a new width is sent only once it has stopped changing. The rule is pinned first, then the
 // wiring — the frames that actually reach the socket.
 
 describe("widthSettleStep", () => {
+  const size = (cols: number, rows = 24) => ({ cols, rows });
+
   it("sends at once when nothing has been sent over this socket yet", () => {
-    expect(widthSettleStep(null, 120).kind).toBe("send-now");
+    expect(widthSettleStep(null, size(120))).toEqual({ kind: "send-now" });
   });
 
   // Height-only changes and same-size re-sends: the second is the server's repair path for a tmux
   // window that fell out of step, so it must never be held back.
   it("sends at once when the width is the one already sent", () => {
-    expect(widthSettleStep(120, 120).kind).toBe("send-now");
+    expect(widthSettleStep(size(120), size(120))).toEqual({ kind: "send-now" });
+    expect(widthSettleStep(size(120), size(120, 30))).toEqual({ kind: "send-now" });
   });
 
   it("waits when the width changed", () => {
-    expect(widthSettleStep(120, 100).kind).toBe("wait");
+    expect(widthSettleStep(size(120), size(100))).toEqual({ kind: "wait", heightNow: null });
+  });
+
+  it("sends a changed height at once, at the width already sent, while the width waits", () => {
+    expect(widthSettleStep(size(120), size(100, 30))).toEqual({ kind: "wait", heightNow: size(120, 30) });
   });
 });
 
@@ -63,7 +70,7 @@ describe("resize frames while the width changes", () => {
     vi.useFakeTimers();
     FakeWebSocket.instances.length = 0;
     builtTerms.length = 0;
-    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+    vi.stubGlobal("WebSocket", FakeWebSocket);
     conn.attach(KEY, target, {}, document.createElement("div"));
     const sock = FakeWebSocket.instances.at(-1);
     const built = builtTerms.at(-1);
@@ -78,6 +85,7 @@ describe("resize frames while the width changes", () => {
   afterEach(() => {
     conn.release(KEY);
     vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   it("holds a new width until it settles, then sends the size the terminal has", () => {
@@ -113,6 +121,19 @@ describe("resize frames while the width changes", () => {
   it("sends a height-only change at once", () => {
     resizeTo(80, 30);
     expect(resizeFrames(ws)).toEqual([{ type: "resize", cols: 80, rows: 30 }]);
+  });
+
+  // Shrinking, because the double's buffer does not grow with its rows: a taller terminal would
+  // trip the connection's short-buffer guard and rebuild it, which a real xterm never does here.
+  it("does not hold a height change back behind a width still settling", () => {
+    resizeTo(100);
+    resizeTo(100, 20);
+    expect(resizeFrames(ws)).toEqual([{ type: "resize", cols: 80, rows: 20 }]);
+    vi.advanceTimersByTime(PTY_WIDTH_SETTLE_MS * 2);
+    expect(resizeFrames(ws)).toEqual([
+      { type: "resize", cols: 80, rows: 20 },
+      { type: "resize", cols: 100, rows: 20 },
+    ]);
   });
 
   it("drops the pending send when the slot is torn down", () => {

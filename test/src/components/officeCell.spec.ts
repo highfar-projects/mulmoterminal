@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   agoIn,
   enterOffice,
+  officeShownUid,
   newOfficeChat,
   officeCellUid,
   officeChats,
@@ -12,7 +13,7 @@ import {
 import { MAX_TERMINALS, type Cell, type GridState } from "../../../src/components/gridTabs";
 
 const WORKSPACE = "/home/me/mulmoclaude";
-const claude = (uid: number, cwd: string, extra: Partial<Cell> = {}): Cell => ({ uid, session: `s${uid}`, cwd, ...extra });
+const claude = (uid: number, cwd: string, extra: Partial<Omit<Cell, "id">> = {}): Cell => ({ uid, id: `test-cell-${uid}`, session: `s${uid}`, cwd, ...extra });
 
 describe("officeCellUid", () => {
   it("finds the workspace's Claude cell", () => {
@@ -29,7 +30,7 @@ describe("officeCellUid", () => {
   });
 
   it("counts a cell still starting: it has no session yet but is the same cell", () => {
-    expect(officeCellUid([{ uid: 3, session: null, cwd: WORKSPACE, autoStart: true }], WORKSPACE)).toBe(3);
+    expect(officeCellUid([{ uid: 3, id: "test-cell-3", session: null, cwd: WORKSPACE, autoStart: true }], WORKSPACE)).toBe(3);
   });
 
   // The chat is offered for Claude on this machine only (chatStop.ts): any of these would show a
@@ -45,7 +46,7 @@ describe("officeCellUid", () => {
   });
 
   it("skips the empty launch tile a fresh grid keeps", () => {
-    expect(officeCellUid([{ uid: 1, session: null, cwd: WORKSPACE }], WORKSPACE)).toBeNull();
+    expect(officeCellUid([{ uid: 1, id: "test-cell-1", session: null, cwd: WORKSPACE }], WORKSPACE)).toBeNull();
   });
 });
 
@@ -79,21 +80,52 @@ describe("enterOffice", () => {
   it("starts a Claude cell in the workspace when there is none, and enlarges it", () => {
     const next = enterOffice(grid([claude(1, "/repo")]), WORKSPACE);
     expect(next.cells).toHaveLength(2);
-    expect(next.cells[1]).toEqual({ uid: 2, session: null, cwd: WORKSPACE, autoStart: true });
+    expect(next.cells[1]).toEqual({ uid: 2, id: expect.any(String), session: null, cwd: WORKSPACE, autoStart: true });
     expect(next.expanded).toBe(2);
     expect(next.nextUid).toBe(3);
   });
 
   // A fresh grid holds one empty launch tile. Left in place it sits behind the chat for good.
   it("drops the empty launch tile of a fresh grid", () => {
-    const next = enterOffice(grid([{ uid: 0, session: null, cwd: null }]), WORKSPACE);
+    const next = enterOffice(grid([{ uid: 0, id: "test-cell-0", session: null, cwd: null }]), WORKSPACE);
     expect(next.cells.map((cell) => cell.uid)).toEqual([1]);
     expect(next.expanded).toBe(1);
   });
 
-  it("leaves a full grid as it is: nothing can be started, and no other cell is a chat", () => {
+  it("leaves a full grid as it is when nothing is enlarged: nothing can be started", () => {
     const full = grid(Array.from({ length: MAX_TERMINALS }, (_unused, index) => claude(index, "/repo")));
     expect(enterOffice(full, WORKSPACE)).toBe(full);
+  });
+
+  // The grid's enlarged cell is a terminal, and the office promised a chat.
+  it("enlarges nothing in a full grid that has no conversation", () => {
+    const full = grid(
+      Array.from({ length: MAX_TERMINALS }, (_unused, index) => claude(index, "/repo")),
+      { expanded: 4 },
+    );
+    expect(enterOffice(full, WORKSPACE).expanded).toBeNull();
+  });
+
+  it("comes back to the conversation it showed last", () => {
+    const state = grid([claude(1, WORKSPACE), claude(2, WORKSPACE)]);
+    expect(enterOffice(state, WORKSPACE, 2).expanded).toBe(2);
+  });
+
+  it("falls back to the first conversation when the last one shown is no longer one", () => {
+    const state = grid([claude(1, "/repo"), claude(2, WORKSPACE)]);
+    expect(enterOffice(state, WORKSPACE, 1).expanded).toBe(2);
+    expect(enterOffice(state, WORKSPACE, 9).expanded).toBe(2);
+  });
+});
+
+describe("officeShownUid", () => {
+  it("is the enlarged cell when that is a conversation of the workspace", () => {
+    expect(officeShownUid(grid([claude(1, "/repo"), claude(2, WORKSPACE)], { expanded: 2 }), WORKSPACE)).toBe(2);
+  });
+
+  it("is null for an enlarged terminal, and when nothing is enlarged", () => {
+    expect(officeShownUid(grid([claude(1, "/repo"), claude(2, WORKSPACE)], { expanded: 1 }), WORKSPACE)).toBeNull();
+    expect(officeShownUid(grid([claude(2, WORKSPACE)]), WORKSPACE)).toBeNull();
   });
 });
 
@@ -114,25 +146,6 @@ describe("newOfficeChat", () => {
     );
     expect(newOfficeChat(full, WORKSPACE)).toBe(full);
     expect(officeHasRoom(full)).toBe(false);
-  });
-
-  // A connection outlives its cell under the cell's number, and a cell naming no session takes
-  // over the connection that has its number: the new chat showed an earlier conversation.
-  it("gives the new cell a number no terminal connection still holds", () => {
-    const held = new Set([10, 11]);
-    const next = newOfficeChat(shown([claude(1, WORKSPACE)], 1), WORKSPACE, (uid) => held.has(uid));
-    expect(next.cells.map((cell) => cell.uid)).toEqual([1, 12]);
-    expect(next.expanded).toBe(12);
-    expect(next.nextUid).toBe(13);
-  });
-});
-
-describe("openOfficeChat, with a connection left under the next number", () => {
-  it("resumes the chosen conversation in a cell of a free number", () => {
-    const chat: OfficeChat = { id: "11111111-1111-4111-8111-111111111111", title: "t", mtime: 1, account: null, state: "free", uid: null };
-    const next = openOfficeChat(shown([claude(1, WORKSPACE)], 1), chat, WORKSPACE, (uid) => uid === 10);
-    expect(next.cells.at(-1)).toMatchObject({ uid: 11, session: chat.id });
-    expect(next.expanded).toBe(11);
   });
 });
 
@@ -162,7 +175,11 @@ describe("officeChats", () => {
 
 describe("officeChats, for a chat not written yet", () => {
   it("lists the workspace cell no conversation belongs to, first, so it can be come back to", () => {
-    const cells: Cell[] = [claude(1, WORKSPACE, { session: "b" }), { uid: 2, session: null, cwd: WORKSPACE, autoStart: true }, claude(3, "/repo")];
+    const cells: Cell[] = [
+      claude(1, WORKSPACE, { session: "b" }),
+      { uid: 2, id: "test-cell-2", session: null, cwd: WORKSPACE, autoStart: true },
+      claude(3, "/repo"),
+    ];
     const chats = officeChats([{ id: "b", title: "written", mtime: 5 }], shown(cells, 1), WORKSPACE);
     expect(chats.map((chat) => [chat.title, chat.state, chat.uid, chat.mtime])).toEqual([
       ["", "open", 2, null],
@@ -198,7 +215,7 @@ describe("openOfficeChat", () => {
   it("resumes a free one in a cell of its own, in the workspace", () => {
     const next = openOfficeChat(shown([claude(1, WORKSPACE)], 1), chat({ account: "work" }), WORKSPACE);
     expect(next.expanded).toBe(10);
-    expect(next.cells[1]).toEqual({ uid: 10, session: "a", cwd: WORKSPACE, account: "work" });
+    expect(next.cells[1]).toEqual({ uid: 10, id: expect.any(String), session: "a", cwd: WORKSPACE, account: "work" });
   });
 
   it("leaves one held by another window where it is", () => {

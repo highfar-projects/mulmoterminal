@@ -2,6 +2,7 @@ export const composeLayersEn = {
   loading: "Loading the photos…",
   imageFailed: "Could not load {path}; its layers are left out.",
   preview: "The composition, {width} x {height} px",
+  export: "Export",
   savePng: "Save as PNG",
   saveJpeg: "Save as JPEG",
   saving: "Saving…",
@@ -10,6 +11,8 @@ export const composeLayersEn = {
   send: "Send this to the agent",
   sent: "Sent",
   reset: "Back to the agent's version",
+  undo: "Undo",
+  redo: "Redo",
   layers: {
     title: "Layers",
     visible: "Show {name}",

@@ -8,11 +8,13 @@ import { rowMenuZhTW } from "./rowMenu/zh-TW";
 import { focusModeZhTW } from "./focusMode/zh-TW";
 import { screenTabsZhTW } from "./screenTabs/zh-TW";
 import { requestTimeoutZhTW } from "./requestTimeout/zh-TW";
+import { appLauncherZhTW } from "./appLauncher/zh-TW";
 import { gridRestoreZhTW } from "./gridRestore/zh-TW";
 import { fileHistoryZhTW } from "./fileHistory/zh-TW";
 import { filesRecentZhTW } from "./filesRecent/zh-TW";
 import { dirConfigSaveZhTW } from "./dirConfigSave/zh-TW";
 import { releaseNotesZhTW } from "./releaseNotes/zh-TW";
+import { featureListZhTW } from "./featureList/zh-TW";
 import { whatsNewZhTW } from "./whatsNew/zh-TW";
 import { dirConfigOpenZhTW } from "./dirConfigOpen/zh-TW";
 import { dirSettingsFormZhTW } from "./dirSettingsForm/zh-TW";
@@ -583,6 +585,7 @@ export const zhTW: Messages = {
   filesRecent: filesRecentZhTW,
   dirConfigSave: dirConfigSaveZhTW,
   releaseNotes: releaseNotesZhTW,
+  featureList: featureListZhTW,
   dirConfigOpen: dirConfigOpenZhTW,
   dirSettingsForm: dirSettingsFormZhTW,
   dirOrder: dirOrderZhTW,
@@ -592,6 +595,7 @@ export const zhTW: Messages = {
   focusMode: focusModeZhTW,
   screenTabs: screenTabsZhTW,
   requestTimeout: requestTimeoutZhTW,
+  appLauncher: appLauncherZhTW,
   gridRestore: gridRestoreZhTW,
   settingsControls: settingsControlsZhTW,
   ...filesTreeZhTW,

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import type { ToolResult, ToolResultComplete } from "gui-chat-protocol";
+import type { EditorViewEmits, EditorViewProps } from "../editorKit/viewProps";
 import { agentDrawing, handBackText, isDrawingData, shownDrawing } from "./drawingData";
 import type { Drawing } from "./drawing";
 import { toSvg } from "./svg";
@@ -15,15 +15,15 @@ import TransformHandles from "./TransformHandles.vue";
 import ObjectTree from "./ObjectTree.vue";
 import PaintControls from "./PaintControls.vue";
 import AlignBar from "./AlignBar.vue";
-import { changeAtPath, moveAtPath, objectAtPath, samePath, treeRows, type TreePath } from "./tree";
+import { changeAtPath, duplicateAtPath, moveAtPath, objectAtPath, removeAtPaths, samePath, treeRows, type TreePath } from "./tree";
+import { objectKeyAction } from "./objectKeys";
+import { isTypingTarget } from "../editorKit/historyKeys";
 import { alignObjects, distributeObjects, movableCount, type AlignEdge, type DistributeAxis } from "./align";
 import { DRAW_MESSAGES } from "./i18n";
+import { useEditHistory } from "../editorKit/useEditHistory";
 
-const props = defineProps<{
-  selectedResult: ToolResultComplete;
-  sendTextMessage: (text: string) => boolean;
-}>();
-const emit = defineEmits<{ updateResult: [update: Partial<ToolResult>] }>();
+const props = defineProps<EditorViewProps>();
+const emit = defineEmits<EditorViewEmits>();
 
 const { t } = useI18n({ messages: DRAW_MESSAGES });
 
@@ -49,9 +49,28 @@ const pngWidth = ref(data.value ? Math.round(drawing.value?.width ?? 0) : 0);
 const imageUrl = computed(() => (drawing.value ? svgDataUrl(toSvg(drawing.value)) : ""));
 const exportedSize = computed(() => (drawing.value ? pngSize(drawing.value, pngWidth.value) : null));
 
-function persist() {
+function keep() {
   if (!drawing.value) return;
   emit("updateResult", { viewState: { ...props.selectedResult.viewState, drawing: drawing.value } });
+}
+
+// The drawings kept so far, for undo and redo: each save is one step, so a drag is one. A drawing
+// stepped to may not have what was selected, so nothing is.
+const card = ref<HTMLElement | null>(null);
+const history = useEditHistory(drawing.value, card, {
+  restore: (kept) => {
+    drawing.value = kept;
+    selection.value = [];
+    selectedPoint.value = null;
+    mode.value = "select";
+    sent.value = false;
+    keep();
+  },
+});
+
+function persist() {
+  if (drawing.value) history.record(drawing.value);
+  keep();
 }
 
 /** A drag on its way: redrawn, kept on commit. */
@@ -127,6 +146,39 @@ function apply(next: Drawing) {
   drawing.value = next;
   sent.value = false;
   persist();
+}
+
+/** The selected objects removed (a locked one stays), and nothing selected. */
+function removeSelection() {
+  if (!drawing.value || selection.value.length === 0) return;
+  const next = removeAtPaths(drawing.value, selection.value);
+  selection.value = [];
+  selectedPoint.value = null;
+  if (next !== drawing.value) apply(next);
+  // The Delete button goes with the selection, and the focus with it.
+  void history.keepFocusOnCard();
+}
+
+/** A copy of the one selected object just above it, and the copy selected. */
+function duplicateAt(path: TreePath) {
+  if (!drawing.value) return;
+  const copied = duplicateAtPath(drawing.value, path);
+  if (copied.drawing === drawing.value) return;
+  apply(copied.drawing);
+  selection.value = [copied.path];
+}
+
+// The card's keys: undo and redo first, then the selection's. Points have their own Delete while edited.
+function onCardKey(event: KeyboardEvent) {
+  history.onKey(event);
+  if (event.defaultPrevented || mode.value !== "select") return;
+  const { key, metaKey, ctrlKey, altKey } = event;
+  const action = objectKeyAction({ key, metaKey, ctrlKey, altKey, inField: isTypingTarget(event.target) });
+  const [only, ...others] = selection.value;
+  if (action === "remove" && only) removeSelection();
+  else if (action === "duplicate" && only && others.length === 0) duplicateAt(only);
+  else return;
+  event.preventDefault();
 }
 
 function toggleAt(path: TreePath, field: "visible" | "locked") {
@@ -224,160 +276,183 @@ function penClose() {
 </script>
 
 <template>
-  <div v-if="data && drawing" class="flex flex-col gap-3 bg-white p-3 text-sm text-gray-900">
-    <div v-if="drawing.title" class="font-semibold">{{ drawing.title }}</div>
-    <div v-if="data.note" class="text-gray-700">{{ data.note }}</div>
-    <div class="flex min-h-40 items-center justify-center rounded bg-gray-100 p-2">
-      <div class="relative max-w-full">
-        <img
-          :src="imageUrl"
-          data-testid="draw-preview"
-          :alt="t('drawVector.preview', { width: drawing.width, height: drawing.height })"
-          class="block max-h-[60vh] max-w-full select-none object-contain shadow"
-          :style="CHECKERBOARD"
-          draggable="false"
-        />
-        <PenLayer
-          v-if="mode === 'pen'"
-          :path="penPath"
-          :width="drawing.width"
-          :height="drawing.height"
-          @add="penAdd"
-          @pull="penPull"
-          @close="penClose"
-          @finish="mode = 'select'"
-          @commit="penCommit"
-          @cancel="penCancel"
-        />
-        <!-- Keyed by the object, so choosing another one mid-drag ends that drag rather than carrying it over. -->
-        <PointEditor
-          v-else-if="mode === 'points' && editablePath"
-          :key="selected ?? -1"
-          :path="editablePath"
-          :selected-point="selectedPoint"
-          :width="drawing.width"
-          :height="drawing.height"
-          @update="setPath"
-          @commit="persist"
-          @select-point="selectedPoint = $event"
-          @remove="removeSelectedPoint"
-        />
-        <TransformHandles
-          v-else
-          :objects="drawing.objects"
-          :selected="selected"
-          :outlined="topLevelSelection"
-          :width="drawing.width"
-          :height="drawing.height"
-          @select="pickOnDrawing"
-          @update="setTransform"
-          @commit="persist"
-        />
+  <div
+    v-if="data && drawing"
+    ref="card"
+    class="ek-root focus:outline-none"
+    tabindex="-1"
+    data-testid="draw-card"
+    @keydown="onCardKey"
+    @pointerdown.capture="history.focusOnPress"
+  >
+    <div class="ek-toolbar">
+      <!-- Kept for an untitled drawing too: it is what pushes the tools to the right edge. -->
+      <div class="ek-title" data-testid="draw-title" :title="drawing.title || undefined">
+        <template v-if="drawing.title">
+          <span class="material-symbols-outlined text-[18px] text-[var(--ek-muted)]" aria-hidden="true">draw</span>
+          <span>{{ drawing.title }}</span>
+        </template>
       </div>
-    </div>
-    <div class="flex flex-wrap items-center gap-2" role="group" :aria-label="t('drawVector.modes.title')">
-      <button
-        v-for="each in MODES"
-        :key="each"
-        type="button"
-        :data-testid="`draw-mode-${each}`"
-        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100 disabled:opacity-50 aria-pressed:bg-gray-200"
-        :aria-pressed="mode === each"
-        :disabled="each === 'points' && !editablePath"
-        @click="setMode(each)"
-      >
-        <span class="material-symbols-outlined" aria-hidden="true">{{ MODE_ICONS[each] }}</span>{{ t(`drawVector.modes.${each}`) }}
-      </button>
-      <template v-if="mode === 'points' && editablePath">
+      <div class="flex items-center gap-1" role="group" :aria-label="t('drawVector.modes.title')">
         <button
+          v-for="each in MODES"
+          :key="each"
           type="button"
-          data-testid="draw-delete-point"
-          class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100 disabled:opacity-50"
-          :disabled="selectedPoint === null"
-          @click="removeSelectedPoint()"
+          :data-testid="`draw-mode-${each}`"
+          class="ek-tool"
+          :aria-pressed="mode === each"
+          :disabled="each === 'points' && !editablePath"
+          :title="t(`drawVector.modes.${each}`)"
+          @click="setMode(each)"
         >
-          <span class="material-symbols-outlined" aria-hidden="true">delete</span>{{ t("drawVector.points.remove") }}
+          <span class="material-symbols-outlined" aria-hidden="true">{{ MODE_ICONS[each] }}</span><span class="ek-sr">{{ t(`drawVector.modes.${each}`) }}</span>
         </button>
-        <button
-          type="button"
-          data-testid="draw-toggle-closed"
-          class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100 disabled:opacity-50"
-          :disabled="!editablePath.closed && editablePath.points.length < MIN_CLOSED_POINTS"
-          @click="toggleClosed"
-        >
-          <span class="material-symbols-outlined" aria-hidden="true">{{ editablePath.closed ? "timeline" : "pentagon" }}</span>{{
-            editablePath.closed ? t("drawVector.points.open") : t("drawVector.points.close")
-          }}
+        <template v-if="mode === 'points' && editablePath">
+          <button
+            type="button"
+            data-testid="draw-delete-point"
+            class="ek-tool"
+            :disabled="selectedPoint === null"
+            :title="t('drawVector.points.remove')"
+            @click="removeSelectedPoint()"
+          >
+            <span class="material-symbols-outlined" aria-hidden="true">delete</span><span class="ek-sr">{{ t("drawVector.points.remove") }}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="draw-toggle-closed"
+            class="ek-tool"
+            :disabled="!editablePath.closed && editablePath.points.length < MIN_CLOSED_POINTS"
+            :title="editablePath.closed ? t('drawVector.points.open') : t('drawVector.points.close')"
+            @click="toggleClosed"
+          >
+            <span class="material-symbols-outlined" aria-hidden="true">{{ editablePath.closed ? "timeline" : "pentagon" }}</span><span class="ek-sr">{{
+              editablePath.closed ? t("drawVector.points.open") : t("drawVector.points.close")
+            }}</span>
+          </button>
+        </template>
+        <button v-if="mode === 'pen'" type="button" data-testid="draw-pen-done" class="ek-btn" @click="mode = 'select'">
+          <span class="material-symbols-outlined" aria-hidden="true">check</span>{{ t("drawVector.pen.done") }}
         </button>
-      </template>
-      <button
-        v-if="mode === 'pen'"
-        type="button"
-        data-testid="draw-pen-done"
-        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100"
-        @click="mode = 'select'"
-      >
-        <span class="material-symbols-outlined" aria-hidden="true">check</span>{{ t("drawVector.pen.done") }}
-      </button>
-    </div>
-    <AlignBar :count="drawing ? movableCount(drawing, topLevelSelection) : 0" @align="alignSelection" @distribute="distributeSelection" />
-    <p v-if="mode === 'pen'" class="text-gray-500" data-testid="draw-pen-hint">{{ t("drawVector.pen.hint") }}</p>
-    <p class="text-gray-500" data-testid="draw-hint">
-      {{ paintTarget?.locked ? t("drawVector.locked", { name: paintTarget.name }) : (paintTarget?.name ?? t("drawVector.hint")) }}
-    </p>
-    <!-- Stacked: the card sits in a pane whose width the window breakpoints do not see. -->
-    <div class="flex flex-col gap-4">
-      <ObjectTree :rows="rows" :selection="selection" @select="pick" @toggle="toggleAt" @move="moveInTree" />
-      <PaintControls v-if="paintTarget" :key="selection[0]?.join('-') ?? ''" :object="paintTarget" @change="setPaint" @commit="persist" />
-    </div>
-    <div class="flex flex-wrap items-center gap-2">
+      </div>
+      <span class="ek-divider" aria-hidden="true" />
       <button
         type="button"
-        data-testid="draw-send"
-        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100"
-        @click="sendToAgent"
+        data-testid="draw-undo"
+        class="ek-tool"
+        :disabled="!history.undoable.value"
+        :title="t('drawVector.undo')"
+        @click="history.step('undo')"
       >
-        <span class="material-symbols-outlined" aria-hidden="true">send</span>{{ sent ? t("drawVector.sent") : t("drawVector.send") }}
+        <span class="material-symbols-outlined" aria-hidden="true">undo</span><span class="ek-sr">{{ t("drawVector.undo") }}</span>
       </button>
       <button
         type="button"
-        data-testid="draw-reset"
-        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100"
-        @click="resetToAgent"
+        data-testid="draw-redo"
+        class="ek-tool"
+        :disabled="!history.redoable.value"
+        :title="t('drawVector.redo')"
+        @click="history.step('redo')"
       >
-        <span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>{{ t("drawVector.reset") }}
+        <span class="material-symbols-outlined" aria-hidden="true">redo</span><span class="ek-sr">{{ t("drawVector.redo") }}</span>
       </button>
-    </div>
-    <div class="flex flex-wrap items-center gap-2">
-      <button
-        type="button"
-        data-testid="draw-save-svg"
-        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100 disabled:opacity-50"
-        :disabled="saving"
-        @click="save('svg')"
-      >
-        <span class="material-symbols-outlined" aria-hidden="true">download</span>{{ t("drawVector.saveSvg") }}
+      <button type="button" data-testid="draw-reset" class="ek-tool" :title="t('drawVector.reset')" @click="resetToAgent">
+        <span class="material-symbols-outlined" aria-hidden="true">restart_alt</span><span class="ek-sr">{{ t("drawVector.reset") }}</span>
       </button>
-      <label for="draw-png-width" class="text-gray-700">{{ t("drawVector.pngWidth") }}</label>
-      <input
-        id="draw-png-width"
-        type="number"
-        min="1"
-        :max="MAX_EXPORT_WIDTH_PX"
-        class="w-24 rounded border border-gray-300 px-2 py-1"
-        :value="pngWidth"
-        @input="setPngWidth"
-      />
+      <button type="button" data-testid="draw-send" class="ek-tool" :title="sent ? t('drawVector.sent') : t('drawVector.send')" @click="sendToAgent">
+        <span class="material-symbols-outlined" aria-hidden="true">send</span
+        ><span class="ek-sr">{{ sent ? t("drawVector.sent") : t("drawVector.send") }}</span>
+      </button>
       <button
         type="button"
         data-testid="draw-save-png"
-        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100 disabled:opacity-50"
+        class="ek-primary"
         :disabled="saving"
         :title="exportedSize ? `${exportedSize.width} x ${exportedSize.height}` : undefined"
         @click="save('png')"
       >
         <span class="material-symbols-outlined" aria-hidden="true">download</span>{{ saving ? t("drawVector.saving") : t("drawVector.savePng") }}
       </button>
+    </div>
+    <p v-if="data.note" class="ek-note border-b border-[var(--ek-border)] px-3 py-2">{{ data.note }}</p>
+    <div class="ek-body">
+      <div class="ek-stage">
+        <div class="relative max-w-full">
+          <img
+            :src="imageUrl"
+            data-testid="draw-preview"
+            :alt="t('drawVector.preview', { width: drawing.width, height: drawing.height })"
+            class="block max-h-[60vh] max-w-full select-none rounded-[3px] object-contain shadow-[0_8px_30px_rgba(0,0,0,0.45)]"
+            :style="CHECKERBOARD"
+            draggable="false"
+          />
+          <PenLayer
+            v-if="mode === 'pen'"
+            :path="penPath"
+            :width="drawing.width"
+            :height="drawing.height"
+            @add="penAdd"
+            @pull="penPull"
+            @close="penClose"
+            @finish="mode = 'select'"
+            @commit="penCommit"
+            @cancel="penCancel"
+          />
+          <!-- Keyed by the object, so choosing another one mid-drag ends that drag rather than carrying it over. -->
+          <PointEditor
+            v-else-if="mode === 'points' && editablePath"
+            :key="selected ?? -1"
+            :path="editablePath"
+            :selected-point="selectedPoint"
+            :width="drawing.width"
+            :height="drawing.height"
+            @update="setPath"
+            @commit="persist"
+            @select-point="selectedPoint = $event"
+            @remove="removeSelectedPoint"
+          />
+          <TransformHandles
+            v-else
+            :objects="drawing.objects"
+            :selected="selected"
+            :outlined="topLevelSelection"
+            :width="drawing.width"
+            :height="drawing.height"
+            @select="pickOnDrawing"
+            @update="setTransform"
+            @commit="persist"
+          />
+        </div>
+      </div>
+      <div class="ek-panel">
+        <div class="ek-tabpanel">
+          <p v-if="mode === 'pen'" class="ek-note" data-testid="draw-pen-hint">{{ t("drawVector.pen.hint") }}</p>
+          <p class="ek-note" data-testid="draw-hint">
+            {{ paintTarget?.locked ? t("drawVector.locked", { name: paintTarget.name }) : (paintTarget?.name ?? t("drawVector.hint")) }}
+          </p>
+          <ObjectTree
+            :rows="rows"
+            :selection="selection"
+            @select="pick"
+            @toggle="toggleAt"
+            @move="moveInTree"
+            @duplicate="duplicateAt"
+            @remove="removeSelection"
+          />
+          <AlignBar :count="drawing ? movableCount(drawing, topLevelSelection) : 0" @align="alignSelection" @distribute="distributeSelection" />
+          <PaintControls v-if="paintTarget" :key="selection[0]?.join('-') ?? ''" :object="paintTarget" @change="setPaint" @commit="persist" />
+          <section class="flex flex-col gap-2">
+            <h3 class="ek-heading">{{ t("drawVector.export") }}</h3>
+            <div class="ek-wrap">
+              <button type="button" data-testid="draw-save-svg" class="ek-btn" :disabled="saving" @click="save('svg')">
+                <span class="material-symbols-outlined" aria-hidden="true">download</span>{{ t("drawVector.saveSvg") }}
+              </button>
+              <label for="draw-png-width" class="ek-label">{{ t("drawVector.pngWidth") }}</label>
+              <input id="draw-png-width" type="number" min="1" :max="MAX_EXPORT_WIDTH_PX" class="ek-input w-24" :value="pngWidth" @input="setPngWidth" />
+            </div>
+          </section>
+        </div>
+      </div>
     </div>
   </div>
 </template>

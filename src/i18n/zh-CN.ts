@@ -8,11 +8,13 @@ import { rowMenuZhCN } from "./rowMenu/zh-CN";
 import { focusModeZhCN } from "./focusMode/zh-CN";
 import { screenTabsZhCN } from "./screenTabs/zh-CN";
 import { requestTimeoutZhCN } from "./requestTimeout/zh-CN";
+import { appLauncherZhCN } from "./appLauncher/zh-CN";
 import { gridRestoreZhCN } from "./gridRestore/zh-CN";
 import { fileHistoryZhCN } from "./fileHistory/zh-CN";
 import { filesRecentZhCN } from "./filesRecent/zh-CN";
 import { dirConfigSaveZhCN } from "./dirConfigSave/zh-CN";
 import { releaseNotesZhCN } from "./releaseNotes/zh-CN";
+import { featureListZhCN } from "./featureList/zh-CN";
 import { whatsNewZhCN } from "./whatsNew/zh-CN";
 import { dirConfigOpenZhCN } from "./dirConfigOpen/zh-CN";
 import { dirSettingsFormZhCN } from "./dirSettingsForm/zh-CN";
@@ -578,6 +580,7 @@ export const zhCN: Messages = {
   filesRecent: filesRecentZhCN,
   dirConfigSave: dirConfigSaveZhCN,
   releaseNotes: releaseNotesZhCN,
+  featureList: featureListZhCN,
   dirConfigOpen: dirConfigOpenZhCN,
   dirSettingsForm: dirSettingsFormZhCN,
   dirOrder: dirOrderZhCN,
@@ -587,6 +590,7 @@ export const zhCN: Messages = {
   focusMode: focusModeZhCN,
   screenTabs: screenTabsZhCN,
   requestTimeout: requestTimeoutZhCN,
+  appLauncher: appLauncherZhCN,
   gridRestore: gridRestoreZhCN,
   settingsControls: settingsControlsZhCN,
   ...filesTreeZhCN,

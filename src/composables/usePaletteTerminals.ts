@@ -1,6 +1,7 @@
 // The grid's side of the palette's terminal rows (#2446): its roster, and going to one of them.
 import { onBeforeUnmount, onMounted, type Ref } from "vue";
 import { router } from "../router";
+import { gridShownAtChoice } from "./officeMode";
 import { providePaletteTerminals, type PaletteTerminal } from "./commandPalette";
 import { paletteTerminalOf, type TerminalRowSource } from "./paletteTerminalRow";
 import { paletteLaunchDirs, type PaletteLaunchDir } from "./paletteLaunchDirs";
@@ -8,6 +9,7 @@ import type { CwdPreset } from "../components/presets";
 import type { Cell } from "../components/gridTabs";
 import { promptSourceOf } from "./palettePrompts";
 import { homeRelative } from "../components/cwdDisplay";
+import { cellSlotKey } from "../components/cellSlotKey";
 
 interface GridJumps {
   /** Moves the grid to the terminal; picked from another screen, the grid is brought back too. */
@@ -28,7 +30,10 @@ export function usePaletteTerminals(rows: () => readonly TerminalRowSource[], ho
   const goTo = (uid: number): void => {
     // A row picked after its cell closed: stay where you are rather than switching screens for nothing.
     if (!list().some((terminal) => terminal.uid === uid)) return;
-    if (router.currentRoute.value.name !== "terminals") void router.push("/terminals");
+    if (router.currentRoute.value.name !== "terminals") {
+      gridShownAtChoice();
+      void router.push("/terminals");
+    }
     jumps.jumpToTerminal(uid);
   };
   let withdraw: (() => void) | null = null;
@@ -43,7 +48,10 @@ export function usePaletteTerminals(rows: () => readonly TerminalRowSource[], ho
       (withdraw = providePaletteTerminals({
         list,
         goTo,
-        current: jumps.currentUid,
+        currentSlotKey: () => {
+          const cell = jumps.currentCell();
+          return cell ? cellSlotKey(cell.id) : null;
+        },
         promptSource: () => promptSourceOf(jumps.currentCell()),
         launchDirs,
         startDir,

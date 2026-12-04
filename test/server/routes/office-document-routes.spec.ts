@@ -22,6 +22,10 @@ function serve(over: Partial<OfficeDocuments> = {}, allowed = true) {
     noteUserSave: vi.fn(async () => undefined),
     noteConversationChanged: vi.fn(async () => undefined),
     open: vi.fn(async () => CARD),
+    remove: vi.fn(async () => true),
+    conversations: vi.fn(async () => ({ open: "s1", closed: ["s0"] })),
+    versions: vi.fn(async () => [{ n: 2, at: 5, by: "user" as const }]),
+    restore: vi.fn(async () => 3),
     ...over,
   };
   const stored = vi.fn(async () => true);
@@ -107,6 +111,21 @@ describe("a conversation shown in office mode", () => {
     expect((await call(HOOK_CONTEXT_ROUTE, hook("UserPromptSubmit"))).text).toBe("");
   });
 
+  // The hook answers after awaiting the documents; a `/clear` in that gap starts a conversation that
+  // has not been told, and the answer going out afterwards was for the one before it.
+  it("is told again after a move that lands while the hook is answering", async () => {
+    const racing = "7f2504e0-4f89-41d3-9a0c-0305e82c3305";
+    const { call } = serve({
+      contextForPrompt: async () => {
+        resetOfficeIntro(racing);
+        return { text: "", delivered: async () => undefined };
+      },
+    });
+    await call("/api/office/sessions", jsonPost({ sessionId: racing }));
+    expect((await call(HOOK_CONTEXT_ROUTE, hook("UserPromptSubmit", racing))).text).toBe(OFFICE_INTRO);
+    expect((await call(HOOK_CONTEXT_ROUTE, hook("UserPromptSubmit", racing))).text).toBe(OFFICE_INTRO);
+  });
+
   it("leaves a session nobody reported as it was", async () => {
     const { call } = serve({ contextForPrompt: nothing });
     expect((await call(HOOK_CONTEXT_ROUTE, hook("UserPromptSubmit"))).text).toBe("");
@@ -172,5 +191,77 @@ describe("the documents routes", () => {
     const open = { ...jsonPost({ sessionId: SESSION }), headers: { "content-type": "application/json", ...CROSS_SITE } };
     expect((await call("/api/office/documents/d1/open", open)).status).toBe(403);
     expect(documents.open).not.toHaveBeenCalled();
+  });
+});
+
+describe("taking a document off the list", () => {
+  it("removes it and answers ok", async () => {
+    const { call, documents } = serve();
+    const res = await call("/api/office/documents/d1", { method: "DELETE" });
+    expect([res.status, res.body]).toEqual([200, { ok: true }]);
+    expect(documents.remove).toHaveBeenCalledWith("d1");
+  });
+
+  it("answers 404 for a document that is not there", async () => {
+    const { call } = serve({ remove: vi.fn(async () => false) });
+    expect((await call("/api/office/documents/d1", { method: "DELETE" })).status).toBe(404);
+  });
+
+  it("refuses a page that may not drive this server", async () => {
+    const { call, documents } = serve({}, false);
+    expect((await call("/api/office/documents/d1", { method: "DELETE", headers: CROSS_SITE })).status).toBe(403);
+    expect(documents.remove).not.toHaveBeenCalled();
+  });
+});
+
+describe("a document's conversations", () => {
+  it("answers which one opening it goes back to and which are closed", async () => {
+    const { call, documents } = serve();
+    const res = await call("/api/office/documents/d1/conversations");
+    expect([res.status, res.body]).toEqual([200, { open: "s1", closed: ["s0"] }]);
+    expect(documents.conversations).toHaveBeenCalledWith("d1");
+  });
+
+  it("answers 404 for a document it does not have", async () => {
+    expect((await serve({ conversations: vi.fn(async () => null) }).call("/api/office/documents/d1/conversations")).status).toBe(404);
+  });
+});
+
+describe("a document's versions", () => {
+  it("lists them", async () => {
+    const { call, documents } = serve();
+    const res = await call("/api/office/documents/d1/versions");
+    expect([res.status, res.body]).toEqual([200, { versions: [{ n: 2, at: 5, by: "user" }] }]);
+    expect(documents.versions).toHaveBeenCalledWith("d1");
+  });
+
+  it("answers 404 for a document that is not there", async () => {
+    const { call } = serve({ versions: vi.fn(async () => null) });
+    expect((await call("/api/office/documents/d1/versions")).status).toBe(404);
+  });
+
+  it("restores one and answers the new version", async () => {
+    const { call, documents } = serve();
+    const res = await call("/api/office/documents/d1/versions/1/restore", { method: "POST" });
+    expect([res.status, res.body]).toEqual([200, { ok: true, version: 3 }]);
+    expect(documents.restore).toHaveBeenCalledWith("d1", 1);
+  });
+
+  it.each(["0", "-1", "1.5", "x", "99999999999999999999"])("refuses version %j without asking", async (n) => {
+    const { call, documents } = serve();
+    expect((await call(`/api/office/documents/d1/versions/${n}/restore`, { method: "POST" })).status).toBe(400);
+    expect(documents.restore).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 when there is no such version, and 500 when it could not be written", async () => {
+    expect((await serve({ restore: vi.fn(async () => null) }).call("/api/office/documents/d1/versions/1/restore", { method: "POST" })).status).toBe(404);
+    const failing = serve({ restore: vi.fn(async () => Promise.reject(new Error("EACCES"))) });
+    expect((await failing.call("/api/office/documents/d1/versions/1/restore", { method: "POST" })).status).toBe(500);
+  });
+
+  it("refuses a restore from a page that may not drive this server", async () => {
+    const { call, documents } = serve({}, false);
+    expect((await call("/api/office/documents/d1/versions/1/restore", { method: "POST", headers: CROSS_SITE })).status).toBe(403);
+    expect(documents.restore).not.toHaveBeenCalled();
   });
 });

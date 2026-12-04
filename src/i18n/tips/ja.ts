@@ -319,8 +319,10 @@ export const tipsJa: Messages["tips"] = {
   toolbar: {
     views: "表示",
     switchView: "表示を切り替える",
-    gridTitle: "グリッド（複数のターミナル）",
-    gridLabel: "グリッド表示",
+    gridTitle: "ターミナル（グリッドに並べて使う）",
+    gridLabel: "ターミナル",
+    officeTitle: "Office（チャットで文書を作る）",
+    officeLabel: "Office",
     collections: "コレクション",
     collectionsOneChat: "コレクション — ここで開いているチャット 1 件",
     collectionsChats: "コレクション — ここで開いているチャット {count} 件",
@@ -360,6 +362,7 @@ export const tipsJa: Messages["tips"] = {
     remoteConnected: "リモートホストに接続中",
     remoteReconnecting: "リモートホストに再接続中",
     load: "ロードアベレージ {averages} — {cores} コア（{ratio} 倍）",
+    serverLag: "この 1 分でサーバーの応答が最大 {seconds} 秒遅れました。入力や貼り付けはその分待たされます。このマシンで何かがサーバーを止めています。",
   },
   rateLimit: {
     noClaude: "Claude の利用状況を表示できません — PATH に `claude` コマンドが見つかりませんでした。",

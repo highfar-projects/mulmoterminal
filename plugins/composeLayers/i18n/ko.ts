@@ -2,6 +2,7 @@ export const composeLayersKo = {
   loading: "사진을 불러오는 중…",
   imageFailed: "{path}을(를) 불러올 수 없습니다. 해당 레이어는 그리지 않았습니다.",
   preview: "합성한 이미지 ({width} x {height} px)",
+  export: "내보내기",
   savePng: "PNG로 저장",
   saveJpeg: "JPEG로 저장",
   saving: "저장 중…",
@@ -10,6 +11,8 @@ export const composeLayersKo = {
   send: "이 상태를 에이전트에게 보내기",
   sent: "보냈습니다",
   reset: "에이전트의 버전으로 되돌리기",
+  undo: "실행 취소",
+  redo: "다시 실행",
   layers: {
     title: "레이어",
     visible: "{name} 표시",

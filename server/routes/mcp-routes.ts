@@ -7,11 +7,14 @@
 // tool — it is a landing point for that tool and nothing else, which is why it sits with the
 // MCP surface rather than with the translation routes (#548).
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { Express, Request, Response } from "express";
 
 import { PORT, SESSION_ID_RE } from "../config/env.js";
 import { buildGuiMcpServer } from "../mcp/broker.js";
+import { holdToolListStream } from "../mcp/toolListStreams.js";
 import type { GuiCallRecorder } from "../mcp/gui-call-history.js";
 import {
   translationWorkerIds,
@@ -31,9 +34,26 @@ import { ancestorPids } from "../infra/process/process-tree.js";
 import { tmuxPanePids } from "../infra/process/tmux.js";
 import { submitTranslation } from "../session/scheduled/translation-worker.js";
 import { translationSubmitOutcome } from "../session/scheduled/translation-submit.js";
+import { toolDefinitions, toolSummaries } from "../infra/tools/plugins-registry.js";
+import { servedToolGroup } from "../infra/tools/servedToolGroup.js";
+import { appCallRequest, isAppName } from "./appCallRequest.js";
+import { appCallRefusal } from "../../common/appCallRefusal.js";
 
-// No SSE stream and no session teardown in stateless mode, so everything but POST is refused.
-const rejectNonPost = (_req: Request, res: Response) => res.status(405).set("Allow", "POST").json({ error: "method not allowed" });
+// No session teardown in stateless mode, so DELETE is refused.
+const rejectDelete = (_req: Request, res: Response) => res.status(405).set("Allow", "GET, POST").json({ error: "method not allowed" });
+
+// GET opens the stream that says the tool list changed (#3714): installed plugins are read again while
+// the server runs, and an agent that already listed its tools re-lists when told.
+function openToolListStream(req: Request, res: Response) {
+  // Express routes HEAD through GET handlers, and a stream answered to HEAD would never end.
+  if (req.method === "HEAD") return res.status(405).set("Allow", "GET, POST").end();
+  const { sessionId, group } = req.params;
+  if (typeof group === "string" && !isToolGroup(group)) return res.status(404).json({ error: `unknown tool group: ${group}` });
+  if (typeof sessionId !== "string" || !SESSION_ID_RE.test(sessionId)) return res.status(400).json({ error: "invalid sessionId" });
+  // The SDK's own GET handler answers 406 to a client that does not ask for a stream; so does this one.
+  if (!(req.headers.accept ?? "").includes("text/event-stream")) return res.status(406).json({ error: "accept must include text/event-stream" });
+  return holdToolListStream(res, sessionId);
+}
 
 // A session's tool groups are LEARNED, and the client cannot predict when: the browser is
 // handed the session id before claude is even spawned, so the panel's first question about it
@@ -117,6 +137,68 @@ function sessionMcpServer(
     carriesAllTools,
     restrictedTo,
     history: isWorker ? null : guiCallHistory(sessionId),
+  });
+}
+
+// An app the USER named, called for a session whose cell may not have that tool's group (#3741):
+// `mulmoterminal app <tool>` posts here. It goes through the very server the MCP urls build — the
+// all-tools one, with the session's own restriction — so what may be called, how it is dispatched
+// and how its card reaches the Canvas cannot differ from an agent's call. Nothing is learned about
+// the session: unlike a url it connected to, this says nothing about what its MCP config holds.
+type AppDefinition = (typeof toolDefinitions)[number];
+
+/** The app a call or a describe names, or the status and error to answer with. Asked of the live
+ *  list, so an installed plugin counts the moment it is loaded; the broker would forward an unknown
+ *  name to the dispatch catch-all and surface its 404 as an internal error. */
+function offeredApp(toolName: string): { definition: AppDefinition } | { status: number; error: string } {
+  const definition = toolDefinitions.find((candidate) => candidate.name === toolName);
+  if (definition === undefined) return { status: 404, error: `no app is named ${toolName}; \`mulmoterminal app list\` names them` };
+  const refusal = appCallRefusal(toolName, servedToolGroup(toolName));
+  return refusal === null ? { definition } : { status: 403, error: refusal };
+}
+
+function mountAppCallRoute(app: Express, deps: McpRouteDeps): void {
+  // The apps a session can open by name: every grouped one a call accepts, cut to the session's
+  // restriction. Not the session's learned groups — reaching outside those is what this is for.
+  app.get("/api/apps", async (req, res) => {
+    const { sessionId } = req.query;
+    if (typeof sessionId !== "string" || !SESSION_ID_RE.test(sessionId)) return res.status(400).json({ error: "sessionId is not a session id" });
+    const restrictedTo = await sessionRestriction(sessionId);
+    const withinRestriction = (group: ToolGroup | null) => restrictedTo === null || (group !== null && restrictedTo.includes(group));
+    const apps = toolSummaries.filter((tool) => "definition" in offeredApp(tool.toolName) && withinRestriction(tool.group));
+    return res.json({ apps });
+  });
+
+  // What an agent needs to call an app it was not handed as a tool: the arguments it takes.
+  app.get("/api/apps/:toolName", (req, res) => {
+    const { toolName } = req.params;
+    if (!isAppName(toolName)) return res.status(400).json({ error: "toolName is not a tool name" });
+    const found = offeredApp(toolName);
+    if ("error" in found) return res.status(found.status).json({ error: found.error });
+    const { name, description, parameters } = found.definition;
+    return res.json({ name, description, group: servedToolGroup(name), parameters });
+  });
+
+  app.post("/api/apps/call", async (req, res) => {
+    const parsed = appCallRequest(req.body, (id) => SESSION_ID_RE.test(id));
+    if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+    const { sessionId, toolName, args } = parsed.value;
+    const found = offeredApp(toolName);
+    if ("error" in found) return res.status(found.status).json({ error: found.error });
+    const server = sessionMcpServer(sessionId, { group: null, restrictedTo: await sessionRestriction(sessionId) }, deps.guiCallHistory);
+    const client = new Client({ name: "mulmoterminal-app", version: "0.0.0" });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    try {
+      await server.connect(serverSide);
+      await client.connect(clientSide);
+      return res.json(await client.callTool({ name: toolName, arguments: args }));
+    } catch (err) {
+      console.error(`[apps] ${toolName} failed for ${sessionId}:`, err);
+      return res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      await client.close();
+      await server.close();
+    }
   });
 }
 
@@ -215,8 +297,8 @@ export function mountMcpRoutes(app: Express, deps: McpRouteDeps): void {
     learnToolGroups(sessionId, groupsWithin(TOOL_GROUPS, restrictedTo));
     return handleMcpRequest(req, res, sessionId, { group: null, restrictedTo });
   });
-  app.get("/api/mcp/:sessionId", rejectNonPost);
-  app.delete("/api/mcp/:sessionId", rejectNonPost);
+  app.get("/api/mcp/:sessionId", openToolListStream);
+  app.delete("/api/mcp/:sessionId", rejectDelete);
 
   // One URL per tool group. Registered SECOND so the single-segment route above keeps its
   // meaning ("every tool") — Express matches on segment count, so the two never collide.
@@ -247,8 +329,10 @@ export function mountMcpRoutes(app: Express, deps: McpRouteDeps): void {
   // session" and stands down, so the whole feature failed by serving zero tools with nothing logged).
   app.post("/api/mcp-resolve", resolveBridge);
 
-  app.get("/api/mcp/:group/:sessionId", rejectNonPost);
-  app.delete("/api/mcp/:group/:sessionId", rejectNonPost);
+  app.get("/api/mcp/:group/:sessionId", openToolListStream);
+  app.delete("/api/mcp/:group/:sessionId", rejectDelete);
+
+  mountAppCallRoute(app, deps);
 
   // The array is handed to the waiting request as-is; translateViaHiddenChat validates it.
   app.post("/api/translation/submit", (req, res) => {

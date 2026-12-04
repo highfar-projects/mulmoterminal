@@ -1,4 +1,4 @@
-import { closeCell, insertCellAfter, isOccupied, MAX_TERMINALS, runningCount, type Cell, type GridState } from "./gridTabs";
+import { closeCell, insertCellAfter, isOccupied, MAX_TERMINALS, runningCount, type Cell, type GridState, type NewCell } from "./gridTabs";
 import { cellForAgent, cellForPanelResume } from "./launchCell";
 
 /** The cell office mode shows: a Claude session in the workspace directory, on this machine.
@@ -19,24 +19,6 @@ export function officeCellUid(cells: readonly Cell[], workspace: string): number
   return cells.find((cell) => isOfficeCell(cell, workspace))?.uid ?? null;
 }
 
-/** Whether a terminal connection is still filed under this cell number. */
-export type UidTaken = (uid: number) => boolean;
-const NONE_TAKEN: UidTaken = () => false;
-
-/** The grid with its next cell number moved past any a terminal connection still holds.
- *
- *  A connection is filed under its cell's number and outlives the cell's component, and a cell that
- *  names no session takes over whatever connection has its number (useTerminalConnections `attach`).
- *  So a new chat given a number an earlier connection kept showed that earlier conversation, and
- *  started it again when it had stopped. The grid's numbers and the connections' part ways when the
- *  grid is read back from storage while the page stays loaded: a hot reload in development, with
- *  the stored grid written by another tab in between. */
-export function pastTakenUids(state: GridState, taken: UidTaken): GridState {
-  let next = state.nextUid;
-  while (taken(next)) next += 1;
-  return next === state.nextUid ? state : { ...state, nextUid: next };
-}
-
 /** No cell to insert after: the new one goes at the end. */
 const AT_THE_END = -1;
 
@@ -45,9 +27,8 @@ const AT_THE_END = -1;
  *  Placed without paging to it, which `placeCell` in GridView exists to do: enlarged, every cell is
  *  mounted whatever page it is on, and mounting is what starts one. The empty launch tile a fresh
  *  grid keeps is dropped, as a launch from the panel drops it. */
-function placeEnlarged(current: GridState, cell: Omit<Cell, "uid">, taken: UidTaken): GridState | null {
-  if (runningCount(current.cells) >= MAX_TERMINALS) return null;
-  const state = pastTakenUids(current, taken);
+function placeEnlarged(state: GridState, cell: NewCell): GridState | null {
+  if (runningCount(state.cells) >= MAX_TERMINALS) return null;
   const uid = state.nextUid;
   const empty = state.cells.find((existing) => !isOccupied(existing));
   const placed = insertCellAfter(state, AT_THE_END, cell);
@@ -55,21 +36,27 @@ function placeEnlarged(current: GridState, cell: Omit<Cell, "uid">, taken: UidTa
   return { ...(empty ? closeCell(placed, empty.uid) : placed), expanded: uid };
 }
 
-/** The grid as office mode wants it: its cell enlarged, started first when the grid holds none.
+/** The grid as the office shows it: a conversation of the workspace enlarged. The one the office
+ *  showed last (`last`) when it is still there, else the first in grid order, else a new one.
  *
- *  A full grid is handed back unchanged: nothing can be started, and enlarging some other cell
- *  would show a terminal where a chat was promised. */
-export function enterOffice(state: GridState, workspace: string, taken: UidTaken = NONE_TAKEN): GridState {
-  const existing = officeCellUid(state.cells, workspace);
+ *  A full grid with no conversation in it enlarges nothing: no chat can be started, and whatever
+ *  the grid had enlarged is a terminal, not the chat that was promised. */
+export function enterOffice(state: GridState, workspace: string, last: number | null = null): GridState {
+  const remembered = state.cells.find((cell) => cell.uid === last && isOfficeCell(cell, workspace))?.uid ?? null;
+  const existing = remembered ?? officeCellUid(state.cells, workspace);
   if (existing !== null) return state.expanded === existing ? state : { ...state, expanded: existing };
-  return placeEnlarged(state, cellForAgent(workspace, "claude"), taken) ?? state;
+  return placeEnlarged(state, cellForAgent(workspace, "claude")) ?? (state.expanded === null ? state : { ...state, expanded: null });
+}
+
+/** The conversation the office has on screen, or null when what is enlarged is not one. */
+export function officeShownUid(state: Pick<GridState, "cells" | "expanded">, workspace: string): number | null {
+  return state.cells.find((cell) => cell.uid === state.expanded && isOfficeCell(cell, workspace))?.uid ?? null;
 }
 
 /** A new conversation: another Claude session in the workspace, enlarged. The one that was on screen
  *  keeps running as a cell of its own, so a turn it was in the middle of is not cut. Unchanged when
  *  the grid is full. */
-export const newOfficeChat = (state: GridState, workspace: string, taken: UidTaken = NONE_TAKEN): GridState =>
-  placeEnlarged(state, cellForAgent(workspace, "claude"), taken) ?? state;
+export const newOfficeChat = (state: GridState, workspace: string): GridState => placeEnlarged(state, cellForAgent(workspace, "claude")) ?? state;
 
 /** A past conversation of the workspace, as office mode's list shows it. */
 export interface OfficeChat {
@@ -135,10 +122,10 @@ export function agoIn(locale: string, ms: number, now: number): string {
 
 /** The grid with `chat` on screen: its cell enlarged when it has one, else resumed in a new cell.
  *  Unchanged for one held elsewhere, and when a new cell is needed and the grid is full. */
-export function openOfficeChat(state: GridState, chat: OfficeChat, workspace: string, taken: UidTaken = NONE_TAKEN): GridState {
+export function openOfficeChat(state: GridState, chat: OfficeChat, workspace: string): GridState {
   if (chat.uid !== null) return state.expanded === chat.uid ? state : { ...state, expanded: chat.uid };
   if (chat.state !== "free") return state;
-  return placeEnlarged(state, cellForPanelResume({ id: chat.id, cwd: workspace, agent: "claude", account: chat.account }), taken) ?? state;
+  return placeEnlarged(state, cellForPanelResume({ id: chat.id, cwd: workspace, agent: "claude", account: chat.account })) ?? state;
 }
 
 /** Whether another conversation can be started or resumed in a cell of its own. */

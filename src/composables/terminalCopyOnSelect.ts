@@ -1,3 +1,4 @@
+// Copy-on-select for one xterm terminal, apart from the connection module that wires it in.
 import type { Terminal } from "@xterm/xterm";
 import { selectionToCopy } from "../../common/terminalClipboard";
 import { isCopyOnSelectEnabled } from "./copyOnSelect";

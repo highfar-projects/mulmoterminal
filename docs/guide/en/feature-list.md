@@ -5,7 +5,7 @@ layout: default
 parent: Essentials
 grand_parent: English
 nav_order: 7
-as_of: 15.2.0
+as_of: 15.12.0
 description: "What MulmoTerminal can do today, briefly, grouped by area."
 ---
 
@@ -26,7 +26,7 @@ More: [Basics](basics.html) · [Cell order](ordering.html)
 ### Seeing and arranging
 - Agents and shells sit side by side as cells (terminals) on one screen; 9 cells a page, then the next page
 - Each cell's state shows as a colour: waiting for input (amber), done (green), working (blue, planning and implementing told apart), idle. The toolbar counts them across all pages, and the browser tab's icon shows the state too
-- Order cells by "Attention first", "Manual" or "Project priority"; a project's rank also orders the launcher's chips, and Settings → Sort order reorders the ranks with up/down arrows, group by group, without renumbering
+- Order cells by "Attention first", "Manual" or "Project priority", or by orders of your own (`gridOrders`: by state, by when a cell reached it, by project rank), listed in the same menu and kept across a restart; a project's rank also orders the launcher's chips, and Settings → Sort order reorders the ranks with up/down arrows, group by group, without renumbering
 - Click a cell's header to enlarge it; the others line up as a list (the roster) or a strip of thumbnails. The divider moves by dragging or with keys, and keeps its width after a reload
 - The roster summarises every session in a line or more; it can show headers only (Settings, Waiting rows), or fold into a thin strip of status dots
 - A ⋮ menu on roster rows and thumbnails: unread or read, move, set aside (dimmed), close
@@ -55,7 +55,7 @@ More: [Basics](basics.html) · [Cell order](ordering.html)
 - The header's path is a menu: open the folder, view files, new terminal, this directory's settings, and the repository, issues, PRs and Actions on GitHub or GitLab
 - Each cell has its own side pane; panes stack, and closing one shows the one below
 - A Claude cell shows the name other Claude Code sessions use for it, copyable with a click
-- A Claude cell can show its session as a chat over the terminal: send, stop a turn and answer its questions there, and go back to the terminal with one button; a permission prompt or other screen the chat cannot draw opens in a framed window over it
+- A Claude cell can show its session as a chat over the terminal: send, stop a turn and answer its questions there, and go back to the terminal with one button, scroll up for the earlier turns; a permission prompt or other screen the chat cannot draw opens in a framed window over it
 
 ## Agents
 
@@ -81,7 +81,8 @@ More: [Which coding agent](agents.html) · [Several $200 plans](token-rotation.h
 - A workspace cell gets the whole set of GUI tools (canvas, sheets, charts, …) however it was started
 - Your claude.ai connectors and your own MCP servers work in workspace cells; a project cell (Muse included) gets the tools enabled for its directory
 - An agent can start a session with only some of the tools
-- Install gui-chat-protocol plugins from npm or a GitHub release — `mulmoterminal plugin add`, or Settings → Installed plugins (check first, then install) — into the workspace ledger MulmoClaude reads too; the agent calls their tools and their results are drawn on the Canvas
+- Install gui-chat-protocol plugins from npm, a GitHub release (by `github:owner/repo` or the address the browser shows; a private one with `GITHUB_TOKEN`) or a local `.tgz` — `mulmoterminal plugin add`, or Settings → Installed plugins (check first, then install) — into the workspace ledger MulmoClaude reads too; the agent calls their tools and their results are drawn on the Canvas. A change is picked up without a restart: new cells, an open page and a running Claude Code all follow it
+- **Make a plugin** in Settings → Installed plugins starts an agent that asks what the tool should do, builds it from the template, installs it and tries it with you, and on request hands it to other people as a GitHub release or on npm
 
 ### Skills
 - The Skills screen lists and searches your skills, plugin skills and each folder's, and edits yours and the folder's in place
@@ -162,6 +163,7 @@ More: [Feature reference](features.html)
 - Several files in tabs, and recently opened files to open again
 - The tree follows the file in front and colours files by git status
 - In the tree: new file or folder, rename, move to Trash, show in the OS's folder, insert the path into the terminal
+- Open a photo in the photo retouch, or a video in the video edit, on the Canvas: right-click it in the tree, or use the button under its preview
 - The header's @ puts a file's line range into the prompt
 
 ### Editing
@@ -174,7 +176,7 @@ More: [Feature reference](features.html)
 ### With the agent
 - The agent opens a file in the side pane, choosing the view and the line
 - The agent puts up a checklist, and your OK / NG and notes come back as your next message; closing it unsent is reported too
-- A bundled skill edits video with ffmpeg (cuts, joins, subtitles and more)
+- A bundled skill edits video with ffmpeg (cuts, joins, subtitles and more), showing its plan on the Canvas first, in the same dark editor: the card plays the edit from the original, and you trim, split, reorder and delete clips and edit and retime the text before it is rendered; a video picked in the file tree starts as one clip of its whole length
 
 ## Git, worktrees and PRs
 
@@ -225,6 +227,7 @@ More: [Configuration](config.html)
 - Global settings and per-directory settings can both be changed on screen; config.json can be reloaded without a restart
 - A button beside each setting starts the skill that writes it through conversation
 - The help icon opens a help desk that answers from the guide and the changelog
+- Settings → Help has a Feature list tab that shows this page in the app (the English page in Korean and Chinese)
 - The running version, and a notice when an update is out, with the exact command to update
 
 ### Per project
@@ -235,7 +238,7 @@ More: [Configuration](config.html)
 - A faint background image behind a directory's terminals
 
 ### Appearance
-- Pick a built-in theme or make your own palette, down to the terminal's 16 colours
+- Pick a built-in theme or make your own palette, down to the terminal's 16 colours; the Markdown, HTML, form, MulmoScript and collection views on the Canvas take its colours too
 - Add, remove and reorder the header's chips and buttons; group buttons into folders
 - Header colours per state
 - Pin often-used collections to the toolbar
@@ -248,9 +251,13 @@ More: [From a collection](from-collection.html) · [MulmoCast videos](mulmocast.
 ### Canvas
 - Documents, HTML pages, charts, sheets, 3D models and more that the agent made appear on the canvas beside the cell
 - Open Markdown, HTML and MulmoScript files on the canvas without an agent
+- Open any app (a GUI tool or an installed plugin) for any cell, whatever tools its folder switched on: name it and the agent opens it, press **Apps** on the canvas (or **Apps on the Canvas** in the command palette) to fill in its form yourself, or run `mulmoterminal app` from a shell
 - Turn a plan into a canvas page whose choices come back as your next message
-- Retouch a photo with the agent: light, colour, detail and effects sliders, filters, straighten, rotate, flip, perspective and crop, masks (gradient, ellipse or a painted brush) for part of the photo, and Auto, where the agent decides from the card's measurements; the original is kept and the result saved as JPEG
-- Lay out an image from layers (photos, text, shapes, fills): the agent builds it, you move, resize, turn, reorder and edit layers on the card, and export PNG or JPEG
+- Retouch a photo with the agent, in a dark editor with its controls in tabs: light, colour, detail and effects sliders (folding groups, with the photo kept in view), filters, straighten, rotate, flip, perspective and crop, masks (gradient, ellipse or a painted brush) for part of the photo, and Auto, where the agent decides from the card's measurements; the original is kept and the result saved as JPEG
+- Lay out an image from layers (photos, text, shapes, fills), in the same dark editor: the agent builds it, you move, resize, turn, reorder and edit layers on the card, with a blend mode per layer and light and colour adjustments per photo, and export PNG or JPEG
+- Draw in vectors (paths, shapes, text, groups), in the same dark editor: the agent draws named objects; you move, scale and turn them, edit a path's points, draw with a pen, pick objects from a tree, duplicate and delete them, set fill and outline, align and distribute, and save SVG or PNG
+- Animate a vector drawing with keyframes, in the same dark editor: the card plays it, you retime and add keyframes on a timeline, and save an animated SVG, a single frame, or a WebM video
+- Every editor undoes and redoes your changes: the toolbar's buttons, Cmd/Ctrl+Z, and Shift+Cmd/Ctrl+Z or Ctrl+Y
 
 ### Sheets and charts
 - A sheet with formulas that recalculates as you edit and saves to Excel; it can hold your own functions
@@ -278,6 +285,7 @@ More: [From a collection](from-collection.html) · [MulmoCast videos](mulmocast.
 ### Shared apps
 - Publish a collection as an app others use, with a view per kind of visitor and an entrance of its own
 - Templates: forms, polls, question box, tally, booking, scheduling and more
+- A collection can cap how many entries it ever takes; once full, more are refused, and its pages can show how many places are left, in the author's preview too
 - Choose what visitors see; people are told apart without showing emails, and cannot be followed across apps
 - Set the public page's colours, banner and social card; visitors can make a copy for themselves
 
@@ -303,14 +311,14 @@ More: [Feature reference](features.html)
 - The toolbar shows Claude's and Codex's usage limits (5 hours, 7 days) per account; set the interval or turn it off
 - **Usage** looks back over recent weeks: spend, conversations and PRs by week, project and agent, with a breakdown by model and tokens
 - **Processes** shows each session's processes to stop them, and worktrees that can be removed
-- The machine's load in the toolbar
+- The machine's load in the toolbar, and how late the server itself answered when that reaches half a second (on Windows too)
 - Estimated cost for the session, today and this month in Settings
 
 ## Running, operations and languages
 
 More: [Getting started](getting-started.html)
 
-- `--office` (or the `/office` address) opens the app as one chat with the agent, with new chat, earlier chats and Settings in a bar and the full grid one click away
+- MulmoOffice: Office is one of the toolbar's three places, beside Terminals and Collections, showing one chat with the agent, with new chat, earlier chats and Documents (what the agent made, kept with its versions, opened into the conversation about it that is still open (resumed when it is off screen) or, once that has closed after a long pause or grown large, a new one that starts from the note the last one left, gone back to at any version kept, or taken off the list); `--office` or the `/office` address opens straight into it
 - Start with `npx mulmoterminal` (it reads the `.env` where you run it); `init` checks the setup and prepares config.json, an old Node stops with how to update, and a broken npx cache is spotted with the command to clear it
 - With tmux, terminals survive a server crash or restart (psmux on Windows)
 - A crashed server is brought back by the launcher and the browser reconnects

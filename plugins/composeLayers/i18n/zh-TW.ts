@@ -2,6 +2,7 @@ export const composeLayersZhTW = {
   loading: "正在載入照片…",
   imageFailed: "無法載入 {path}，其圖層未繪製。",
   preview: "合成的影像（{width} x {height} px）",
+  export: "匯出",
   savePng: "儲存為 PNG",
   saveJpeg: "儲存為 JPEG",
   saving: "正在儲存…",
@@ -10,6 +11,8 @@ export const composeLayersZhTW = {
   send: "將目前狀態傳送給代理",
   sent: "已傳送",
   reset: "還原為代理的版本",
+  undo: "復原",
+  redo: "重做",
   layers: {
     title: "圖層",
     visible: "顯示 {name}",

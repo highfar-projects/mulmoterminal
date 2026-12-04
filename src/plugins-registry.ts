@@ -164,6 +164,7 @@ const PACKAGES: Record<string, Registration> = {
     // Re-presenting one document supersedes the card showing its older state; inline markdown has
     // no path and stands alone. See canvasIdentity.ts.
     identityOf: documentIdentity,
+    followsAppearance: true,
     // Its dispatch reads the document on the host; a picture it links stays this machine's.
     onRemote: drawnAsIs,
   },
@@ -171,6 +172,7 @@ const PACKAGES: Record<string, Registration> = {
     toolName: formPlugin.toolDefinition.name,
     viewComponent: viewOf("@mulmoclaude/form-plugin", formPlugin.viewComponent),
     css: formCss,
+    followsAppearance: true,
     onRemote: drawnAsIs,
   },
   "@mulmoclaude/html-plugin": {
@@ -186,6 +188,7 @@ const PACKAGES: Record<string, Registration> = {
     height: CANVAS_CARD_HEIGHT,
     // The page on disk, so only re-presenting the SAME page collapses. See canvasIdentity.ts.
     identityOf: filePathIdentity,
+    followsAppearance: true,
     onRemote: htmlPageOnHost,
   },
   "@mulmochat-plugin/generate-image": {
@@ -237,6 +240,8 @@ const PACKAGES: Record<string, Registration> = {
     // null here and keeps standing alone, which is correct: nothing identifies
     // it. See canvasIdentity.ts.
     identityOf: filePathIdentity,
+    // From 8.3.0 the viewport and toolbar take the host's colours.
+    followsAppearance: true,
     onRemote: drawnAsIs,
   },
   "@gui-chat-plugin/brep": {
@@ -251,6 +256,8 @@ const PACKAGES: Record<string, Registration> = {
     // The View is the model at a height the user drags, over a part that scrolls, inside a
     // `height: 100%` column: without a definite frame it has nothing to divide.
     height: CANVAS_CARD_HEIGHT,
+    // From 0.2.0 the model sits on the host's colours.
+    followsAppearance: true,
     onRemote: drawnAsIs,
   },
   "@mulmoclaude/mulmoscript-plugin": {
@@ -272,7 +279,7 @@ const PACKAGES: Record<string, Registration> = {
     // The story on disk (`stories/<name>.json`), so this collapses re-opens of ONE story rather
     // than distinct stories. See canvasIdentity.ts.
     identityOf: filePathIdentity,
-
+    followsAppearance: true,
     onRemote: drawnAsIs,
   },
   "@gui-chat-plugin/jinglescript": {
@@ -298,6 +305,8 @@ const PACKAGES: Record<string, Registration> = {
     css: spreadsheetCss,
     // The grid scrolls inside an h-full column with the cell editor pinned below it.
     height: CANVAS_CARD_HEIGHT,
+    // It draws its own surface, light or dark after the page's `data-appearance`.
+    followsAppearance: true,
     onRemote: drawnAsIs,
   },
   // Keyed by the plugins.json `packages` entry (the cfg.packages loop below looks up
@@ -323,6 +332,7 @@ const PACKAGES: Record<string, Registration> = {
     // The collection, by slug alone — NOT slug+itemId, and the same key reconcileCollectionCard
     // uses. See canvasIdentity.ts for both decisions.
     identityOf: collectionIdentity,
+    followsAppearance: true,
     onRemote: drawnAsIs,
   },
 };
@@ -369,11 +379,16 @@ registry["manageAccounting"] = {
 // because that happens after mount: a card whose result arrived first renders when its View does.
 const installedRegistry = shallowReactive(new Map<string, Registration>());
 
-/** Register an installed plugin's View. A tool this app ships keeps its own View; false says so. */
-export function registerInstalledPlugin(registration: Registration): boolean {
-  if (Object.hasOwn(registry, registration.toolName) || installedRegistry.has(registration.toolName)) return false;
+/** Put an installed plugin's View in place of the one loaded before (a reinstall), or add it.
+ *  A tool this app ships keeps its own View; false says so. */
+export function replaceInstalledPlugin(registration: Registration): boolean {
+  if (Object.hasOwn(registry, registration.toolName)) return false;
   installedRegistry.set(registration.toolName, registration);
   return true;
+}
+
+export function removeInstalledPlugin(toolName: string): void {
+  installedRegistry.delete(toolName);
 }
 
 export function getPlugin(toolName: string): Registration | undefined {

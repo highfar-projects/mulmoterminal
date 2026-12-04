@@ -30,6 +30,7 @@ import { mcpConfigJson } from "./session/spawn/setup/mcp-config.js";
 import { createClaudeSpawner } from "./session/spawn/agents/spawn-claude.js";
 import { createRateLimitService } from "./agents/rate-limit/rate-limit-service.js";
 import { runLegacyCleanupsOnce } from "./infra/fs/legacy-cleanup.js";
+import { enableToolWorker } from "./git/run-tool-off-loop.js";
 import { createCodexSpawner } from "./session/spawn/agents/spawn-codex.js";
 import { createShellSpawners } from "./session/spawn/spawn-shell.js";
 import { createTranslationWorker } from "./session/scheduled/translation-worker.js";
@@ -38,7 +39,7 @@ import { resolveSessionTitle } from "./config/header/header-title.js";
 import { mountTerminalWebSockets } from "./routes/ws-routes.js";
 import { configuredRemoteUpgrade } from "./backends/hostGateway/configuredRemoteUpgrade.js";
 import { configuredRemoteSessionsRelay, followRemoteSessionChannels } from "./backends/hostGateway/configuredRemoteSessionsRelay.js";
-import { createConnectionHandlers } from "./session/pty/pty-connection.js";
+import { createConnectionHandlers, releaseHeldSize } from "./session/pty/pty-connection.js";
 import { createTmuxSizeSync } from "./session/pty/tmux-size-sync.js";
 import { createIssueSessionSpawner } from "./session/spawn/issue-session-spawn.js";
 import { bindSessionAccount } from "./session/session-home.js";
@@ -53,7 +54,7 @@ import type { HeatFrame } from "../common/playfulEffects.js";
 import { listProcessRows } from "./infra/process/process-list.js";
 import { sendFrame } from "./session/ws-frames.js";
 import type { SpawnDeps } from "./session/spawn/spawn-deps.js";
-import { lastHookEvent, ptys } from "./session/registry.js";
+import { activity, lastHookEvent, ptys } from "./session/registry.js";
 import { waitingOnPermission } from "./routes/issueSessionWatch.js";
 import { agentOfSession } from "./session/list/session-lookup.js";
 import { createToolStores } from "./session/tool-store.js";
@@ -251,7 +252,19 @@ const { reattachPty, handleClientFrame, handleClientClose } = createConnectionHa
     tmuxCancelCopyMode(id);
     paneModeWatch.requestCheck(id);
   },
+  working: (id) => activity.get(id)?.working === true,
 });
+
+// A width a resize frame asked for while the agent was in a turn, applied now that it is over (#2943).
+function releaseHeldWidth(id: string): void {
+  const entry = ptys.get(id);
+  if (!entry) return;
+  releaseHeldSize(entry, id, {
+    redrawTerminal: (sessionId, clientPid) => void tmuxRedrawClient(sessionId, clientPid),
+    redrawFromMirror: (sessionId) => redrawFromMirror(sessionId),
+    checkTerminalSize: (sessionId, size) => tmuxSizeSync.requestCheck(sessionId, size),
+  });
+}
 
 // Mirrors session activity into Firestore so the phone's terminal viewer can refresh
 // on a real transition instead of polling (#439). Deduped and fire-and-forget inside;
@@ -278,6 +291,7 @@ const lifecycle = createSessionLifecycle({
   forgetWorkPhase: (id) => workPhaseTracker.forget(id),
   forgetTerminalSize: (id) => tmuxSizeSync.forget(id),
   forgetPaneMode: (id) => paneModeWatch.forget(id),
+  onTurnEnded: (id) => releaseHeldWidth(id),
 });
 const { cancelReap, reap, armReapForDetached, publishActivity, setWorking, setWaiting, raiseDialog } = lifecycle;
 
@@ -406,6 +420,8 @@ const isAllowedHost = createIsAllowedHost(browserHostnames);
 
 // What a removed feature left on disk (infra/fs/legacy-cleanup.ts). Fire-and-forget.
 runLegacyCleanupsOnce();
+// git, gh and glab start on a thread of their own, so starting a process never holds up input (#3801).
+enableToolWorker();
 
 // Codex costs nothing to read, so it is current before the first browser arrives.
 rateLimits.refreshCodex();

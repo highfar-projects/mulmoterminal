@@ -318,8 +318,10 @@ export const tipsKo: Messages["tips"] = {
   toolbar: {
     views: "보기",
     switchView: "보기 전환",
-    gridTitle: "그리드(여러 터미널)",
-    gridLabel: "그리드 보기",
+    gridTitle: "터미널(그리드로 여러 개)",
+    gridLabel: "터미널",
+    officeTitle: "Office (채팅으로 문서 만들기)",
+    officeLabel: "Office",
     collections: "컬렉션",
     collectionsOneChat: "컬렉션 — 여기서 열린 채팅 1개",
     collectionsChats: "컬렉션 — 여기서 열린 채팅 {count}개",
@@ -359,6 +361,7 @@ export const tipsKo: Messages["tips"] = {
     remoteConnected: "원격 호스트 연결됨",
     remoteReconnecting: "원격 호스트 재연결 중",
     load: "평균 부하 {averages} — {cores}코어({ratio}배)",
+    serverLag: "지난 1분 동안 서버 응답이 최대 {seconds}초 늦었습니다. 입력과 붙여넣기가 그만큼 기다립니다. 이 컴퓨터의 무언가가 서버를 붙잡고 있습니다.",
   },
   rateLimit: {
     noClaude: "Claude 사용량을 표시할 수 없습니다 — PATH에서 `claude` 명령을 찾지 못했습니다.",

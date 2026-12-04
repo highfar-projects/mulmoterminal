@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { ToolResult, ToolResultComplete } from "gui-chat-protocol";
+import type { EditorViewEmits, EditorViewProps } from "../editorKit/viewProps";
+import { oncePerFrame } from "../editorKit/oncePerFrame";
 import { agentComposition, handBackText, isCompositionData, shownComposition } from "./compositionData";
 import type { Composition } from "./composition";
 import type { TurnedBox } from "./boxEditing";
@@ -13,12 +14,10 @@ import LayerHandles from "./LayerHandles.vue";
 import LayerPanel from "./LayerPanel.vue";
 import LayerProperties from "./LayerProperties.vue";
 import { COMPOSE_MESSAGES } from "./i18n";
+import { useEditHistory } from "../editorKit/useEditHistory";
 
-const props = defineProps<{
-  selectedResult: ToolResultComplete;
-  sendTextMessage: (text: string) => boolean;
-}>();
-const emit = defineEmits<{ updateResult: [update: Partial<ToolResult>] }>();
+const props = defineProps<EditorViewProps>();
+const emit = defineEmits<EditorViewEmits>();
 
 const { t } = useI18n({ messages: COMPOSE_MESSAGES });
 
@@ -51,16 +50,9 @@ onMounted(async () => {
 // Toned copies for the preview are made at most the preview's size, so a tone slider stays live; one source per load keeps its cache.
 const previewSource = computed(() => imageSource(images.value, canvasToner(PREVIEW_MAX_EDGE_PX)));
 const previewScale = computed(() => (composition.value ? Math.min(1, PREVIEW_MAX_EDGE_PX / Math.max(composition.value.width, composition.value.height)) : 1));
-const pendingFrame = ref<number | null>(null);
-
-function schedulePaint() {
-  if (pendingFrame.value !== null) return;
-  pendingFrame.value = requestAnimationFrame(() => {
-    pendingFrame.value = null;
-    if (canvas.value && composition.value && status.value === "ready")
-      paintComposition(canvas.value, composition.value, previewSource.value, previewScale.value);
-  });
-}
+const schedulePaint = oncePerFrame(() => {
+  if (canvas.value && composition.value && status.value === "ready") paintComposition(canvas.value, composition.value, previewSource.value, previewScale.value);
+});
 
 watch([composition, images, canvas, status], schedulePaint);
 
@@ -70,9 +62,26 @@ function edit(next: Composition) {
   sent.value = false;
 }
 
-function persist() {
+function keep() {
   if (!composition.value) return;
   emit("updateResult", { viewState: { ...props.selectedResult.viewState, composition: composition.value } });
+}
+
+// The compositions kept so far, for undo and redo: each save is one step, so a drag is one. A
+// composition stepped to may not have the selected layer, so nothing is selected.
+const card = ref<HTMLElement | null>(null);
+const history = useEditHistory(composition.value, card, {
+  restore: (kept) => {
+    composition.value = kept;
+    selected.value = null;
+    sent.value = false;
+    keep();
+  },
+});
+
+function persist() {
+  if (composition.value) history.record(composition.value);
+  keep();
 }
 
 /** A change made in one step (a button, a choice): redrawn and kept. */
@@ -138,86 +147,110 @@ async function save(format: ExportFormat) {
 </script>
 
 <template>
-  <div v-if="data && composition" class="flex flex-col gap-3 bg-white p-3 text-sm text-gray-900">
-    <div v-if="composition.title" class="font-semibold">{{ composition.title }}</div>
-    <div v-if="data.note" class="text-gray-700">{{ data.note }}</div>
-    <div class="flex min-h-40 items-center justify-center rounded bg-gray-100 p-2">
-      <p v-if="status === 'loading'" class="text-gray-500">{{ t("composeLayers.loading") }}</p>
-      <div v-show="status === 'ready'" class="relative max-w-full">
-        <canvas
-          ref="canvas"
-          data-testid="compose-preview"
-          role="img"
-          :aria-label="t('composeLayers.preview', { width: composition.width, height: composition.height })"
-          class="block max-h-[60vh] max-w-full object-contain shadow"
-          :style="CHECKERBOARD"
-        />
-        <LayerHandles
-          v-if="status === 'ready'"
-          :layers="composition.layers"
-          :selected="selected"
-          :width="composition.width"
-          :height="composition.height"
-          @select="selected = $event"
-          @update="setBox"
-          @commit="persist"
-        />
+  <div
+    v-if="data && composition"
+    ref="card"
+    class="ek-root focus:outline-none"
+    tabindex="-1"
+    data-testid="compose-card"
+    @keydown="history.onKey"
+    @pointerdown.capture="history.focusOnPress"
+  >
+    <div class="ek-toolbar">
+      <!-- Kept for an untitled composition too: it is what pushes the tools to the right edge. -->
+      <div class="ek-title" data-testid="compose-title" :title="composition.title || undefined">
+        <template v-if="composition.title">
+          <span class="material-symbols-outlined text-[18px] text-[var(--ek-muted)]" aria-hidden="true">layers</span>
+          <span>{{ composition.title }}</span>
+        </template>
       </div>
-    </div>
-    <p v-for="path in failed" :key="path" class="text-red-700" data-testid="compose-image-failed">{{ t("composeLayers.imageFailed", { path }) }}</p>
-    <!-- Stacked: the card sits in a pane whose width the window breakpoints do not see. -->
-    <div class="flex flex-col gap-4">
-      <LayerPanel
-        :layers="composition.layers"
-        :selected="selected"
-        :disabled="status !== 'ready'"
-        @select="selected = $event"
-        @move="move"
-        @toggle="toggle"
-        @duplicate="duplicate"
-        @remove="remove"
-      />
-      <LayerProperties v-if="selectedLayer" :key="selected ?? -1" :layer="selectedLayer" @change="changeSelected" @commit="persist" />
-      <p v-else class="text-gray-500" data-testid="compose-select-hint">{{ t("composeLayers.layers.hint") }}</p>
-    </div>
-    <div class="flex flex-wrap items-center gap-2">
       <button
         type="button"
-        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100"
-        data-testid="compose-send"
-        @click="sendToAgent"
+        class="ek-tool"
+        data-testid="compose-undo"
+        :disabled="!history.undoable.value"
+        :title="t('composeLayers.undo')"
+        @click="history.step('undo')"
       >
-        <span class="material-symbols-outlined" aria-hidden="true">send</span>{{ sent ? t("composeLayers.sent") : t("composeLayers.send") }}
+        <span class="material-symbols-outlined" aria-hidden="true">undo</span><span class="ek-sr">{{ t("composeLayers.undo") }}</span>
       </button>
       <button
         type="button"
-        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100"
-        data-testid="compose-reset"
-        @click="resetToAgent"
+        class="ek-tool"
+        data-testid="compose-redo"
+        :disabled="!history.redoable.value"
+        :title="t('composeLayers.redo')"
+        @click="history.step('redo')"
       >
-        <span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>{{ t("composeLayers.reset") }}
+        <span class="material-symbols-outlined" aria-hidden="true">redo</span><span class="ek-sr">{{ t("composeLayers.redo") }}</span>
       </button>
-      <label class="inline-flex items-center gap-1" :title="doubleFits ? undefined : t('composeLayers.tooLargeForDouble')">
-        <input v-model="double" type="checkbox" data-testid="compose-double" :disabled="!doubleFits" />{{ t("composeLayers.doubleSize") }}
-      </label>
-      <button
-        type="button"
-        data-testid="compose-save-png"
-        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100 disabled:opacity-50"
-        :disabled="status !== 'ready' || saving"
-        @click="save('png')"
-      >
+      <button type="button" class="ek-tool" data-testid="compose-reset" :title="t('composeLayers.reset')" @click="resetToAgent">
+        <span class="material-symbols-outlined" aria-hidden="true">restart_alt</span><span class="ek-sr">{{ t("composeLayers.reset") }}</span>
+      </button>
+      <button type="button" class="ek-tool" data-testid="compose-send" :title="sent ? t('composeLayers.sent') : t('composeLayers.send')" @click="sendToAgent">
+        <span class="material-symbols-outlined" aria-hidden="true">send</span
+        ><span class="ek-sr">{{ sent ? t("composeLayers.sent") : t("composeLayers.send") }}</span>
+      </button>
+      <span class="ek-divider" aria-hidden="true" />
+      <button type="button" data-testid="compose-save-png" class="ek-primary" :disabled="status !== 'ready' || saving" @click="save('png')">
         <span class="material-symbols-outlined" aria-hidden="true">download</span>{{ saving ? t("composeLayers.saving") : t("composeLayers.savePng") }}
       </button>
-      <button
-        type="button"
-        data-testid="compose-save-jpeg"
-        class="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 hover:bg-gray-100 disabled:opacity-50"
-        :disabled="status !== 'ready' || saving"
-        @click="save('jpeg')"
-      >
-        <span class="material-symbols-outlined" aria-hidden="true">download</span>{{ saving ? t("composeLayers.saving") : t("composeLayers.saveJpeg") }}
-      </button>
+    </div>
+    <p v-if="data.note" class="ek-note border-b border-[var(--ek-border)] px-3 py-2">{{ data.note }}</p>
+    <div class="ek-body">
+      <div class="ek-stage">
+        <p v-if="status === 'loading'" class="ek-note">{{ t("composeLayers.loading") }}</p>
+        <div v-show="status === 'ready'" class="relative max-w-full">
+          <canvas
+            ref="canvas"
+            data-testid="compose-preview"
+            role="img"
+            :aria-label="t('composeLayers.preview', { width: composition.width, height: composition.height })"
+            class="block max-h-[60vh] max-w-full rounded-[3px] object-contain shadow-[0_8px_30px_rgba(0,0,0,0.45)]"
+            :style="CHECKERBOARD"
+          />
+          <LayerHandles
+            v-if="status === 'ready'"
+            :layers="composition.layers"
+            :selected="selected"
+            :width="composition.width"
+            :height="composition.height"
+            @select="selected = $event"
+            @update="setBox"
+            @commit="persist"
+          />
+        </div>
+      </div>
+      <div class="ek-panel">
+        <div class="ek-tabpanel">
+          <p v-for="path in failed" :key="path" class="ek-error" data-testid="compose-image-failed">{{ t("composeLayers.imageFailed", { path }) }}</p>
+          <LayerPanel
+            :layers="composition.layers"
+            :selected="selected"
+            :disabled="status !== 'ready'"
+            @select="selected = $event"
+            @move="move"
+            @toggle="toggle"
+            @duplicate="duplicate"
+            @remove="remove"
+          />
+          <LayerProperties v-if="selectedLayer" :key="selected ?? -1" :layer="selectedLayer" @change="changeSelected" @commit="persist" />
+          <p v-else class="ek-note" data-testid="compose-select-hint">{{ t("composeLayers.layers.hint") }}</p>
+          <section class="flex flex-col gap-2">
+            <h3 class="ek-heading">{{ t("composeLayers.export") }}</h3>
+            <div class="ek-wrap">
+              <button type="button" data-testid="compose-save-jpeg" class="ek-btn" :disabled="status !== 'ready' || saving" @click="save('jpeg')">
+                <span class="material-symbols-outlined" aria-hidden="true">download</span>{{ saving ? t("composeLayers.saving") : t("composeLayers.saveJpeg") }}
+              </button>
+              <label class="ek-label inline-flex items-center gap-1.5" :title="doubleFits ? undefined : t('composeLayers.tooLargeForDouble')">
+                <input v-model="double" type="checkbox" data-testid="compose-double" class="accent-[var(--ek-accent)]" :disabled="!doubleFits" />{{
+                  t("composeLayers.doubleSize")
+                }}
+              </label>
+            </div>
+          </section>
+        </div>
+      </div>
     </div>
   </div>
 </template>

@@ -3,6 +3,8 @@ export const retouchPhotoZhCN = {
   loadFailed: "无法加载 {path}。",
   before: "显示原图",
   reset: "恢复为代理给出的值",
+  undo: "撤销",
+  redo: "重做",
   send: "将这些值发送给代理",
   sent: "已发送",
   save: "保存为 JPEG",
@@ -47,6 +49,11 @@ export const retouchPhotoZhCN = {
       blackAndWhite: "黑白",
       stark: "高反差黑白",
     },
+  },
+  tabs: {
+    label: "编辑工具",
+    adjust: "调整",
+    geometry: "裁剪与旋转",
   },
   groups: {
     light: "光效",

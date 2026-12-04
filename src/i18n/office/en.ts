@@ -1,8 +1,6 @@
 // Office mode's bar and the chat view drawn over a terminal (plans/launch-mulmooffice.md).
 export const officeEn = {
   office: {
-    settings: "Settings",
-    exitTip: "Leave office mode and show every terminal",
     newChat: "New chat",
     newChatTip: "Start a new conversation",
     newChatFull: "Too many conversations are open. Close one in MulmoTerminal first.",
@@ -24,9 +22,22 @@ export const officeEn = {
     docsNone: "Nothing here yet. Ask for a document, a spreadsheet or slides in the chat, and it will be listed here.",
     docsOpenFailed: "The document could not be opened. Try again.",
     docsFull: "Too many conversations are open. Close one in MulmoTerminal first.",
+    docsRemove: "Remove “{title}” from the list",
+    docsRemoveConfirm: "Remove “{title}” from the list? Its file stays in the workspace; its saved versions are deleted.",
+    docsRemoveFailed: "The document could not be removed. Try again.",
+    versionsOf: "Versions of “{title}”",
+    versionsFailed: "The versions could not be read.",
+    versionByYou: "you",
+    versionByAgent: "the agent",
+    versionCurrent: "current",
+    versionRestore: "Restore",
+    versionRestored: "Version {n} is back in the file, as the newest version.",
+    versionRestoreFailed: "Version {n} could not be restored. Try again.",
     kindDocument: "Document",
     kindSpreadsheet: "Spreadsheet",
     kindSlides: "Slides",
+    startHeading: 'From the last conversation about "{title}" ({date})',
+    startHint: "This conversation starts from this note. The agent gets it, and where the document is, with the first message.",
   },
   chatView: {
     title: "Chat",
