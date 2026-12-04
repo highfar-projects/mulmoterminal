@@ -82,6 +82,11 @@ function splitLocation(content: string): { pathLength: number; location?: FileLo
   return { pathLength: content.length };
 }
 
+// Whether a word ends in an extension once a location after it is set aside: `a.ts:12` names a
+// file as surely as `a.ts` does. Without this, `C:\w\a.ts:12 and .claude\e\t.md` read as one path
+// running to the end of the line, swallowing the second path.
+const wordEndsInFileExtension = (word: string): boolean => endsInFileExtension(word.slice(0, splitLocation(word).pathLength));
+
 // A later word that is a flag or a path of its own makes the text a command line
 // (`/bin/bash -lc cat /tmp/a.md`), not one path.
 const STARTS_ARGUMENT = /^(?:-|\/|~[\\/]|\.\.?[\\/]|[A-Za-z]:[\\/])/;
@@ -91,7 +96,7 @@ const STARTS_ARGUMENT = /^(?:-|\/|~[\\/]|\.\.?[\\/]|[A-Za-z]:[\\/])/;
 // separator — a space in the FILE name (`/usr/bin/grep foo.md`) cannot be told from a command.
 function readsAsOnePath(words: string[], separator: RegExp): boolean {
   const last = words[words.length - 1] ?? "";
-  if (!separator.test(last) || words.slice(0, -1).some(endsInFileExtension)) return false;
+  if (!separator.test(last) || words.slice(0, -1).some(wordEndsInFileExtension)) return false;
   return !words.slice(1).some((word) => STARTS_ARGUMENT.test(word));
 }
 
@@ -140,7 +145,7 @@ function pathToLineEnd(line: string, start: number): FilePathLink | null {
   const { pathLength, location } = splitLocation(content);
   const path = content.slice(0, pathLength);
   const words = path.split(/ +/);
-  if (!endsInFileExtension(path) || words.slice(0, -1).some(endsInFileExtension)) return null;
+  if (!endsInFileExtension(path) || words.slice(0, -1).some(wordEndsInFileExtension)) return null;
   if (words.slice(1).some((word) => STARTS_ARGUMENT.test(word))) return null;
   const end = start + content.length;
   return location ? { start, end, text: toSlashes(path), location } : { start, end, text: toSlashes(path) };
