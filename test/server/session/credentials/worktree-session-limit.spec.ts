@@ -14,6 +14,7 @@ import { rmDirRetrying, GIT_TEST_TIMEOUT_MS } from "../../git/wtTestUtil.js";
 vi.mock("../../../../server/infra/process/tmux.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../../server/infra/process/tmux.js")>()),
   tmuxAttachedCounts: () => new Map<string, number>(),
+  tmuxAttachedCountsAsync: async () => new Map<string, number>(),
 }));
 
 const { claimLaunch, worktreeOccupancy } = await import("../../../../server/session/credentials/worktree-session-limit.js");

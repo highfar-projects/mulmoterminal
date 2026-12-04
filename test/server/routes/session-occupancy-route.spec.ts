@@ -12,6 +12,8 @@ vi.mock("../../../server/infra/process/tmux.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   tmuxAttachedCounts: () => tmux.clients,
   tmuxListSessionIds: () => tmux.sessions,
+  tmuxAttachedCountsAsync: async () => tmux.clients,
+  tmuxListSessionIdsAsync: async () => tmux.sessions,
 }));
 
 const { mountSessionRoutes } = await import("../../../server/routes/session-routes.js");
