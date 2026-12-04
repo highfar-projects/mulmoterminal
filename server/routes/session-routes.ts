@@ -527,12 +527,11 @@ async function sessionList(req: Request, res: Response) {
     // picker used to answer this from the current page's own grid, which is blind to a second
     // browser tab and to a second mulmoterminal process — the two ways a running session got
     // taken over without anything warning first.
-    const tmuxCounts = await tmuxAttachedCountsAsync();
-    // What is still RUNNING for each row, which `list-clients` above cannot say — it reports only
+    // And what is still RUNNING for each row, which `list-clients` cannot say — it reports only
     // sessions that have a client, and the ones that accumulate have none (#1467). Claude's key is
     // its conversation id (we pass it as `--session-id`), so unlike the other three agents there is
     // no log to consult: the row's own id is the key.
-    const running = await runningSessionKeys();
+    const [tmuxCounts, running] = await Promise.all([tmuxAttachedCountsAsync(), runningSessionKeys()]);
     res.json({
       cwd,
       sessions: sessions.map((s) => ({ ...s, ...sessionOccupancyOf(s.id, tmuxCounts, running) })),

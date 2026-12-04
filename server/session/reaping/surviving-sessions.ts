@@ -79,11 +79,11 @@ export async function survivingSessions(nowMs: number, idleReapDays: number): Pr
   // One pass for both questions this list asks — is it resumable, and what wrote it. Asking them
   // separately walks ~/.claude/projects twice per listing for the same answer.
   const { claudeOnDisk, hasCodexRollout } = await resumableSessionFacts();
-  const tmuxCounts = await tmuxAttachedCountsAsync();
+  const [tmuxCounts, tmuxIds, activity] = await Promise.all([tmuxAttachedCountsAsync(), tmuxListSessionIdsAsync(), tmuxSessionActivityAsync()]);
   const idleThresholdSeconds = reapIdleSeconds(idleReapDays);
   return buildSurvivingSessions({
-    tmuxIds: await tmuxListSessionIdsAsync(),
-    activity: await tmuxSessionActivityAsync(),
+    tmuxIds,
+    activity,
     nowSeconds: Math.floor(nowMs / SECONDS_PER_MS),
     attached: (key) => sessionAttached(key, tmuxCounts),
     // What ending it costs, and whether the server will end it — the same two rules the sweep and

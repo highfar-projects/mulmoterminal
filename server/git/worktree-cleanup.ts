@@ -72,8 +72,7 @@ async function paneCwdsOrUnknown(): Promise<readonly string[] | null> {
 }
 
 async function usageFacts(): Promise<UsageFacts> {
-  const tmuxCounts = await tmuxAttachedCountsAsync();
-  const running = await survivorSnapshot();
+  const [tmuxCounts, running] = await Promise.all([tmuxAttachedCountsAsync(), survivorSnapshot()]);
   const now = Date.now();
   return {
     paneCwds: await paneCwdsOrUnknown(),
