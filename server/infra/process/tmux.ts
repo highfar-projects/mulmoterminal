@@ -774,6 +774,16 @@ export function tmuxAttachedCounts(): Map<string, number> | null {
   return r.status === 0 ? parseTmuxClientSessions(r.stdout) : null;
 }
 
+/** The same counts without blocking the event loop — the form a REQUEST must use. The launcher asks
+ *  `/api/worktrees` once per directory it shows, so the synchronous form ran one blocking spawn per
+ *  row, and on a loaded Windows machine each psmux spawn took 150-450 ms: every terminal's input
+ *  waited behind the whole list. The sync form stays for the boot sweep, which reads it before
+ *  anything else is running. */
+export async function tmuxAttachedCountsAsync(): Promise<Map<string, number> | null> {
+  const r = await tmuxAsync(["list-clients", "-F", "#{session_name}"]);
+  return r.status === 0 ? parseTmuxClientSessions(r.stdout) : null;
+}
+
 // `list-sessions -F '<name> <activity>'` → when tmux last saw each session do anything, as an epoch
 // second. Parsed apart from the call so the shapes tmux can hand back — a name outside our prefix,
 // a line missing its number — are pinned without a tmux server.
@@ -793,6 +803,12 @@ export function parseTmuxSessionActivity(stdout: string): Map<string, number> {
 // list shows no age rather than an invented one.
 export function tmuxSessionActivity(): Map<string, number> | null {
   const r = tmux(["list-sessions", "-F", "#{session_name} #{session_activity}"]);
+  return r.status === 0 ? parseTmuxSessionActivity(r.stdout) : null;
+}
+
+/** The same answer without blocking the event loop, for a request (see tmuxAttachedCountsAsync). */
+export async function tmuxSessionActivityAsync(): Promise<Map<string, number> | null> {
+  const r = await tmuxAsync(["list-sessions", "-F", "#{session_name} #{session_activity}"]);
   return r.status === 0 ? parseTmuxSessionActivity(r.stdout) : null;
 }
 
@@ -913,6 +929,11 @@ export async function tmuxHeldSessionIdsAsync(): Promise<string[] | null> {
 // reads as none here on purpose: this one only decides what to MENTION at boot.
 export function tmuxListSessionIds(): string[] {
   return tmuxHeldSessionIds() ?? [];
+}
+
+/** The same list without blocking the event loop, for a request (see tmuxAttachedCountsAsync). */
+export async function tmuxListSessionIdsAsync(): Promise<string[]> {
+  return (await tmuxHeldSessionIdsAsync()) ?? [];
 }
 
 // Whether a tmux `mt-<id>` is worth OFFERING: it's live (an attached pty), a persisted grid

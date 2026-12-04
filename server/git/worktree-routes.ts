@@ -11,7 +11,7 @@ import { pushWorktree, createOrOpenPR } from "./worktree-pr.js";
 import { requestOriginAllowed } from "../routes/same-origin-guard.js";
 import { isIssueNumber } from "../../common/prPhase.js";
 import { dirSession, survivorSnapshot } from "../session/dir-session.js";
-import { tmuxAttachedCounts } from "../infra/process/tmux.js";
+import { tmuxAttachedCountsAsync } from "../infra/process/tmux.js";
 import { requestBody } from "../routes/requestBody.js";
 import { expandTilde } from "../files/pathContainment.js";
 import { cleanupRowAt, deleteBranchIfAt, worktreeCleanupRows } from "./worktree-cleanup.js";
@@ -42,7 +42,7 @@ async function worktreeListing(cwd: string) {
   const repo = cwd ? await repoRoot(cwd) : null;
   if (!repo) return { isGit: false, base: null, worktrees: [] };
   const list = await listWorktrees(repo);
-  const tmuxCounts = tmuxAttachedCounts();
+  const tmuxCounts = await tmuxAttachedCountsAsync();
   const running = await survivorSnapshot();
   const now = Date.now();
   const worktrees = await Promise.all(

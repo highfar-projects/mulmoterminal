@@ -59,7 +59,7 @@ import { accountSessionsHydrated } from "../session/accounts/account-sessions.js
 import { runningKeyOf, runningSessionKeys, sessionAttached, sessionOccupancyOf, survivorSnapshot } from "../session/dir-session.js";
 import type { SessionOccupancy } from "../../common/sessionOccupancy.js";
 import type { SessionRunning } from "../../common/sessionRunning.js";
-import { tmuxAttachedCounts, tmuxHeldSessionIdsAsync } from "../infra/process/tmux.js";
+import { tmuxAttachedCountsAsync, tmuxHeldSessionIdsAsync } from "../infra/process/tmux.js";
 import { listCodexSessions } from "../agents/codex/codex-sessions.js";
 import { listCopilotSessionsForCwd } from "../agents/copilot/copilot-sessions.js";
 import { listCursorSessionsForCwd } from "../agents/cursor/cursor-sessions.js";
@@ -527,12 +527,12 @@ async function sessionList(req: Request, res: Response) {
     // picker used to answer this from the current page's own grid, which is blind to a second
     // browser tab and to a second mulmoterminal process — the two ways a running session got
     // taken over without anything warning first.
-    const tmuxCounts = tmuxAttachedCounts();
+    const tmuxCounts = await tmuxAttachedCountsAsync();
     // What is still RUNNING for each row, which `list-clients` above cannot say — it reports only
     // sessions that have a client, and the ones that accumulate have none (#1467). Claude's key is
     // its conversation id (we pass it as `--session-id`), so unlike the other three agents there is
     // no log to consult: the row's own id is the key.
-    const running = runningSessionKeys();
+    const running = await runningSessionKeys();
     res.json({
       cwd,
       sessions: sessions.map((s) => ({ ...s, ...sessionOccupancyOf(s.id, tmuxCounts, running) })),
@@ -560,18 +560,18 @@ async function sessionList(req: Request, res: Response) {
  * string and case 1 covers it. It still passes an empty iterable rather than skipping the call, so
  * all three lists answer the question the same way.
  */
-function withAttached<T extends { id: string }>(
+async function withAttached<T extends { id: string }>(
   sessions: T[],
   records: Iterable<AgentConversation>,
   running: ReadonlySet<string>,
-): (T & SessionOccupancy & SessionRunning)[] {
+): Promise<(T & SessionOccupancy & SessionRunning)[]> {
   // `running` comes from the caller's `survivorSnapshot()`, taken BEFORE the caller built its
   // list: the snapshot refreshes the shared conversation logs first and reads the running keys
   // after, so a session another MulmoTerminal process started is in the list, in the holders map
   // and in `running` alike. Taking it here — after the list was built — left the agy list, whose
   // ROWS are drawn from the conversation map, missing such a session entirely (#1534 review).
   const holders = conversationSessionKeys(records);
-  const tmuxCounts = tmuxAttachedCounts();
+  const tmuxCounts = await tmuxAttachedCountsAsync();
   return sessions.map((s) => {
     const keys = [s.id, ...(holders.get(s.id) ?? [])];
     return {
@@ -604,7 +604,7 @@ async function codexSessionList(req: Request, res: Response) {
       .flat()
       .sort((a, b) => b.mtime - a.mtime)
       .slice(0, SESSION_LIST_LIMIT);
-    res.json({ cwd, sessions: withAttached(sessions, codexRollouts.values(), running) });
+    res.json({ cwd, sessions: await withAttached(sessions, codexRollouts.values(), running) });
   } catch (err) {
     console.error("[api] /api/codex/sessions failed:", err);
     res.status(500).json({ error: String(err) });
@@ -624,7 +624,7 @@ async function antigravitySessionList(req: Request, res: Response) {
     // to be folded in first or the row is missing from this response entirely (#1534 review).
     const running = await survivorSnapshot();
     const sessions = await listAntigravitySessions(antigravityBrainRoot(), antigravityConversations.values(), cwd, SESSION_LIST_LIMIT);
-    res.json({ cwd, sessions: withAttached(sessions, antigravityConversations.values(), running) });
+    res.json({ cwd, sessions: await withAttached(sessions, antigravityConversations.values(), running) });
   } catch (err) {
     console.error("[api] /api/antigravity/sessions failed:", err);
     res.status(500).json({ error: String(err) });
@@ -641,7 +641,7 @@ async function grokSessionList(req: Request, res: Response) {
     const sessions = await listGrokSessions(grokSessionsRoot(), cwd, SESSION_LIST_LIMIT);
     // No conversation log: grok's session key is the id we minted, which is also the directory
     // name — so `withAttached` finds a holder by the row's own id (see its header).
-    res.json({ cwd, sessions: withAttached(sessions, [], await survivorSnapshot()) });
+    res.json({ cwd, sessions: await withAttached(sessions, [], await survivorSnapshot()) });
   } catch (err) {
     console.error("[api] /api/grok/sessions failed:", err);
     res.status(500).json({ error: String(err) });
@@ -661,7 +661,7 @@ async function museSessionList(req: Request, res: Response) {
       mtime: m.updatedAtUs ? m.updatedAtUs / 1000 : 0,
       model: m.modelId ?? undefined,
     }));
-    res.json({ cwd, sessions: withAttached(sessions, museConversations.values(), running) });
+    res.json({ cwd, sessions: await withAttached(sessions, museConversations.values(), running) });
   } catch (err) {
     console.error("[api] /api/muse/sessions failed:", err);
     res.status(500).json({ error: String(err) });
@@ -679,7 +679,7 @@ function ownIdSessionList(route: string, listRows: (cwd: string) => Promise<OwnI
       const cwd = workspaceForRoute(req.query.cwd, res);
       if (cwd === null) return;
       const running = await survivorSnapshot();
-      res.json({ cwd, sessions: withAttached(await listRows(cwd), [], running) });
+      res.json({ cwd, sessions: await withAttached(await listRows(cwd), [], running) });
     } catch (err) {
       console.error(`[api] ${route} failed:`, err);
       res.status(500).json({ error: String(err) });
@@ -713,13 +713,14 @@ const AGENT_SESSION_LISTS: Record<TerminalAgent, (req: Request, res: Response) =
   cursor: cursorSessionList,
 };
 
-function sessionOccupancy(req: Request, res: Response): void {
+async function sessionOccupancy(req: Request, res: Response): Promise<void> {
   const id = req.query.id;
   if (typeof id !== "string" || !SESSION_ID_RE.test(id)) {
     res.status(400).json({ error: "invalid session id" });
     return;
   }
-  res.json({ id, ...sessionOccupancyOf(id, tmuxAttachedCounts(), runningSessionKeys()) });
+  const [tmuxCounts, running] = await Promise.all([tmuxAttachedCountsAsync(), runningSessionKeys()]);
+  res.json({ id, ...sessionOccupancyOf(id, tmuxCounts, running) });
 }
 
 export function mountSessionRoutes(app: Express, deps: SessionRouteDeps): void {
@@ -764,7 +765,7 @@ export function mountSessionRoutes(app: Express, deps: SessionRouteDeps): void {
   // Who holds one session and what runs it, the fields a `/api/sessions` row carries, for an id that
   // list may not reach: it is capped at the newest N, so a conversation left open long enough falls
   // off it, and reading "not listed" as "free" took it away from whoever had it (#3343).
-  app.get("/api/sessions/occupancy", sessionOccupancy);
+  app.get("/api/sessions/occupancy", (req, res) => void sessionOccupancy(req, res));
   app.get("/api/sessions/live", async (req, res) => {
     const ids = parseActivityIds(req.query.ids, (id) => SESSION_ID_RE.test(id), ACTIVITY_IDS_LIMIT);
     // `asked` is what this answer is ABOUT: the ids left after validation and the cap above. A

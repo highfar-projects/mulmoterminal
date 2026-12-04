@@ -9,7 +9,7 @@ import path from "node:path";
 import { canonicalPath } from "../infra/fs/canonical-path.js";
 import { isSessionAttached, type SessionOccupancy } from "../../common/sessionOccupancy.js";
 import type { SessionRunning } from "../../common/sessionRunning.js";
-import { tmuxListSessionIds } from "../infra/process/tmux.js";
+import { tmuxListSessionIdsAsync } from "../infra/process/tmux.js";
 import { isTerminalAgent, type TerminalAgent } from "../../common/sessionAgent.js";
 import { isProbeSessionId } from "../agents/probe/probe-session.js";
 import type { AgentConversation } from "./list/agent-conversations.js";
@@ -77,9 +77,13 @@ export function sessionAttached(id: string, tmuxCounts: Map<string, number> | nu
  *  A separate tmux call from `tmuxAttachedCounts`, because the two answer different questions and
  *  `list-clients` cannot answer this one: it reports only sessions that HAVE a client, so a session
  *  running with nobody attached — the one that piles up unseen across restarts — is missing from it
- *  entirely (#1467). One call per list, like the other. */
-export function runningSessionKeys(): Set<string> {
-  return new Set<string>([...tmuxListSessionIds(), ...ptys.keys()]);
+ *  entirely (#1467). One call per list, like the other.
+ *
+ *  Async because every caller is a request: a blocking `list-sessions` here held every terminal's
+ *  input for as long as tmux took to answer, once per directory the launcher listed. */
+export async function runningSessionKeys(): Promise<Set<string>> {
+  const ids = await tmuxListSessionIdsAsync();
+  return new Set<string>([...ids, ...ptys.keys()]);
 }
 
 /**
@@ -95,7 +99,7 @@ export function runningSessionKeys(): Set<string> {
  */
 export async function survivorSnapshot(): Promise<Set<string>> {
   await refreshAgentConversations();
-  return runningSessionKeys();
+  return await runningSessionKeys();
 }
 
 /** Which of a row's possible keys is the one actually running, or null.
