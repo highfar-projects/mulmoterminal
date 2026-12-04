@@ -774,11 +774,9 @@ export function tmuxAttachedCounts(): Map<string, number> | null {
   return r.status === 0 ? parseTmuxClientSessions(r.stdout) : null;
 }
 
-/** The same counts without blocking the event loop — the form a REQUEST must use. The launcher asks
- *  `/api/worktrees` once per directory it shows, so the synchronous form ran one blocking spawn per
- *  row, and on a loaded Windows machine each psmux spawn took 150-450 ms: every terminal's input
- *  waited behind the whole list. The sync form stays for the boot sweep, which reads it before
- *  anything else is running. */
+/** The same answer without blocking the event loop — the form a REQUEST must use, like
+ *  `tmuxHeldSessionIdsAsync`: on a host where launching tmux is slow (psmux on Windows), the sync
+ *  form stalled typing in every cell while a list was answered (#3851). */
 export async function tmuxAttachedCountsAsync(): Promise<Map<string, number> | null> {
   const r = await tmuxAsync(["list-clients", "-F", "#{session_name}"]);
   return r.status === 0 ? parseTmuxClientSessions(r.stdout) : null;
@@ -806,7 +804,7 @@ export function tmuxSessionActivity(): Map<string, number> | null {
   return r.status === 0 ? parseTmuxSessionActivity(r.stdout) : null;
 }
 
-/** The same answer without blocking the event loop, for a request (see tmuxAttachedCountsAsync). */
+/** `tmuxSessionActivity` for a request handler — see `tmuxAttachedCountsAsync`. */
 export async function tmuxSessionActivityAsync(): Promise<Map<string, number> | null> {
   const r = await tmuxAsync(["list-sessions", "-F", "#{session_name} #{session_activity}"]);
   return r.status === 0 ? parseTmuxSessionActivity(r.stdout) : null;
@@ -931,7 +929,7 @@ export function tmuxListSessionIds(): string[] {
   return tmuxHeldSessionIds() ?? [];
 }
 
-/** The same list without blocking the event loop, for a request (see tmuxAttachedCountsAsync). */
+/** `tmuxListSessionIds` for a request handler — see `tmuxAttachedCountsAsync`. */
 export async function tmuxListSessionIdsAsync(): Promise<string[]> {
   return (await tmuxHeldSessionIdsAsync()) ?? [];
 }

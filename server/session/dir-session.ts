@@ -61,7 +61,7 @@ export function pickDirSession(candidates: readonly DirSessionCandidate[]): DirS
 const isUserSession = (id: string): boolean => !isProbeSessionId(id) && !translationWorkerIds.has(id) && !isBackgroundSession(id);
 
 /** Whether anything is holding this session: a socket in this process, or a tmux client belonging
- *  to another one. `tmuxCounts` comes from a single `tmuxAttachedCounts()` per list. */
+ *  to another one. `tmuxCounts` comes from a single `tmuxAttachedCountsAsync()` per list. */
 export function sessionAttached(id: string, tmuxCounts: Map<string, number> | null): boolean {
   const entry = ptys.get(id);
   return isSessionAttached({
@@ -74,16 +74,13 @@ export function sessionAttached(id: string, tmuxCounts: Map<string, number> | nu
 /** Every session key something is actually RUNNING under: a tmux session that survived, or a pty in
  *  this process (which is all there is when tmux is absent — then nothing outlives a restart).
  *
- *  A separate tmux call from `tmuxAttachedCounts`, because the two answer different questions and
+ *  A separate tmux call from `tmuxAttachedCountsAsync`, because the two answer different questions and
  *  `list-clients` cannot answer this one: it reports only sessions that HAVE a client, so a session
  *  running with nobody attached — the one that piles up unseen across restarts — is missing from it
- *  entirely (#1467). One call per list, like the other.
- *
- *  Async because every caller is a request: a blocking `list-sessions` here held every terminal's
- *  input for as long as tmux took to answer, once per directory the launcher listed. */
+ *  entirely (#1467). One call per list, like the other. */
 export async function runningSessionKeys(): Promise<Set<string>> {
-  const ids = await tmuxListSessionIdsAsync();
-  return new Set<string>([...ids, ...ptys.keys()]);
+  const tmuxIds = await tmuxListSessionIdsAsync();
+  return new Set<string>([...tmuxIds, ...ptys.keys()]);
 }
 
 /**
@@ -93,7 +90,7 @@ export async function runningSessionKeys(): Promise<Set<string>> {
  * folded in. The other order left a window the length of the refresh in which such a session had
  * a mapping but no running key, and its worktree read as free (#1534 review).
  *
- * One call per LIST, like `tmuxAttachedCounts`: this is what callers hand `dirSession` and
+ * One call per LIST, like `tmuxAttachedCountsAsync`: this is what callers hand `dirSession` and
  * `runningKeyOf` as `running` — reading `runningSessionKeys()` directly is only for a caller
  * that consults no conversation log.
  */

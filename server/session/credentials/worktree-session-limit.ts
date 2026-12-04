@@ -33,7 +33,8 @@ const NOT_A_WORKTREE: WorktreeOccupancy = { isWorktree: false, session: null };
 export async function worktreeOccupancy(cwd: string): Promise<WorktreeOccupancy> {
   const repo = await repoRoot(cwd).catch(() => null);
   if (!repo || !isManagedWorktree(repo, cwd)) return NOT_A_WORKTREE;
-  return { isWorktree: true, session: await dirSession(cwd, await tmuxAttachedCountsAsync(), Date.now(), await survivorSnapshot()) };
+  const [tmuxCounts, running] = await Promise.all([tmuxAttachedCountsAsync(), survivorSnapshot()]);
+  return { isWorktree: true, session: await dirSession(cwd, tmuxCounts, Date.now(), running) };
 }
 
 // Launches on their way into a directory but not yet visible as a pty, counted by canonical path.
