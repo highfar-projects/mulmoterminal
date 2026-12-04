@@ -161,6 +161,12 @@ export const REMOTE_ROUTES = {
   devcontainerUp: { ...repoWrite("/api/devcontainer/up", ["cwd"]), wait: "build" },
   devcontainerDown: { ...repoWrite("/api/devcontainer/down", ["cwd"]), wait: "build" },
   devcontainerFixPersistence: { ...repoWrite("/api/devcontainer/fix-claude-json-persistence", ["cwd"]), wait: "build" },
+  // DIVERGES FROM UPSTREAM (fork-only): the phone link of a remote, so its sessions reach the phone
+  // as a machine of their own. The browser only ever signs in on THIS server; it hands the remote the
+  // same parked session (src/components/remoteHostPeers.ts) — a remote's own page is never opened.
+  phoneLinkStatus: { method: "GET", path: "/api/remote-host/status", key: "none", access: "read", query: [] },
+  phoneLinkReconnect: { method: "POST", path: "/api/remote-host/reconnect", key: "none", access: "write", query: [], wait: "slow" },
+  phoneLinkDisconnect: { method: "POST", path: "/api/remote-host/disconnect", key: "none", access: "write", query: [] },
   claudeSessions: sessionList(AGENT_SESSION_LIST_PATHS.claude),
   codexSessions: sessionList(AGENT_SESSION_LIST_PATHS.codex),
   antigravitySessions: sessionList(AGENT_SESSION_LIST_PATHS.antigravity),
