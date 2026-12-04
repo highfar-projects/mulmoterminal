@@ -185,6 +185,7 @@ describe("Windows paths", () => {
     ["a command and its argument", "C:\\bin\\tool.exe My File.txt", ["C:/bin/tool.exe"]],
     ["two drive paths", "C:\\x\\a.md D:\\y z\\b.md", ["C:/x/a.md", "D:/y z/b.md"]],
     ["a flag", "C:\\bin\\tool -v My.txt", []],
+    ["a located path and another path", "edit C:\\w\\app\\src\\a.ts:12 and .claude\\e\\t.md", ["C:/w/app/src/a.ts", ".claude/e/t.md"]],
   ])("does not join %s", (_case, line, expected) => {
     expect(windowsTexts(line)).toEqual(expected);
   });
