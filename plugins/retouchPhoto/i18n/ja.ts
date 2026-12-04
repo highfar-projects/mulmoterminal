@@ -3,6 +3,8 @@ export const retouchPhotoJa = {
   loadFailed: "{path} を読み込めませんでした。",
   before: "元の写真を表示",
   reset: "エージェントの値に戻す",
+  undo: "元に戻す",
+  redo: "やり直す",
   send: "この値をエージェントに送る",
   sent: "送りました",
   save: "JPEG で保存",
@@ -47,6 +49,11 @@ export const retouchPhotoJa = {
       blackAndWhite: "白黒",
       stark: "くっきり白黒",
     },
+  },
+  tabs: {
+    label: "編集ツール",
+    adjust: "調整",
+    geometry: "切り抜きと回転",
   },
   groups: {
     light: "ライト",

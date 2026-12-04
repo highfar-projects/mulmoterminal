@@ -9,7 +9,7 @@ import { OFFICE_DOCUMENTS_ROUTE, OFFICE_SESSIONS_ROUTE } from "../../common/offi
 import { SESSION_HEADER } from "../backends/files/presentPathRoot.js";
 import type { OfficeDocuments, SavedName } from "../office/documents.js";
 import type { DocCard } from "../office/documentRecord.js";
-import { noteOfficeSession, officeIntroDelivered, officeIntroFor } from "../office/officeSessions.js";
+import { noteOfficeSession, officeIntroFor } from "../office/officeSessions.js";
 import type { ToolResult } from "../session/types.js";
 import { requestOriginAllowed } from "./same-origin-guard.js";
 
@@ -79,10 +79,10 @@ function mountHookContext(app: Express, documents: OfficeDocuments): void {
     // Told only once the answer has gone out. The hook stops waiting after a few seconds, and what
     // it did not print the conversation did not get: that is told again with the next message.
     res.on("finish", () => {
-      if (intro) officeIntroDelivered(sessionId);
+      intro.delivered();
       about?.delivered().catch(logFailure("recording what a conversation was told"));
     });
-    return res.type("text/plain").send([intro, about?.text ?? ""].filter(Boolean).join("\n\n"));
+    return res.type("text/plain").send([intro.text, about?.text ?? ""].filter(Boolean).join("\n\n"));
   });
 }
 
@@ -102,6 +102,39 @@ export function mountOfficeDocumentRoutes(app: Express, deps: OfficeDocumentRout
   app.get(OFFICE_DOCUMENTS_ROUTE, async (req, res) => {
     if (!requestOriginAllowed(req, deps.isAllowedOrigin)) return res.status(403).json({ error: "forbidden origin" });
     return res.json({ documents: await documents.list() });
+  });
+
+  app.delete(`${OFFICE_DOCUMENTS_ROUTE}/:id`, async (req, res) => {
+    if (!requestOriginAllowed(req, deps.isAllowedOrigin)) return res.status(403).json({ error: "forbidden origin" });
+    if (!(await documents.remove(req.params.id))) return res.status(404).json({ error: "no such document" });
+    return res.json({ ok: true });
+  });
+
+  app.get(`${OFFICE_DOCUMENTS_ROUTE}/:id/conversations`, async (req, res) => {
+    if (!requestOriginAllowed(req, deps.isAllowedOrigin)) return res.status(403).json({ error: "forbidden origin" });
+    const conversations = await documents.conversations(req.params.id);
+    if (!conversations) return res.status(404).json({ error: "no such document" });
+    return res.json(conversations);
+  });
+
+  app.get(`${OFFICE_DOCUMENTS_ROUTE}/:id/versions`, async (req, res) => {
+    if (!requestOriginAllowed(req, deps.isAllowedOrigin)) return res.status(403).json({ error: "forbidden origin" });
+    const versions = await documents.versions(req.params.id);
+    if (!versions) return res.status(404).json({ error: "no such document" });
+    return res.json({ versions });
+  });
+
+  app.post(`${OFFICE_DOCUMENTS_ROUTE}/:id/versions/:n/restore`, async (req, res) => {
+    if (!requestOriginAllowed(req, deps.isAllowedOrigin)) return res.status(403).json({ error: "forbidden origin" });
+    const n = Number(req.params.n);
+    if (!Number.isSafeInteger(n) || n < 1) return res.status(400).json({ error: "invalid version" });
+    const version = await documents.restore(req.params.id, n).catch((err: unknown) => {
+      console.warn("[office] restoring a version failed:", err);
+      return undefined;
+    });
+    if (version === undefined) return res.status(500).json({ error: "the version could not be written back" });
+    if (version === null) return res.status(404).json({ error: "no such document or version" });
+    return res.json({ ok: true, version });
   });
 
   app.post(`${OFFICE_DOCUMENTS_ROUTE}/:id/open`, async (req, res) => {

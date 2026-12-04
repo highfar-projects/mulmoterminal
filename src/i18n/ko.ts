@@ -8,11 +8,13 @@ import { rowMenuKo } from "./rowMenu/ko";
 import { focusModeKo } from "./focusMode/ko";
 import { screenTabsKo } from "./screenTabs/ko";
 import { requestTimeoutKo } from "./requestTimeout/ko";
+import { appLauncherKo } from "./appLauncher/ko";
 import { gridRestoreKo } from "./gridRestore/ko";
 import { fileHistoryKo } from "./fileHistory/ko";
 import { filesRecentKo } from "./filesRecent/ko";
 import { dirConfigSaveKo } from "./dirConfigSave/ko";
 import { releaseNotesKo } from "./releaseNotes/ko";
+import { featureListKo } from "./featureList/ko";
 import { whatsNewKo } from "./whatsNew/ko";
 import { dirConfigOpenKo } from "./dirConfigOpen/ko";
 import { dirSettingsFormKo } from "./dirSettingsForm/ko";
@@ -593,6 +595,7 @@ export const ko: Messages = {
   filesRecent: filesRecentKo,
   dirConfigSave: dirConfigSaveKo,
   releaseNotes: releaseNotesKo,
+  featureList: featureListKo,
   dirConfigOpen: dirConfigOpenKo,
   dirSettingsForm: dirSettingsFormKo,
   dirOrder: dirOrderKo,
@@ -602,6 +605,7 @@ export const ko: Messages = {
   focusMode: focusModeKo,
   screenTabs: screenTabsKo,
   requestTimeout: requestTimeoutKo,
+  appLauncher: appLauncherKo,
   gridRestore: gridRestoreKo,
   settingsControls: settingsControlsKo,
   ...filesTreeKo,

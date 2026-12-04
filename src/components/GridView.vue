@@ -11,7 +11,7 @@ import GuideLinks from "./GuideLinks.vue";
 import { startCollectionChat } from "../composables/useChatLauncher";
 import { skillSeed } from "./skillSeed";
 import { rosterRow, type RosterLookups, type RowChrome } from "./rosterRow";
-import { markUnreadTarget } from "./markUnreadKey";
+import { markUnreadSlot } from "./markUnreadKey";
 import type { BundledSkillName } from "../../common/bundledSkills";
 import {
   setSession,
@@ -41,10 +41,11 @@ import {
   zoomedUid,
   runningCount,
   type GridState,
-  type Cell,
   type SortMode,
   MAX_TERMINALS,
+  type NewCell,
 } from "./gridTabs";
+import { cellSlotKey, uidOfSlotKey } from "./cellSlotKey";
 import type { AttentionStatus } from "./attentionStatus";
 import { collectionTerminalClaim, publishGridSessions } from "../composables/collectionTerminalClaim";
 import { cellsToDisplay } from "./displayCells";
@@ -70,6 +71,7 @@ import { registerNewTerminalHandler, type NewTerminalRequest } from "../composab
 import { useRosterPoll } from "../composables/useRosterPoll";
 import { useGridTabSync } from "../composables/useGridTabSync";
 import { useOfficeCell } from "../composables/useOfficeCell";
+import { isGridScreen } from "../composables/officeMode";
 import { isGridCellShortcut } from "../../common/headerActions";
 import { registerSpawnedChatHandler, type SpawnedChatRequest } from "../composables/useSpawnedChat";
 import { usePendingScript } from "../composables/usePendingScript";
@@ -103,7 +105,8 @@ import { actionAllowedOn, drawChannelOf, isRemoteHost, sessionDetailPath } from 
 //
 // The router singleton rather than useRoute(): this component is mounted without the plugin in its
 // own specs, and overlayOrigin reads the same singleton for the same reason.
-const onTerminalsRoute = () => router.currentRoute.value.name === "terminals";
+// The grid is the screen in front as the terminals and as the office alike (officeMode.ts).
+const onTerminalsRoute = () => isGridScreen(router.currentRoute.value.name);
 
 const state = ref<GridState>(loadGridState());
 // Only the visible tab persists (to the browser and the server's copy, #3427), and every tab
@@ -332,14 +335,14 @@ const onPark = (uid: number, parked: boolean) => (state.value = setCellParked(st
 // The slot goes down WITH the cell. TerminalCell's own close button tears its session down before
 // emitting close, but every other way here — the terminal-close shortcut, a launcher cell's close —
 // used to drop the cell while its slot kept an open socket: the PTY then read as attached forever
-// (never reaped, refused for resume), and the orphaned slot was the ghost a later `cell-<uid>` key
-// collision handed to a different cell as its terminal (#1533). `slotLive` is what makes the
-// already-torn-down path a no-op rather than a second terminate.
+// (never reaped, refused for resume). `slotLive` is what makes the already-torn-down path a no-op
+// rather than a second terminate.
+const liveSlot = (slot: string | null): boolean => slot !== null && conn.slotLive(slot);
 const onClose = (uid: number) => {
   const closing = state.value.cells.find((c) => c.uid === uid);
   if (closing) recordClosedCellOf(closing, closing.session ? sessionMeta.get(closing.session) : undefined);
-  const slot = `cell-${uid}`;
-  if (conn.slotLive(slot)) {
+  const slot = closing ? cellSlotKey(closing.id) : null;
+  if (slot !== null && liveSlot(slot)) {
     const session = closing?.session ?? null;
     conn.terminate(slot);
     // Over HTTP as well, like TerminalCell.teardown: the WS `terminate` only reaches the server
@@ -388,7 +391,6 @@ onMounted(() => {
 // Registered for the life of the component: with the single view gone there is no other grid to
 // mutate by mistake, and openTerminalAt brings this one on screen itself when an overlay is over
 // it (#1193). The queue in useNewTerminal still covers the window before this mounts.
-const SLOT_UID_RE = /^cell-(\d+)$/;
 let offNewTerminal: (() => void) | null = null;
 // `revealCell` after the insert, not instead of its page: what starts a cell is MOUNTING, and a
 // cell mounts only on the page the grid shows. insertCellAfter can only page by the manual index
@@ -398,7 +400,7 @@ let offNewTerminal: (() => void) | null = null;
 // the cap, so a caller that assumes success closes a form over a launch that never happened — the
 // cap can be reached by another terminal between opening the panel and pressing Start, which is
 // why checking it once at open time is not enough.
-function placeCell(afterUid: number, cell: Omit<Cell, "uid">): boolean {
+function placeCell(afterUid: number, cell: NewCell): boolean {
   if (runningCount(state.value.cells) >= MAX_TERMINALS) return false;
   const uid = state.value.nextUid; // insertCellAfter gives the new cell this one
   const placed = insertCellAfter(state.value, afterUid, cell);
@@ -407,8 +409,8 @@ function placeCell(afterUid: number, cell: Omit<Cell, "uid">): boolean {
   return true;
 }
 const openNewTerminal = ({ cwd, afterSlotKey, agent, cell }: NewTerminalRequest) => {
-  const match = afterSlotKey?.match(SLOT_UID_RE);
-  placeCell(match ? Number(match[1]) : NO_ORIGIN_UID, cell ?? cellForAgent(cwd, agent));
+  const after = afterSlotKey === null ? null : uidOfSlotKey(state.value.cells, afterSlotKey);
+  placeCell(after ?? NO_ORIGIN_UID, cell ?? cellForAgent(cwd, agent));
 };
 const detachNewTerminal = () => {
   offNewTerminal?.();
@@ -423,8 +425,8 @@ const { defaultCwd, storiesRoots, home, presets, configUnavailable, launchers, c
 // Module state (the palette opens it on a section, #2450), owned by this view: the modal goes with it.
 const showSettings = settingsOpen;
 onMounted(config.loadConfigThenPruneMissing);
-// Office mode's one cell (officeCell.ts); and in every grid, no new cell takes a number a connection is left under.
-useOfficeCell(state, defaultCwd, (uid) => conn.slotLive(`cell-${uid}`));
+// Office mode's one cell (officeCell.ts).
+useOfficeCell(state, defaultCwd, onClose);
 onBeforeUnmount(closeSettings);
 
 // Page Up / Page Down walk the zoom between terminals (#829). Listened for on `window` in the
@@ -505,8 +507,8 @@ function runCellShortcut(shortcut: GridShortcut, uid: number | null) {
     toggleLaunchPanel(null);
   } else if (shortcut === "mark-unread") {
     // Not in NEEDS_A_CURRENT_TERMINAL: un-zoomed it marks the cursor's cell, where `next-attention` lands.
-    const target = markUnreadTarget(listRows.value, uid, focusedCellUid.value, (u) => conn.connView.get(`cell-${u}`)?.status === "connected");
-    if (target) conn.sendAttention(`cell-${target.uid}`, target.waiting);
+    const marked = markUnreadSlot(state.value.cells, listRows.value, uid, focusedCellUid.value, (slot) => conn.connView.get(slot)?.status === "connected");
+    if (marked) conn.sendAttention(marked.slot, marked.waiting);
   } else if (shortcut === "terminal-new-here") {
     // No `uid !== null` guard, and so not in NEEDS_A_CURRENT_TERMINAL: with the panel over the
     // stage this works in every view mode, and with no cell to read it simply opens on the default
@@ -568,7 +570,7 @@ function toggleLaunchPanel(origin: number | null) {
 // (it emits intents and knows nothing about cells); placing one is this component's job, because
 // only it can page to the new cell — see placeCell.
 // Null is a remote start whose directory the remote could not use; it places nothing either.
-const placeFromPanel = (cell: Omit<Cell, "uid"> | null) => {
+const placeFromPanel = (cell: NewCell | null) => {
   // The empty launch cell `ensureEntry` keeps on a fresh grid renders the form and NOTHING else —
   // no header, so no close button. Launching from the panel puts a real cell beside it rather than
   // filling it, which would strand that tile for good. Dropped once the grid has something else.

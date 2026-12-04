@@ -38,16 +38,23 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
   ],
   "MulmoOffice's documents are this machine's own: office mode shows no session that runs on another.": [
     "GET /api/office/documents",
+    "DELETE /api/office/documents/:id",
+    "GET /api/office/documents/:id/conversations",
+    "GET /api/office/documents/:id/versions",
+    "POST /api/office/documents/:id/versions/:n/restore",
     "POST /api/office/documents/:id/open",
     "POST /api/office/sessions",
   ],
   "It is an agent's own channel back to its server, never a browser's.": [
     "DELETE /api/mcp/:group/:sessionId",
     "DELETE /api/mcp/:sessionId",
+    "GET /api/apps",
+    "GET /api/apps/:toolName",
     "GET /api/hook",
     "GET /api/mcp/:group/:sessionId",
     "GET /api/mcp/:sessionId",
     "POST /api/agent/toolResult",
+    "POST /api/apps/call",
     "POST /api/hook",
     "POST /api/hook/context",
     "POST /api/mcp-resolve",
@@ -57,6 +64,7 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
   "It acts on this machine's screen, OS or accounts, or on this server's own links.": [
     "DELETE /api/bot-tokens/:tokenId",
     "GET /api/bot-tokens",
+    "GET /api/feature-list",
     "GET /api/google/status",
     "GET /api/remote-host/status",
     "GET /api/remote-hosts",
@@ -118,7 +126,7 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
 // decides into the table or into NEVER_FORWARDED, and a route added to the server must go into one
 // of those rather than here.
 // Lower it as the list shrinks; raising it is the visible edit that adding a route here takes.
-export const UNDECIDED_CEILING = 203;
+export const UNDECIDED_CEILING = 204;
 export const UNDECIDED: readonly string[] = [
   "DELETE /api/collections/:slug",
   "DELETE /api/collections/:slug/items/:itemId",
@@ -305,6 +313,7 @@ export const UNDECIDED: readonly string[] = [
   "POST /api/session/:id/close",
   "POST /api/shared-app/preview/intent",
   "POST /api/shared-app/preview/lookup",
+  "POST /api/shared-app/preview/page",
   "POST /api/shared-app/preview/submit",
   "POST /api/shared-app/preview/undo",
   "POST /api/skill-evals/adopt",

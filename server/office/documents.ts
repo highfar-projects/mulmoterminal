@@ -13,7 +13,9 @@
 // write over the other's.
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import type { OfficeDocumentKind, OfficeDocumentRow } from "../../common/officeDocuments.js";
+import { stat, writeFile } from "node:fs/promises";
+import { officeConversations, type OfficeConversationFacts, type OfficeConversations } from "../../common/officeDocuments.js";
+import type { OfficeDocumentKind, OfficeDocumentRow, OfficeVersionRow } from "../../common/officeDocuments.js";
 import { isRecord } from "../../common/isRecord.js";
 import {
   bindSession,
@@ -21,8 +23,10 @@ import {
   forgetTold,
   markToldAt,
   markTurnEnded,
+  latestVersion,
   noteFromReply,
   recordContent,
+  recordRestored,
   revisedBy,
   rowOfRecord,
   sessionOf,
@@ -33,7 +37,7 @@ import {
   type VersionAuthor,
 } from "./documentRecord.js";
 import { changeSummary, introduceOpened, tellChangedElsewhere, tellUserChanged, type TellingInput } from "./documentTelling.js";
-import { readBody, type Body, type DocumentStore } from "./documentStore.js";
+import { digestOf, readBody, type Body, type DocumentStore } from "./documentStore.js";
 
 export interface PresentedResult {
   toolName: string;
@@ -117,6 +121,9 @@ export interface OfficeDocumentsDeps {
   /** Whether the session's agent is in the middle of a turn. Absent: none ever is. */
   working?: (sessionId: string) => boolean;
   now?: () => number;
+  /** When a conversation was last written and how much, or null for one nothing was written in.
+   *  Absent: none is known to be written, so none is gone back to and none is closed. */
+  written?: (sessionId: string) => Promise<OfficeConversationFacts | null>;
 }
 
 export interface PromptContext {
@@ -149,6 +156,18 @@ export interface OfficeDocuments {
   /** `sessionId` is a conversation the user started from the document. Answers what its pane
    *  should show, or null when there is no such document. */
   open: (id: string, sessionId: string) => Promise<DocCard | null>;
+  /** Which conversation opening the document goes back to, and which are closed
+   *  (common/officeDocuments.ts). Null when there is no such document. */
+  conversations: (id: string) => Promise<OfficeConversations | null>;
+  /** Take the document off the list: its record and versions go, the file it is about stays. False
+   *  when this workspace has no such document. */
+  remove: (id: string) => Promise<boolean>;
+  /** The versions kept, newest first, or null when there is no such document. */
+  versions: (id: string) => Promise<OfficeVersionRow[] | null>;
+  /** Write version `n` back to the file, as a new version of the user's. What the file held is
+   *  recorded first, so it can be gone back to. The new version's number, or null when there is no
+   *  such document or version. */
+  restore: (id: string, n: number) => Promise<number | null>;
 }
 
 interface Ctx {
@@ -179,6 +198,14 @@ function finder(ctx: Ctx, doc: DocRecord, asking: string | null): Author {
   const [only] = running;
   if (!only) return USER;
   return running.length === 1 ? { by: "agent", session: only.id } : { by: "agent" };
+}
+
+/** Who changed the file when `sessionId`'s turn ends: its own agent, unless another conversation
+ *  about the document is still in a turn. Then the bytes may be that agent's work in progress, and
+ *  crediting the one that stopped first would give it the other's change and its note. */
+function turnEndAuthor(ctx: Ctx, doc: DocRecord, sessionId: string): Author {
+  const elsewhere = finder(ctx, doc, sessionId);
+  return elsewhere.by === "agent" ? elsewhere : { by: "agent", session: sessionId };
 }
 
 /** This workspace's documents. The store is the host's, and the host can be started on another
@@ -252,8 +279,8 @@ async function tellingInput(ctx: Ctx, doc: DocRecord, sessionId: string, since: 
   return {
     doc,
     sessionId,
-    previousFile: before === null || previous === null ? null : ctx.store.versionFile(doc, previous),
-    change: changeSummary(before, after, doc.file),
+    previousFile: before?.file ?? null,
+    change: changeSummary(before?.text ?? null, after, doc.file),
   };
 }
 
@@ -265,10 +292,10 @@ async function tell(ctx: Ctx, doc: DocRecord, sessionId: string): Promise<string
   return telling.kind === "userChanged" ? tellUserChanged(input) : tellChangedElsewhere(input);
 }
 
-/** What a message carries, and the versions it speaks of: recorded as told once it is delivered. */
+/** What a message carries, and the versions it speaks of, at the file it names: recorded as told once it is delivered. */
 interface Prepared {
   parts: string[];
-  told: { id: string; n: number; digest: string }[];
+  told: { id: string; n: number; digest: string; file: string }[];
 }
 
 async function prepareContext(ctx: Ctx, sessionId: string): Promise<Prepared> {
@@ -281,7 +308,7 @@ async function prepareContext(ctx: Ctx, sessionId: string): Promise<Prepared> {
       const newest = doc.versions.at(-1);
       if (text === null || !newest) continue;
       prepared.parts.push(text);
-      prepared.told.push({ id: doc.id, n: newest.n, digest: newest.digest });
+      prepared.told.push({ id: doc.id, n: newest.n, digest: newest.digest, file: doc.file });
     } catch (err) {
       // One document that cannot be read does not cost the conversation what the others add.
       console.warn(`[office] could not prepare what to tell about ${bound.id}:`, err);
@@ -291,9 +318,10 @@ async function prepareContext(ctx: Ctx, sessionId: string): Promise<Prepared> {
 }
 
 async function markDelivered(ctx: Ctx, sessionId: string, told: Prepared["told"]): Promise<void> {
-  for (const { id, n, digest } of told) {
+  for (const { id, n, digest, file } of told) {
     const doc = await docOf(ctx, id);
-    if (doc) await ctx.store.save(markToldAt(doc, sessionId, n, digest));
+    // A document that moved since was told at its old file; the conversation is still to hear of the new one.
+    if (doc?.file === file) await ctx.store.save(markToldAt(doc, sessionId, n, digest));
   }
 }
 
@@ -304,7 +332,7 @@ async function noteTurnEnded(ctx: Ctx, sessionId: string, said: string | undefin
   const reply = said?.trim() || (await ctx.replyOf(sessionId).catch(() => null));
   const note = reply ? noteFromReply(reply) : null;
   for (const before of bound) {
-    const synced = await sync(ctx, before, { by: "agent", session: sessionId });
+    const synced = await sync(ctx, before, turnEndAuthor(ctx, before, sessionId));
     // A reply that sums up the whole conversation always replaces the note. One that is only
     // this turn's does when the turn changed the document: an answer to a question is not a note.
     const keep = note !== null && (note.wholeConversation || changedSinceTurn(synced, sessionId));
@@ -322,6 +350,40 @@ async function noteUserSave(ctx: Ctx, stated: readonly SavedName[]): Promise<voi
 
 async function noteConversationChanged(ctx: Ctx, sessionId: string): Promise<void> {
   for (const doc of await boundTo(ctx, sessionId)) await ctx.store.save(forgetTold(doc, sessionId));
+}
+
+async function versionsOf(ctx: Ctx, id: string): Promise<OfficeVersionRow[] | null> {
+  const doc = await docOf(ctx, id);
+  return doc ? doc.versions.map(({ n, at, by }) => ({ n, at, by })).reverse() : null;
+}
+
+/** What the file holds now, to be kept as a version before it is written over: null when it is gone.
+ *  A file there that cannot be read as a version (too large) is not to be written over at all. */
+async function bodyToKeep(file: string): Promise<Body | null> {
+  const current = await readBody(file);
+  if (!current && (await stat(file).catch(() => null))) throw new Error(`[office] ${file} could not be kept as a version`);
+  return current;
+}
+
+async function restore(ctx: Ctx, id: string, n: number): Promise<number | null> {
+  const doc = await docOf(ctx, id);
+  // Read before anything is recorded: recording the file as it is can push the oldest copy out.
+  const copy = doc?.versions.some((version) => version.n === n) ? await ctx.store.readVersion(doc, n) : null;
+  if (!doc || !copy) return null;
+  const current = await bodyToKeep(doc.file);
+  const synced = await sync(ctx, doc, finder(ctx, doc, null), current);
+  // Written by an agent or an editor while that was recorded: it would be lost under the restore.
+  if ((await readBody(synced.file))?.digest !== current?.digest) throw new Error(`[office] ${synced.file} changed while it was being restored`);
+  await writeFile(synced.file, copy.text);
+  const body: Body = { text: copy.text, digest: digestOf(copy.text) };
+  const restored = recordRestored(synced, body.digest, ctx.now());
+  if (restored !== synced) await ctx.store.save(restored, body);
+  return latestVersion(restored)?.n ?? null;
+}
+
+async function remove(ctx: Ctx, id: string): Promise<boolean> {
+  const doc = await docOf(ctx, id);
+  return doc ? ctx.store.remove(doc.id) : false;
 }
 
 async function open(ctx: Ctx, id: string, sessionId: string): Promise<DocCard | null> {
@@ -343,6 +405,10 @@ export function createOfficeDocuments(deps: OfficeDocumentsDeps): OfficeDocument
     now: deps.now ?? Date.now,
   };
   let queue: Promise<unknown> = Promise.resolve();
+  // Which conversation of each session a prepared message was for: a move (`/clear`, `/resume`)
+  // starts the next, and a delivery prepared before it says nothing about the new one.
+  const conversations = new Map<string, number>();
+  const conversationOf = (sessionId: string): number => conversations.get(sessionId) ?? 0;
 
   function queued<T>(work: () => Promise<T>): Promise<T> {
     const run = queue.then(work, work);
@@ -352,14 +418,36 @@ export function createOfficeDocuments(deps: OfficeDocumentsDeps): OfficeDocument
 
   return {
     list: async () => (await docsOf(ctx)).map(rowOfRecord).sort((a, b) => b.updatedAt - a.updatedAt),
+    conversations: async (id) => {
+      const doc = (await docsOf(ctx)).find((each) => each.id === id);
+      if (!doc) return null;
+      const sessions = doc.sessions.map((session) => session.id);
+      const facts = new Map(await Promise.all(sessions.map(async (session) => [session, (await deps.written?.(session).catch(() => null)) ?? null] as const)));
+      return officeConversations(sessions, (session) => facts.get(session) ?? null, ctx.working, ctx.now());
+    },
     noteToolResult: (sessionId, result, byAgent) => queued(() => noteToolResult(ctx, sessionId, result, byAgent)),
     contextForPrompt: async (sessionId) => {
-      const prepared = await queued(() => prepareContext(ctx, sessionId));
-      return { text: prepared.parts.join("\n\n"), delivered: () => queued(() => markDelivered(ctx, sessionId, prepared.told)) };
+      const { prepared, conversation } = await queued(async () => ({
+        prepared: await prepareContext(ctx, sessionId),
+        conversation: conversationOf(sessionId),
+      }));
+      const delivered = async (): Promise<void> => {
+        if (conversationOf(sessionId) === conversation) await markDelivered(ctx, sessionId, prepared.told);
+      };
+      return { text: prepared.parts.join("\n\n"), delivered: () => queued(delivered) };
     },
     noteTurnEnded: (sessionId, reply) => queued(() => noteTurnEnded(ctx, sessionId, reply)),
     noteUserSave: (stated) => queued(() => noteUserSave(ctx, stated)),
-    noteConversationChanged: (sessionId) => queued(() => noteConversationChanged(ctx, sessionId)),
+    noteConversationChanged: (sessionId) =>
+      queued(() => {
+        conversations.set(sessionId, conversationOf(sessionId) + 1);
+        return noteConversationChanged(ctx, sessionId);
+      }),
     open: (id, sessionId) => queued(() => open(ctx, id, sessionId)),
+    // Queued like every change, so a save already on its way is written before, not after, and
+    // cannot bring the record back.
+    remove: (id) => queued(() => remove(ctx, id)),
+    versions: (id) => queued(() => versionsOf(ctx, id)),
+    restore: (id, n) => queued(() => restore(ctx, id, n)),
   };
 }

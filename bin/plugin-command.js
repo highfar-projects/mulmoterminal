@@ -1,11 +1,14 @@
 // `mulmoterminal plugin add / remove / list` (#3642): what the arguments ask for, and what is printed.
 // Nothing here touches the disk or the network; bin/plugin.js does, through @mulmoclaude/core.
+import path from "node:path";
 
 export const PLUGIN_USAGE = [
   "Usage: mulmoterminal plugin <command> [--cwd <dir>]",
   "",
-  "  add <npm name[@version|@tag]> | github:<owner>/<repo>[#tag]  [--yes]",
-  "            Download a plugin, check it, and add it to the workspace's plugins/plugins.json.",
+  "  add <npm name[@version|@tag]> | github:<owner>/<repo>[#tag] | <path>.tgz  [--yes]",
+  "            Download a plugin (or read a package file), check it, and add it to the",
+  "            workspace's plugins/plugins.json. A .tgz path is read from where you run this;",
+  "            for a plugin folder, run `npm pack` in it first and add the .tgz it makes.",
   "            Shows what it is about to install and asks first; --yes skips the question.",
   "  remove <npm name>",
   "            Take a plugin out of the ledger. Its files and data are left where they are.",
@@ -16,8 +19,8 @@ export const PLUGIN_USAGE = [
   "",
   "  GITHUB_TOKEN, when set, is sent to GitHub's API: a private repository needs it.",
   "",
-  "A plugin's code does not run here. MulmoTerminal loads it at its next start; restart it after",
-  "adding or removing one. MulmoClaude reads the same ledger.",
+  "A plugin's code does not run here. A running MulmoTerminal loads the change a moment later, for",
+  "cells started from then on (otherwise at its next start). MulmoClaude reads the same ledger.",
 ].join("\n");
 
 const POSITIONALS_FOR = new Map([
@@ -57,6 +60,37 @@ export function parsePluginArgs(args) {
   return { action, target: positionals[0] ?? null, yes };
 }
 
+const FILE_PREFIX = "file:";
+// Any case, as Settings refuses it in any case; core is handed the lower-case form.
+const FILE_PREFIX_ANY_CASE = /^file:/i;
+const GITHUB_PREFIX = "github:";
+const PACKAGE_FILE_SUFFIX = ".tgz";
+// What only a path can start with: an npm name never does.
+const PATH_START = /^(?:\.{1,2}(?:[\\/]|$)|[\\/]|[A-Za-z]:[\\/])/;
+
+/**
+ * What `plugin add` hands core for its argument (#3721), as `{ source }` or `{ error }`.
+ * - `file:<path>` (any case) and anything that starts like a path become `file:<absolute path>`,
+ *   resolved against the folder the command runs in, because core takes only absolute paths.
+ * - A bare name ending in `.tgz` is a file only when that file exists here: npm allows a package named
+ *   `foo.tgz`, so with no such file it is passed on as an npm name.
+ * - `github:` and npm names are passed on as typed, whatever they end in.
+ * - A folder is refused with what to do instead: core never packs one, since packing runs its
+ *   lifecycle scripts.
+ * `kindOf(abs)` answers "file", "directory", "other" or "none", and never throws.
+ */
+export function installSourceFor(target, cwd, kindOf) {
+  const explicit = FILE_PREFIX_ANY_CASE.test(target);
+  if (!explicit && target.startsWith(GITHUB_PREFIX)) return { source: target };
+  const named = explicit ? target.slice(FILE_PREFIX.length) : target;
+  const absolute = path.resolve(cwd, named);
+  const kind = kindOf(absolute);
+  const isFile = explicit || PATH_START.test(named) || (named.endsWith(PACKAGE_FILE_SUFFIX) && kind === "file");
+  if (!isFile) return { source: target };
+  if (kind === "directory") return { error: `${absolute} is a folder: run \`npm pack\` in it, then add the .tgz it makes` };
+  return { source: `${FILE_PREFIX}${absolute}` };
+}
+
 /** What is shown before the question. Says the code is not run, since that is what a reader fears. */
 export function planLines(plan) {
   const lines = [`About to install ${plan.name}@${plan.version}`, `  from ${plan.source}`];
@@ -64,11 +98,14 @@ export function planLines(plan) {
     const from = plan.replaces.source ? ` (${plan.replaces.source})` : "";
     lines.push(`  replacing the installed ${plan.replaces.version}${from}`);
   }
-  lines.push("  Its code is not run now; MulmoTerminal runs it when it next starts.");
+  lines.push("  Its code is not run now; MulmoTerminal runs it when it loads the plugin, a moment after this if it is running.");
   return lines;
 }
 
-export const RESTART_LINE = "Restart MulmoTerminal to apply this — a running server keeps the plugins it loaded at start.";
+// A running server reads the ledger again on its own, tells Claude Code over MCP and open pages over
+// pubsub (#3714); what does not follow yet is another agent that was already running.
+export const RESTART_LINE =
+  "A running MulmoTerminal picks this up in a moment; cells started after that get the change, and a Claude Code agent already running and an open page are told. Another agent already running sees the change once restarted.";
 
 export function installResultLines(result) {
   if (result.status === "failed") return [`Not installed: ${result.error}`];

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { cellSlotKey } from "./cellSlotKey";
 import { ref, computed, nextTick, watch, onMounted, onUnmounted, useTemplateRef } from "vue";
 import { useI18n } from "vue-i18n";
 import TerminalView from "./Terminal.vue";
@@ -118,21 +119,21 @@ import { beginDevcontainerOp, settleDevcontainerOp, devcontainerOpFor, onDevcont
 import { canStartTalk } from "./cellTalkStart";
 import { connView, focus as focusTerminal, sendAttention } from "../composables/useTerminalConnections";
 import ChatView from "./ChatView.vue";
+import OfficeChatStart from "./OfficeChatStart.vue";
 import { router } from "../router";
 import { chatOfferedFor, chatStatusOf } from "./chatStop";
 import { focusChatOnMount } from "./chatFocus";
 import { CHAT_DIALOG_OPEN, CHAT_TYPED_NOT_SENT, CLEAR_BOX_AFTER_MS, chatInterruptPath, chatSendPath, type ChatSendOutcome } from "../../common/chatSend";
 import { chatRemembered, rememberChat } from "./chatMode";
-import { officeMode } from "../composables/officeMode";
+import { isGridScreen, officeMode } from "../composables/officeMode";
 import { useDialogPeek } from "../composables/dialogPeek";
 import { keysAreWithin } from "../composables/chatPeekWindow";
 import { noteAgentRestarted } from "../composables/openQuestion";
 import type { SessionExit } from "../composables/serverMessage";
 import HostMark from "./HostMark.vue";
-import RemoteHostGone from "./RemoteHostGone.vue";
+import RemoteHostGate from "./RemoteHostGate.vue";
 import { useRemoteCellActivity } from "../composables/useRemoteCellActivity";
 import { useRemoteHostStatus } from "../composables/configuredRemoteHosts";
-import { mayConnect } from "./remoteHostStatus";
 import {
   activityKeyOf,
   cellActionAllowed,
@@ -165,9 +166,11 @@ function onHeaderClick(event: MouseEvent) {
 // is the server home dir (to anchor the header path on ~).
 const props = defineProps<
   GridCellProps & {
-    // The grid cell's stable uid — the durable-connection slot key for this cell's
-    // terminal, so flipping to an off-page tab detaches the view without reaping the PTY.
+    // The grid cell's number: where it sits, which the grid assigns again on every read.
     uid: number;
+    // The grid cell's own id: its terminal connection is filed under it (cellSlotKey.ts), so flipping
+    // to an off-page tab detaches the view without reaping the PTY, and no other cell can take it.
+    cellId: string;
     initialSessionId: string | null;
     initialCwd: string | null;
     // The persisted agent for this cell; absent (or "claude") resumes as a normal Claude session.
@@ -210,6 +213,7 @@ const props = defineProps<
     remoteHost?: string | null;
   }
 >();
+const slotKey = computed(() => cellSlotKey(props.cellId));
 const emit = defineEmits<
   GridCellEmits & {
     // `record-cwd`: auto-record a fresh launch's server-confirmed cwd as a preset.
@@ -485,14 +489,14 @@ const { item: workItem, refresh: refreshWorkItem, commentFailure } = useWorkItem
 // "issueWorkComments is on and the issue is NOT being updated" (#1369). Outside the chip loop for
 // the same reason as the tidy prompt below: it reports on a setting, not on the work.
 const workCommentNotice = computed(() => visibleWorkCommentFailure(commentFailure.value));
-// Live git status (branch/dirty/ahead·behind) for the header chip. `refreshGit`
-// is called alongside loadDiff() so a finished turn's changes show immediately.
-const { status: gitStatus, refresh: refreshGit } = useGitStatus(dirKey);
 // Activity timeline overlay (the header history button) — only meaningful for a Claude session.
 const timelineOpen = ref(false);
 // A small filmstrip thumbnail (some OTHER cell is zoomed): strip the header to the dir and close,
 // and hide the second (terminal) header row.
 const filmstrip = computed(() => isThumbnail(props));
+// Live git status (branch/dirty/ahead·behind) for the header chip, which a thumbnail does not draw.
+// `refreshGit` is called alongside loadDiff() so a finished turn's changes show immediately.
+const { status: gitStatus, refresh: refreshGit } = useGitStatus(dirKey, filmstrip);
 // The launch form's editable dir. Prefer this cell's persisted dir, then the most
 // recent preset, then the server default. Both `presets` and `defaultCwd` arrive
 // async from /api/config, so the watcher upgrades a still-pristine field once they
@@ -963,11 +967,11 @@ const askMenuMaxH = ref<number | null>(null);
 // A snapshot, like the list itself: refreshed as the Tools menu opens, so its talk row appears
 // only when there is someone to talk to.
 function refreshAskTargets() {
-  askTargets.value = handoffTargets(`cell-${props.uid}`, props.home);
+  askTargets.value = handoffTargets(slotKey.value, props.home);
 }
 // Read from the slot, not kept here: the slot outlives this component, which the trip into and out of
 // a collection pane remounts.
-const talkStartable = computed(() => canStartTalk({ sessionId: sessionId.value, sessionEnded: connView.get(`cell-${props.uid}`)?.sessionEnded ?? false }));
+const talkStartable = computed(() => canStartTalk({ sessionId: sessionId.value, sessionEnded: connView.get(slotKey.value)?.sessionEnded ?? false }));
 const talkAvailable = computed(() => talkStartable.value && askTargets.value.length > 0);
 // An exchange and a round table wait on each seat's turn as this server sees it, so they seat only
 // this machine's terminals; a remote one is handed turns through the rows above them (#3506).
@@ -1000,13 +1004,13 @@ function showAskMsg(msg: string) {
 
 async function askCell(target: HandoffTarget) {
   askMenuOpen.value = false;
-  const error = await pullLastTurn(target, `cell-${props.uid}`);
+  const error = await pullLastTurn(target, slotKey.value);
   if (error) showAskMsg(error);
 }
 
 async function relayCell(target: HandoffTarget) {
   askMenuOpen.value = false;
-  const error = await pullSinceRelay(target, `cell-${props.uid}`, { cwd: cwd.value, host: props.remoteHost ?? null });
+  const error = await pullSinceRelay(target, slotKey.value, { cwd: cwd.value, host: props.remoteHost ?? null });
   if (error) showAskMsg(error);
 }
 
@@ -1014,7 +1018,7 @@ async function relayCell(target: HandoffTarget) {
 // open the Talk menu to choose; none says so. After a send the partner comes forward with the
 // keyboard, so the user reads what landed and presses Enter there.
 const relaySelf = (session: string): RelaySelf => ({
-  key: `cell-${props.uid}`,
+  key: slotKey.value,
   source: { sessionId: session, cwd: cwd.value, agent: agent.value, ...(isRemote ? { host: props.remoteHost } : {}) },
 });
 
@@ -1041,9 +1045,9 @@ async function finishRelay(action: RelayAction, self: RelaySelf, partner: Handof
 
 // The cell's own send button (#3399): shown, without any config, while this cell can send and some
 // partner is open, and named after the partner so the user learns the two can hand turns over.
-const livePartners = useRelayButton(() => `cell-${props.uid}`, cwd, props.remoteHost ?? null);
+const livePartners = useRelayButton(() => slotKey.value, cwd, props.remoteHost ?? null);
 // This cell's part of what every cell's partner list reads: its session, directory and connection.
-watch([sessionId, cwd, () => connView.get(`cell-${props.uid}`)?.status], slotsChanged);
+watch([sessionId, cwd, () => connView.get(slotKey.value)?.status], slotsChanged);
 onUnmounted(() => void nextTick(slotsChanged));
 const sendButton = computed(() => (cellSendButton.value && talkStartable.value ? relayButtonLabel(livePartners.value) : null));
 const sendButtonText = computed(() => {
@@ -1082,7 +1086,7 @@ async function exchangeWith(target: HandoffTarget) {
   if (!sessionId.value || !talkStartable.value || automating.value) return;
   exchanging.value = true;
   exchangeStop = false;
-  const self = { key: `cell-${props.uid}`, source: { sessionId: sessionId.value, cwd: cwd.value, agent: agent.value } };
+  const self = { key: slotKey.value, source: { sessionId: sessionId.value, cwd: cwd.value, agent: agent.value } };
   const { outcome } = await runOneExchange(
     self,
     target,
@@ -1116,7 +1120,7 @@ async function startTable(targets: HandoffTarget[], budget: number, room: string
   // `#1 · codex · …/proj`, so the framing told codex "Also at the table: #0" and named something
   // the reader could not identify (seen in the first live run).
   const source = { sessionId: sessionId.value, cwd: cwd.value, agent: agent.value };
-  const key = `cell-${props.uid}`;
+  const key = slotKey.value;
   const self: TableMember = { key, label: slotLabel({ key, ...source }, props.home), source };
   const { outcome, turnsTaken } = await runRoundTable(
     [self, ...targets.map(memberFromTarget)],
@@ -1319,7 +1323,7 @@ function copyLastCode(): boolean {
 
 // The path menu's two items, with the same failure reports it gives.
 function insertPickedPath(): boolean {
-  void pickFileInto(`cell-${props.uid}`, (message) => void termRef.value?.showHint(message, "folder_open"));
+  void pickFileInto(slotKey.value, (message) => void termRef.value?.showHint(message, "folder_open"));
   return true;
 }
 
@@ -1348,7 +1352,7 @@ function openTalk(): boolean {
   return true;
 }
 
-onUnmounted(registerCellAction(`cell-${props.uid}`, runCellAction));
+onUnmounted(registerCellAction(slotKey.value, runCellAction));
 
 // Closing a WORKTREE cell offers to keep or remove the room first (never silently
 // discards uncommitted/unpushed work); other cells just tear down.
@@ -1568,7 +1572,7 @@ function setChatMode(on: boolean): void {
   // Leaving the chat removes the element that had the focus, and nothing that focuses the terminal
   // runs: it was mounted all along. Without this the keyboard goes nowhere until the terminal is
   // clicked — including after "Open terminal", which is offered precisely so a prompt can be answered.
-  if (!on) void nextTick(() => focusTerminal(`cell-${props.uid}`));
+  if (!on) void nextTick(() => focusTerminal(slotKey.value));
 }
 // A chat message is typed by the HOST (common/chatSend.ts), which refuses it while the session waits
 // on a dialog: the check has to be made at the moment of the write, and only the host is there.
@@ -1621,7 +1625,7 @@ const cellInner = ref<HTMLElement | null>(null);
 // drawn over them in turn, and the keys belong to whichever is open.
 const chatCovered = computed(() => (diffOpen.value && diff.value !== null) || closeConfirm.value);
 const peekFrame = useDialogPeek(
-  `cell-${props.uid}`,
+  slotKey.value,
   computed(() => chatShown.value && !chatCovered.value && (chatDialogOpen.value || chatStarting.value)),
   cellInner,
 );
@@ -1638,7 +1642,7 @@ watch(chatShown, (shown) => {
 // tiled cell must not take the keys from another chat, or from a screen drawn over the grid, where
 // the next Enter would answer a prompt nobody was looking at.
 const takeKeysForDialog = (): void => {
-  if (peekFrame.value !== null && !chatCovered.value && chatDialogOpen.value && keysAreWithin(cellInner.value)) focusTerminal(`cell-${props.uid}`);
+  if (peekFrame.value !== null && !chatCovered.value && chatDialogOpen.value && keysAreWithin(cellInner.value)) focusTerminal(slotKey.value);
 };
 watch(
   () => peekFrame.value !== null && chatDialogOpen.value,
@@ -1664,10 +1668,10 @@ watch(
 // Nor is it seen behind a full-screen view. Files, Collections and the rest are drawn over the grid,
 // which stays mounted underneath, so neither `expanded` nor anything local changes when one opens:
 // the route is what says the grid is the screen in front.
-const gridInFront = computed(() => router.currentRoute.value.name === "terminals");
+const gridInFront = computed(() => isGridScreen(router.currentRoute.value.name));
 const chatAttended = computed(() => chatShown.value && props.expanded === true && gridInFront.value && !diffOpen.value && !closeConfirm.value);
 function onChatDisplayed(): void {
-  if (chatAttended.value && status.value === "done" && activityEvent.value === "Stop") sendAttention(`cell-${props.uid}`, false);
+  if (chatAttended.value && status.value === "done" && activityEvent.value === "Stop") sendAttention(slotKey.value, false);
 }
 // The chat's message box, kept here: the view is unmounted while the terminal is shown, and a
 // message half-written before going to answer a prompt there should still be in the box on return.
@@ -2471,116 +2475,124 @@ onUnmounted(() => document.removeEventListener("keydown", onDiffKey));
           </span>
         </div>
         <TimelineOverlay :session-id="sessionId" :cwd="cwd" :host="remoteHost ?? null" :open="timelineOpen" @close="timelineOpen = false" />
-        <RemoteHostGone v-if="remoteHost && hostStatus === 'gone'" :host="remoteHost" />
-        <TerminalView
-          v-else-if="mayConnect(hostStatus)"
-          ref="termRef"
-          class="cell-term"
-          :class="CELL_TERM"
-          :persist-key="`cell-${uid}`"
-          :session-id="sessionId"
-          :connect-key="connectKey"
-          :cwd="cwd"
-          :agent="agent"
-          :custom-agent="customAgentId"
-          :account="accountId"
-          :remote-host="remoteHost ?? null"
-          :launch="launchChoice"
-          :hide-header="filmstrip"
-          :expanded="expanded"
-          :zoomed="zoomed"
-          :covered="chatShown"
-          :conversation-openable="conversationOpenable === true && sessionId !== null && hasTranscriptReader(agent)"
-          dev-terminal
-          run-menu
-          :path-menu-picker="!filmstrip"
-          @session="onSession"
-          @input="onTerminalInput"
-          @cwd="onServerCwd"
-          @credential="(credential) => (cellCredential = credential)"
-          @run="(cmd) => emit('runSpare', cmd)"
-          @canvas="emit('canvas')"
-          @open-conversation="emit('open-transcript')"
-          @exit="onTerminalExit"
-        >
-          <!-- Row 2 — actions on the SESSION, gathered onto the terminal's header row beside the
+        <RemoteHostGate :remote-host="remoteHost" :status="hostStatus">
+          <TerminalView
+            ref="termRef"
+            class="cell-term"
+            :class="CELL_TERM"
+            :persist-key="slotKey"
+            :session-id="sessionId"
+            :connect-key="connectKey"
+            :cwd="cwd"
+            :agent="agent"
+            :custom-agent="customAgentId"
+            :account="accountId"
+            :remote-host="remoteHost ?? null"
+            :launch="launchChoice"
+            :hide-header="filmstrip"
+            :expanded="expanded"
+            :zoomed="zoomed"
+            :covered="chatShown"
+            :conversation-openable="conversationOpenable === true && sessionId !== null && hasTranscriptReader(agent)"
+            dev-terminal
+            run-menu
+            :path-menu-picker="!filmstrip"
+            @session="onSession"
+            @input="onTerminalInput"
+            @cwd="onServerCwd"
+            @credential="(credential) => (cellCredential = credential)"
+            @run="(cmd) => emit('runSpare', cmd)"
+            @canvas="emit('canvas')"
+            @open-conversation="emit('open-transcript')"
+            @exit="onTerminalExit"
+          >
+            <!-- Row 2 — actions on the SESSION, gathered onto the terminal's header row beside the
              ones Terminal.vue puts there itself (Run, Skills, the configured header buttons,
              voice). Anything that acts on the cell rather than on what is running inside it
              belongs on row 1 with expand/close. -->
-          <!-- Row 2's LEAD — where this cell IS, and everything you might want to do with that
+            <!-- Row 2's LEAD — where this cell IS, and everything you might want to do with that
              place. It replaces five always-visible icons (`reveal` / `pick-file` / `files` / `terminal`
              / `gh`, ex-DEFAULT_BUTTONS) and the GitHub button that stood beside them: all of them answered
              "do something with this directory", the question the path itself asks, and `reveal` was
              literally the path's own click. Occasional navigations do not each deserve a permanent
              icon in a tiled cell. The menu itself is CellPathMenu, shared with every cell type. -->
-          <template #header-lead>
-            <!-- The menu's other items act on this machine, so a remote cell's path only opens its Files pane. -->
-            <button
-              v-if="isRemote"
-              type="button"
-              data-testid="cell-dir"
-              class="cell-dir flex min-w-0 flex-auto cursor-pointer items-center border-0 bg-transparent p-0 text-left font-mono text-[11px]"
-              :class="CELL_HEADER_INK_DIM"
-              :data-tip="t('tips.cell.remoteBrowseFiles', { path: cwd ?? '' })"
-              @click="emit('open-files')"
-            >
-              <span class="min-w-0" :class="DIR_TRUNCATE_FRONT"
-                ><span class="cell-dir-path" :class="CELL_DIR_PATH">{{ headerDir }}</span></span
+            <template #header-lead>
+              <!-- The menu's other items act on this machine, so a remote cell's path only opens its Files pane. -->
+              <button
+                v-if="isRemote"
+                type="button"
+                data-testid="cell-dir"
+                class="cell-dir flex min-w-0 flex-auto cursor-pointer items-center border-0 bg-transparent p-0 text-left font-mono text-[11px]"
+                :class="CELL_HEADER_INK_DIM"
+                :data-tip="t('tips.cell.remoteBrowseFiles', { path: cwd ?? '' })"
+                @click="emit('open-files')"
               >
-            </button>
-            <CellPathMenu
-              v-else
-              :cwd="cwd"
-              :label="headerDir"
-              :slot-key="`cell-${uid}`"
-              layout="lead"
-              @open-files="emit('open-files')"
-              @reveal-failed="showAskMsg"
-              @insert-failed="(message) => void termRef?.showHint(message, 'folder_open')"
-            />
-          </template>
-          <template #header-actions>
-            <CopyCodeBlock v-if="sessionId" ref="copyCodeRef" :class="CELL_BTN" :session-id="sessionId" :cwd="cwd" :agent="agent" :host="remoteHost ?? null" />
-            <button
-              v-if="sendButton"
-              type="button"
-              class="cell-btn h-[26px] gap-1 px-1.5 text-[12px]"
-              :class="[CELL_BTN_BOX, CELL_BTN_INK]"
-              data-testid="cell-send-btn"
-              :data-tip="sendButtonTip"
-              :aria-label="sendButtonTip"
-              @click="relayHere('terminal-send-turn')"
-            >
-              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">send</span>
-              <span>{{ sendButtonText }}</span>
-            </button>
-            <button
-              v-if="chatOffered"
-              type="button"
-              class="cell-btn"
-              :class="CELL_BTN"
-              data-testid="cell-chat-btn"
-              :data-tip="chatWanted ? t('tips.cell.chatHide') : t('tips.cell.chatShow')"
-              :aria-label="chatWanted ? t('tips.cell.chatHide') : t('tips.cell.chatShow')"
-              :aria-pressed="chatWanted"
-              @click="setChatMode(!chatWanted)"
-            >
-              <span class="material-symbols-outlined" aria-hidden="true">{{ chatWanted ? "terminal" : "chat" }}</span>
-            </button>
-            <!-- Row 2, away from close (#2353): the launch panel on this directory, with the agent to
+                <span class="min-w-0" :class="DIR_TRUNCATE_FRONT"
+                  ><span class="cell-dir-path" :class="CELL_DIR_PATH">{{ headerDir }}</span></span
+                >
+              </button>
+              <CellPathMenu
+                v-else
+                :cwd="cwd"
+                :label="headerDir"
+                :slot-key="slotKey"
+                layout="lead"
+                @open-files="emit('open-files')"
+                @reveal-failed="showAskMsg"
+                @insert-failed="(message) => void termRef?.showHint(message, 'folder_open')"
+              />
+            </template>
+            <template #header-actions>
+              <CopyCodeBlock
+                v-if="sessionId"
+                ref="copyCodeRef"
+                :class="CELL_BTN"
+                :session-id="sessionId"
+                :cwd="cwd"
+                :agent="agent"
+                :host="remoteHost ?? null"
+              />
+              <button
+                v-if="sendButton"
+                type="button"
+                class="cell-btn h-[26px] gap-1 px-1.5 text-[12px]"
+                :class="[CELL_BTN_BOX, CELL_BTN_INK]"
+                data-testid="cell-send-btn"
+                :data-tip="sendButtonTip"
+                :aria-label="sendButtonTip"
+                @click="relayHere('terminal-send-turn')"
+              >
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">send</span>
+                <span>{{ sendButtonText }}</span>
+              </button>
+              <button
+                v-if="chatOffered"
+                type="button"
+                class="cell-btn"
+                :class="CELL_BTN"
+                data-testid="cell-chat-btn"
+                :data-tip="chatWanted ? t('tips.cell.chatHide') : t('tips.cell.chatShow')"
+                :aria-label="chatWanted ? t('tips.cell.chatHide') : t('tips.cell.chatShow')"
+                :aria-pressed="chatWanted"
+                @click="setChatMode(!chatWanted)"
+              >
+                <span class="material-symbols-outlined" aria-hidden="true">{{ chatWanted ? "terminal" : "chat" }}</span>
+              </button>
+              <!-- Row 2, away from close (#2353): the launch panel on this directory, with the agent to
                  pick — which the path menu's "New terminal here", a plain shell, cannot offer. -->
-            <button
-              class="cell-btn"
-              :class="CELL_BTN"
-              data-testid="cell-new-here-btn"
-              :data-tip="t('tips.cell.newHere')"
-              :aria-label="t('tips.cell.newHere')"
-              @click="emit('new-here')"
-            >
-              <span class="material-symbols-outlined" aria-hidden="true">add</span>
-            </button>
-          </template>
-        </TerminalView>
+              <button
+                class="cell-btn"
+                :class="CELL_BTN"
+                data-testid="cell-new-here-btn"
+                :data-tip="t('tips.cell.newHere')"
+                :aria-label="t('tips.cell.newHere')"
+                @click="emit('new-here')"
+              >
+                <span class="material-symbols-outlined" aria-hidden="true">add</span>
+              </button>
+            </template>
+          </TerminalView>
+        </RemoteHostGate>
         <!-- Over the terminal, below the diff: the terminal keeps running underneath, and a thumbnail
              is too small to be a conversation. -->
         <ChatView
@@ -2597,12 +2609,19 @@ onUnmounted(() => document.removeEventListener("keydown", onDiffKey));
           :status="chatStatusOf(status, working)"
           :send="sendChat"
           :peek="peekFrame !== null"
+          :peek-bottom="peekFrame ? peekFrame.top + peekFrame.height : null"
           :panel-over="chatCovered"
           :interrupt="interruptChat"
           @displayed="onChatDisplayed"
           @terminal-needed="onTerminalNeeded"
           @terminal="setChatMode(false)"
-        />
+        >
+          <!-- In the office a conversation about a document begins with what the one before it left
+               off with (OfficeChatStart.vue). -->
+          <template v-if="officeView" #start="{ startedAt }">
+            <OfficeChatStart :session-id="sessionId" :started-at="startedAt" />
+          </template>
+        </ChatView>
         <!-- The frame around the terminal window opened for a dialog. The terminal itself is lifted
              above the chat by dialogPeek.ts; this only marks where it is and takes no clicks. -->
         <div

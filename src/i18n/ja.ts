@@ -8,11 +8,13 @@ import { rowMenuJa } from "./rowMenu/ja";
 import { focusModeJa } from "./focusMode/ja";
 import { screenTabsJa } from "./screenTabs/ja";
 import { requestTimeoutJa } from "./requestTimeout/ja";
+import { appLauncherJa } from "./appLauncher/ja";
 import { gridRestoreJa } from "./gridRestore/ja";
 import { fileHistoryJa } from "./fileHistory/ja";
 import { filesRecentJa } from "./filesRecent/ja";
 import { dirConfigSaveJa } from "./dirConfigSave/ja";
 import { releaseNotesJa } from "./releaseNotes/ja";
+import { featureListJa } from "./featureList/ja";
 import { whatsNewJa } from "./whatsNew/ja";
 import { dirConfigOpenJa } from "./dirConfigOpen/ja";
 import { dirSettingsFormJa } from "./dirSettingsForm/ja";
@@ -593,6 +595,7 @@ export const ja: Messages = {
   filesRecent: filesRecentJa,
   dirConfigSave: dirConfigSaveJa,
   releaseNotes: releaseNotesJa,
+  featureList: featureListJa,
   dirConfigOpen: dirConfigOpenJa,
   dirSettingsForm: dirSettingsFormJa,
   dirOrder: dirOrderJa,
@@ -602,6 +605,7 @@ export const ja: Messages = {
   focusMode: focusModeJa,
   screenTabs: screenTabsJa,
   requestTimeout: requestTimeoutJa,
+  appLauncher: appLauncherJa,
   gridRestore: gridRestoreJa,
   settingsControls: settingsControlsJa,
   ...filesTreeJa,

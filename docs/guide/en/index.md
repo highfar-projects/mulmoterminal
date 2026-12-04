@@ -8,9 +8,8 @@ description: A browser-terminal cockpit for running several AI coding agents in 
 
 # MulmoTerminal Guide (English)
 
-> **15.2.0 is out.** The agent can **retouch a photo** with you and **lay out an image from layers**
-> on the Canvas, `--office` opens MulmoTerminal as a single chat, and **Settings → Installed plugins**
-> adds gui-chat-protocol plugins shared with MulmoClaude. [Setup guide](v15.2.0.html)
+> **15.12.0 is out.** Opening an **Office** document goes back to its conversation, and your own
+> **cell order** comes back as it was after a restart. [Setup guide](v15.12.0.html)
 
 ## What is MulmoTerminal? {#what-is}
 

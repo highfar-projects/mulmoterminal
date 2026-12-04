@@ -1,5 +1,6 @@
 export const drawVectorJa = {
   preview: "描いた図（{width} x {height}）",
+  export: "書き出し",
   saveSvg: "SVG で保存",
   savePng: "PNG で保存",
   pngWidth: "PNG の幅（px）",
@@ -7,6 +8,8 @@ export const drawVectorJa = {
   send: "この状態をエージェントに送る",
   sent: "送りました",
   reset: "エージェントの版に戻す",
+  undo: "元に戻す",
+  redo: "やり直す",
   hint: "図形を押すと選べます。ドラッグで移動、角で拡大・縮小、丸いハンドルで回転します。",
   locked: "{name} はロックされています。",
   handles: {
@@ -39,6 +42,8 @@ export const drawVectorJa = {
     locked: "{name} をロック",
     up: "上へ",
     down: "下へ",
+    duplicate: "複製",
+    remove: "削除",
   },
   paint: {
     title: "塗りと輪郭",

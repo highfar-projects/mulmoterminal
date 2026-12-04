@@ -317,8 +317,10 @@ export const tipsZhTW: Messages["tips"] = {
   toolbar: {
     views: "檢視",
     switchView: "切換檢視",
-    gridTitle: "網格（多個終端機）",
-    gridLabel: "網格檢視",
+    gridTitle: "終端機（以網格排列）",
+    gridLabel: "終端機",
+    officeTitle: "Office（透過聊天製作文件）",
+    officeLabel: "Office",
     collections: "集合",
     collectionsOneChat: "集合 — 此處開啟了 1 個聊天",
     collectionsChats: "集合 — 此處開啟了 {count} 個聊天",
@@ -358,6 +360,7 @@ export const tipsZhTW: Messages["tips"] = {
     remoteConnected: "已連線遠端主機",
     remoteReconnecting: "正在重新連線遠端主機",
     load: "平均負載 {averages} — {cores} 核心（{ratio} 倍）",
+    serverLag: "最近 1 分鐘內伺服器回應最多延遲 {seconds} 秒，輸入和貼上會因此等待。這台機器上有東西拖住了伺服器。",
   },
   rateLimit: {
     noClaude: "無法顯示 Claude 用量 — 在 PATH 中找不到 `claude` 指令。",

@@ -1,5 +1,6 @@
 export const drawVectorZhTW = {
   preview: "繪製的圖（{width} x {height}）",
+  export: "匯出",
   saveSvg: "儲存為 SVG",
   savePng: "儲存為 PNG",
   pngWidth: "PNG 寬度（px）",
@@ -7,6 +8,8 @@ export const drawVectorZhTW = {
   send: "將目前狀態傳送給代理",
   sent: "已傳送",
   reset: "還原為代理的版本",
+  undo: "復原",
+  redo: "重做",
   hint: "按下物件即可選取；拖曳以移動，拖曳角以縮放，拖曳圓形控點以旋轉。",
   locked: "{name} 已鎖定。",
   handles: {
@@ -39,6 +42,8 @@ export const drawVectorZhTW = {
     locked: "鎖定 {name}",
     up: "上移",
     down: "下移",
+    duplicate: "複製",
+    remove: "刪除",
   },
   paint: {
     title: "填色與外框",

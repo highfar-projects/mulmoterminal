@@ -3,6 +3,8 @@ export const retouchPhotoZhTW = {
   loadFailed: "無法載入 {path}。",
   before: "顯示原圖",
   reset: "恢復為代理給出的值",
+  undo: "復原",
+  redo: "重做",
   send: "將這些值傳送給代理",
   sent: "已傳送",
   save: "儲存為 JPEG",
@@ -47,6 +49,11 @@ export const retouchPhotoZhTW = {
       blackAndWhite: "黑白",
       stark: "高反差黑白",
     },
+  },
+  tabs: {
+    label: "編輯工具",
+    adjust: "調整",
+    geometry: "裁切與旋轉",
   },
   groups: {
     light: "光線",

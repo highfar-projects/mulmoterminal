@@ -31,6 +31,7 @@ import DirAppearanceSection from "./settings/DirAppearanceSection.vue";
 import DirSettingsSection from "./settings/DirSettingsSection.vue";
 import DirOrderSection from "./settings/DirOrderSection.vue";
 import ReleaseNotesSection from "./settings/ReleaseNotesSection.vue";
+import FeatureListSection from "./settings/FeatureListSection.vue";
 import NotificationSoundsSection from "./settings/NotificationSoundsSection.vue";
 import VoiceInputSection from "./settings/VoiceInputSection.vue";
 import WebPushSection from "./settings/WebPushSection.vue";
@@ -389,7 +390,7 @@ useModalKeyboard({
             <McpServersSection :user-mcp-servers="userMcpServers" @update-user-mcp="emit('update-user-mcp', $event)" />
           </div>
           <div v-if="visitedTabs.has('plugins')" v-show="activeTab === 'plugins'" data-testid="settings-pane-plugins">
-            <InstalledPluginsSection />
+            <InstalledPluginsSection @launch-skill="askBeforeLaunch" />
           </div>
           <div v-if="visitedTabs.has('sounds')" v-show="activeTab === 'sounds'" data-testid="settings-pane-sounds">
             <NotificationSoundsSection
@@ -441,6 +442,9 @@ useModalKeyboard({
           </div>
           <div v-if="visitedTabs.has('help')" v-show="activeTab === 'help'" data-testid="settings-pane-help">
             <HelpSection @launch-help="startHelp" />
+          </div>
+          <div v-if="visitedTabs.has('featureList')" v-show="activeTab === 'featureList'" data-testid="settings-pane-featureList">
+            <FeatureListSection />
           </div>
           <div v-if="visitedTabs.has('releaseNotes')" v-show="activeTab === 'releaseNotes'" data-testid="settings-pane-releaseNotes">
             <ReleaseNotesSection />

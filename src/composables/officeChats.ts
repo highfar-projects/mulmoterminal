@@ -5,21 +5,24 @@
 // not hold the grid, so the grid hands its state here once (`bindOfficeGrid`) and the bar reads and
 // changes it through `useOfficeChats`.
 import { computed, onScopeDispose, ref, shallowRef, type ComputedRef, type Ref } from "vue";
-import { newOfficeChat, officeChats, officeHasRoom, openOfficeChat, type OfficeChat, type OfficeChatSource, type UidTaken } from "../components/officeCell";
+import { newOfficeChat, officeChats, officeHasRoom, openOfficeChat, type OfficeChat, type OfficeChatSource } from "../components/officeCell";
 import type { GridState } from "../components/gridTabs";
 import { readResumableList } from "./useDirLists";
 
 export interface Bound {
   state: Ref<GridState>;
   workspace: Ref<string | null>;
-  taken: UidTaken;
+  /** Close a cell the way the grid does: its session ended and its connection let go, then the
+   *  cell taken out. Taking the cell out of the state alone leaves its terminal attached, and the
+   *  conversation then reads as held and cannot be resumed. */
+  close: (uid: number) => void;
 }
 
 const bound = shallowRef<Bound | null>(null);
 
 /** Called by the grid, once, with the state the conversations live in. */
-export function bindOfficeGrid(state: Ref<GridState>, workspace: Ref<string | null>, taken: UidTaken): void {
-  const mine = { state, workspace, taken };
+export function bindOfficeGrid(state: Ref<GridState>, workspace: Ref<string | null>, close: (uid: number) => void): void {
+  const mine = { state, workspace, close };
   bound.value = mine;
   onScopeDispose(() => {
     if (bound.value === mine) bound.value = null;
@@ -67,13 +70,13 @@ export function useOfficeChats(): OfficeChats {
   function startNew(): void {
     const grid = bound.value;
     const dir = grid?.workspace.value;
-    if (grid && dir) grid.state.value = newOfficeChat(grid.state.value, dir, grid.taken);
+    if (grid && dir) grid.state.value = newOfficeChat(grid.state.value, dir);
   }
 
   function open(chat: OfficeChat): void {
     const grid = bound.value;
     const dir = grid?.workspace.value;
-    if (grid && dir) grid.state.value = openOfficeChat(grid.state.value, chat, dir, grid.taken);
+    if (grid && dir) grid.state.value = openOfficeChat(grid.state.value, chat, dir);
   }
 
   return { chats, status, hasRoom, load, startNew, open };

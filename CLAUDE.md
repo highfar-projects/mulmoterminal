@@ -327,7 +327,7 @@ so a slug naming nothing that ships is a type error rather than an agent that ca
 reports on how things are configured now. The writing skills are `mulmoterminal-dirs` (per-project
 colours, grid/launcher order, name, font size), `-theme` (custom global colour schemes), `-header`
 (buttons/chips), `-keys` (keymap, copy-on-select, Enter), `-model` (providers, custom agents, accounts), `-notify` (sounds,
-push). Plus `mulmoterminal-bug-report`, `mulmoterminal-decisions`, `mulmoterminal-data-analysis` (CSV to spreadsheet and charts) `mulmoterminal-video-edit` (cuts, subtitles and telops with ffmpeg) `mulmoterminal-html-plan` (a plan as an HTML page the user decides on, sent back as their next message) and `mulmoterminal-library` (promotes a Library conversation to a memory, rule, plan, issue or skill, or an instruction typed again and again to a rule or skill, or proposes how to tidy one project's memory, after the user approves) and `mulmoterminal-issue-to-merge` (takes an issue through questions, implementation, another session's review rounds via `requestReview`, and the merge) and `mulmoterminal-dispatch-issues` (hands several named issues to implementers that run in parallel through `startIssueSession`, and starts the next as each finishes) and `mulmoterminal-review` (what a reviewer in that loop follows by default: one complete round, every finding with its severity and every site, a verdict line naming the head) and `mulmoterminal-skill-eval` (drafts the test tasks a skill evaluation runs, saved under `~/.mulmoterminal/skill-evals/` after the user approves).
+push). Plus `mulmoterminal-bug-report`, `mulmoterminal-decisions`, `mulmoterminal-data-analysis` (CSV to spreadsheet and charts) `mulmoterminal-video-edit` (cuts, subtitles and telops with ffmpeg) `mulmoterminal-html-plan` (a plan as an HTML page the user decides on, sent back as their next message) and `mulmoterminal-library` (promotes a Library conversation to a memory, rule, plan, issue or skill, or an instruction typed again and again to a rule or skill, or proposes how to tidy one project's memory, after the user approves) and `mulmoterminal-issue-to-merge` (takes an issue through questions, implementation, another session's review rounds via `requestReview`, and the merge) and `mulmoterminal-dispatch-issues` (hands several named issues to implementers that run in parallel through `startIssueSession`, and starts the next as each finishes) and `mulmoterminal-review` (what a reviewer in that loop follows by default: one complete round, every finding with its severity and every site, a verdict line naming the head) and `mulmoterminal-skill-eval` (drafts the test tasks a skill evaluation runs, saved under `~/.mulmoterminal/skill-evals/` after the user approves) and `mulmoterminal-plugin-create` (asks what a plugin should do one question at a time, then scaffolds it from `create-mulmoclaude-plugin`, builds, installs and tries it in this workspace) and `mulmoterminal-app` (calls an app the user names, through `mulmoterminal app`, when the cell was not handed it as a tool).
 
 **A setting belongs to exactly one skill.** When you add or change a config key, update that
 skill — not the router, which must stay a table of contents. #1097 is the cautionary tale: it
@@ -436,6 +436,15 @@ release that leaves it behind makes every later one wrong. Add the release's use
 release removed, and move `as_of:` in the front matter to the new version, in both languages. Lines
 carry **no release versions**: the reader wants what it does, and the ChangeLog already says when.
 **Enforced**: a spec pins `as_of` to `package.json` and refuses a `(vX.Y.Z)` on the page.
+
+**Users read this page inside the app** — Settings → Help → Feature list renders the bundled file
+(#3809) — so it is how someone finds a feature they never stumbled on. Before tagging, check it:
+
+- every release's new user-visible feature has a line, and anything renamed in the UI is renamed here;
+- it reads right in the app: open that tab (Japanese and English) on the release build and skim it.
+  `test/docs/guide-pages-in-app.spec.ts` converts both pages, and every release guide, as the app
+  does and fails on Jekyll or Liquid syntax (`{: ...}`, `{{ }}`) or a relative link the conversion
+  would leave, but not on wording.
 
 ## Filing issues
 - Before filing a **bug / "broken" / "weird behaviour"** issue about MulmoTerminal, run the

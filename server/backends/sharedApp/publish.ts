@@ -33,7 +33,9 @@ import {
   APPS_COLLECTION,
   PUBLIC_CONFIG_DOC,
   appConfigPath,
+  appCountersPath,
   appSchemasPath,
+  initialCounters,
   projectPublish,
   type AuthoredApp,
   type PublishStamp,
@@ -57,6 +59,8 @@ import { forkWrites, planFork, type ForkPlan } from "./forkWrites.js";
 import { bannerWrites, readBanner, type Banner } from "./bannerWrites.js";
 import { PUBLIC_VIEW_DOC, declaredView, readAppViewFile, type ViewFile } from "./publicView.js";
 import { frozenKeyProblems } from "./exclusivity.js";
+import { indexBackfillWrites } from "./indexBackfillWrites.js";
+import { retirementProblems } from "./indexBackfill.js";
 import { scopedFieldProblems } from "./scopedFields.js";
 import { claimApp, reserveHeldSlug, type SlugRequest } from "./establish.js";
 import { publicFaceOf, type PublicFace } from "../../../common/sharedAppPublicFace.js";
@@ -100,7 +104,8 @@ interface PublishStepsInput {
   handle: SharedAppHandle;
   aid: string;
   stamp: PublishStamp;
-  face: ReturnType<typeof projectPublish>;
+  /** The projection, plus the seat counters it needs (`initialCounters`), each created only if absent. */
+  face: ReturnType<typeof projectPublish> & { counters: ReturnType<typeof initialCounters> };
   slug: string | undefined;
   form: PublicForm;
   view: ViewFile | null;
@@ -121,6 +126,12 @@ function publishSteps({ handle, aid, stamp, face, slug, form, view, pages, estab
       what: `the schema for '${cid}' (apps/${aid}/collections/${cid})`,
       run: () => handle.docs.set(appSchemasPath(aid), cid, doc),
     })),
+    // Before the app document that declares the ceiling: without a counter the rules refuse every
+    // create in a `capacity` collection. On a FIRST publish `claimApp` has already written that
+    // document — a counter's create rule reads the roster out of it — so for the length of these
+    // steps the collection takes nothing. That is the closed side on purpose: claiming it without
+    // the ceiling would take uncounted rows meanwhile, and keep taking them if the run stopped here.
+    ...counterWrites(handle, aid, face.counters),
     // The world-readable projection — WRITTEN when the declaration opens the app, DELETED when it
     // does not.
     //
@@ -197,6 +208,9 @@ function publishSteps({ handle, aid, stamp, face, slug, form, view, pages, estab
             run: () => handle.docs.set(APPS_COLLECTION, aid, face.public === undefined ? face.app : stillOpen(face.app, live)),
           },
         ]),
+    // The copies the rows already there are missing, written only once the app document pairs each
+    // copy with its source: the rules refuse a copy written alone before that.
+    ...indexBackfillWrites(handle, aid, face.app, live),
     // The URL name follows the app's own openness — `face.public` — and NOT the fact that a
     // publish happened.
     //
@@ -223,6 +237,18 @@ function publishSteps({ handle, aid, stamp, face, slug, form, view, pages, estab
           },
         ]),
   ];
+}
+
+/** The seat counter behind every `capacity` collection. CREATE, never set: a counter already there
+ *  is the count of seats taken, and resetting it would hand them all out again, so "already there"
+ *  is success. Unpublish leaves them for the same reason. */
+function counterWrites(handle: SharedAppHandle, aid: string, counters: ReturnType<typeof initialCounters>): WriteStep[] {
+  return counters.map(({ cid, doc }) => ({
+    what: `the seat counter for '${cid}' (apps/${aid}/counters/${cid}), created only if absent`,
+    run: async () => {
+      await handle.docs.create(appCountersPath(aid), cid, doc);
+    },
+  }));
 }
 
 /** Everything that must hold before anything is written: the declaration agrees with the schemas
@@ -277,7 +303,7 @@ async function pageGate(
   //
   // The collection half is the manifest's own, which is what this publish writes. It used to be
   // read back from what a deploy had staged, because that was what publish promoted.
-  const frozen = await frozenKeyProblems(authored, authored.collections ?? {}, live, handle);
+  const frozen = [...(await frozenKeyProblems(authored, authored.collections ?? {}, live, handle)), ...retirementProblems(live, authored)];
   if (frozen.length > 0) return { ok: false, problems: frozen };
   return { ok: true, view: view === null ? null : view.view };
 }
@@ -483,7 +509,7 @@ async function runPublish(root: string, opts: SharedAppOptions, ran: RunState): 
     handle,
     aid,
     stamp,
-    face: { ...face, app: withSlug },
+    face: { ...face, app: withSlug, counters: initialCounters(authored) },
     slug,
     form,
     view: page.view,

@@ -147,6 +147,7 @@ import {
 import { mountShortcutsRoutes } from "../backends/shortcuts.js";
 import { mountDecisionRoutes } from "./decision-routes.js";
 import { mountWhatsNewRoutes } from "../whatsNew/routes.js";
+import { mountFeatureListRoutes } from "../featureList/routes.js";
 import { mountHelpRoutes } from "../help/routes.js";
 import { mountRoomRoutes } from "./room-routes.js";
 import { mountSkillCatalogRoutes } from "./skill-catalog-routes.js";
@@ -179,6 +180,7 @@ import type { SessionActivityDeps } from "../session/activity/session-activity-d
 import { mountSpaFallback } from "../infra/http/spa-fallback.js";
 import { mountRateLimitRoutes, type RateLimitRouteDeps } from "../agents/rate-limit/rate-limit-routes.js";
 import { mountLoadRoute } from "./load-routes.js";
+import { startEventLoopLag } from "../infra/process/event-loop-lag.js";
 import { workspaceForRoute } from "./routeParams.js";
 import { reviewWorkspaces } from "./review-workspaces.js";
 import { git } from "../git/worktrees.js";
@@ -520,9 +522,7 @@ export function mountAppRoutes(app: Express, deps: AppRouteDeps): void {
   // project and what they chose, read back out of Claude's own transcripts. Writes nothing.
   mountDecisionRoutes(app);
 
-  // The dated release guides a user has not been shown since their last upgrade, recorded as
-  // seen as they are answered (POST /api/whats-new).
-  mountWhatsNewRoutes(app);
+  mountGuidePageRoutes(app);
 
   // The other MulmoTerminal servers this one forwards to over ssh tunnels (GET /api/remote-hosts).
   mountRemoteHostsRoutes(app, { configFile: APP_CONFIG_FILE, localVersion: () => getUpdateStatus().version });
@@ -599,6 +599,14 @@ const toolRouteDeps = (deps: AppRouteDeps): Parameters<typeof mountToolRoutes>[1
 
 // MulmoOffice's documents. Mounted BEFORE the plugin routes: the save watch only sees a pane's save
 // go by on its way to whichever of them takes it.
+// The guide pages the package ships, read in the app: the dated release guides a user has not been
+// shown since their last upgrade, recorded as seen as they are answered (POST /api/whats-new), and
+// the list of every feature for Settings' Help group (GET /api/feature-list).
+function mountGuidePageRoutes(app: Express): void {
+  mountWhatsNewRoutes(app);
+  mountFeatureListRoutes(app);
+}
+
 function mountOfficeRoutes(app: Express, deps: AppRouteDeps): void {
   const panes = {
     storeToolResult: deps.toolStores.storeToolResult,
@@ -749,7 +757,9 @@ function mountSessionFacingRoutes(app: Express, deps: AppRouteDeps): void {
   // The 5h / 7d rate-limit gauge (#387): where the probe reports and where the header reads.
   mountRateLimitRoutes(app, { ...deps.rateLimits, usageGauge: getUsageGauge });
 
-  // GET /api/load — this machine's load average, drawn beside those gauges (#1786).
+  // GET /api/load — this machine's load average, drawn beside those gauges (#1786), and how late
+  // the server's own loop has run (#3801).
+  startEventLoopLag();
   mountLoadRoute(app);
 
   // GET /api/cost — estimated $ cost (session + today/month roll-up) for a project's

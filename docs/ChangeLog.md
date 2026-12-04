@@ -8,6 +8,305 @@ This file records **what changed and why**. For **how to actually use** a new fe
 
 Entries here are folded into the next release's heading when it ships.
 
+## mulmoterminal@15.12.0 — 2026-12-04
+
+> **Setup guide:** [15.12.0 — Office goes back to a document's conversation, and the cell order survives a restart](https://receptron.github.io/mulmoterminal/guide/en/v15.12.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.12.0.html))
+
+### Office: a document's conversation closes by time or size
+
+- [#3844](https://github.com/receptron/mulmoterminal/pull/3844) — opening a MulmoOffice document goes back to the conversation about it that is still open: brought to the front when it is on screen, resumed in a cell of its own when it is not (before, a new empty conversation was started). A conversation is closed once nothing has been written in it for 12 hours, or once its transcript is larger than 2 MB, and never in the middle of a turn (`officeConversationClosed`, `OFFICE_CONVERSATION_IDLE_MS` and `OFFICE_CONVERSATION_MAX_BYTES` in `common/officeDocuments.ts`; the transcript's size stands in for the context's). Opening the document then starts a new conversation, which begins from the note the closed one left (#3792), and the closed one's cell is closed through the grid, so its session ends and it can be resumed from the list of chats. Decided when the document is opened, not by a timer. Only a Claude conversation that ran in the workspace is gone back to; one held by another window is not taken. `GET /api/office/documents/:id/conversations`.
+
+### Grid: a `statusChangedAt` order survives a restart (#3846)
+
+- [#3849](https://github.com/receptron/mulmoterminal/pull/3849) — `activity-state.json` kept only working and waiting sessions, so every idle cell came back from a restart with no time, counted as the oldest under a `statusChangedAt` key, and fell to the manual order; a `done` cell turns idle as soon as it is viewed, so most cells did. `buildActivitySnapshot` now also keeps an idle session whose change time is known, and hydration (which already restored the file's `at`) gives it back. `boundIdleActivity` keeps only the newest `IDLE_ACTIVITY_KEEP_MAX` idle entries after the merge, since a reap does not persist; working and waiting entries are never dropped. The ordering guide (en/ja) and the `mulmoterminal-dirs` skill say so. Reported in #3846.
+
+### Docs
+
+- [#3847](https://github.com/receptron/mulmoterminal/pull/3847) — the changelog entry for #3844.
+
+## mulmoterminal@15.11.0 — 2026-12-04
+
+> **Setup guide:** [15.11.0 — Open a photo or a video in its app, from the file tree](https://receptron.github.io/mulmoterminal/guide/en/v15.11.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.11.0.html))
+
+### Open a file in an app from the file tree (#3838, #3840, #3841)
+
+- [#3839](https://github.com/receptron/mulmoterminal/pull/3839) — a local plugin's `definition.js` may export `OPENS_FILES` (`common/opensFiles.ts`: lower-case extensions, the `pathArgument` the absolute path goes in, fixed `arguments`), a MulmoTerminal extension that `gui-chat-protocol` and MulmoClaude never read. The server checks it when it loads the plugin: the shape, values JSON can carry, every argument named by the tool, the path argument typed as a string, and every required argument supplied. A declaration that fails is logged and dropped, and the tool is still offered. The declaration travels on `/api/apps` and `/api/tools` summaries. The Files pane's row menu offers **Open in <app>** on a file the app declares, when a cell's Canvas is beside the pane and the root is on this machine. Picking it calls `/api/apps/call` for that cell and opens its Canvas only if the pane is still beside it. `retouchPhoto` declares JPEG, PNG, WebP, AVIF, GIF and BMP. The Apps list's call moved to `src/utils/callApp.ts`.
+- [#3843](https://github.com/receptron/mulmoterminal/pull/3843) — `editVideo` no longer requires `clips`. Omitted, they mean the whole video: the server stands in one clip `0 → MAX_TIME_S` and marks the card `wholeVideo`. The card replaces only that stand-in with the length its player reads, keeps it, and rewrites the stand-in in every undo step (`mapHistory` in the editor kit), so Undo never reaches it and text added while loading stays undoable. Back to the agent's version returns the measured clip. `editVideo` declares MP4, WebM and MOV.
+- [#3842](https://github.com/receptron/mulmoterminal/pull/3842) — the preview of a non-text file offers the same **Open in <app>** buttons beside **Open in OS**, built by the same `openWithAppActions` as the row menu. Both now refuse a path that is not absolute, such as an outside file opened as `~/…`, since the app runs on the server and does not expand `~`.
+
+### Shared apps: seats left in the preview (receptron/sharedapp#143)
+
+- [#3836](https://github.com/receptron/mulmoterminal/pull/3836) — `@receptron/sharedapp` `^0.53.0`. The author's preview and the headless run hand each page the `seats` left in its capacity collections, read from the collection counters with each preview read and re-read when the record stream reports a counter moving, as MulmoServer does for published pages.
+
+### CI and maintenance
+
+- [#3837](https://github.com/receptron/mulmoterminal/pull/3837) — on a docs-only pull request, the ubuntu test leg runs only the specs listed in `test/docs-reading-specs.txt`. A global setup file traces which docs files each spec reads, and fails an unlisted reader.
+- [#3834](https://github.com/receptron/mulmoterminal/pull/3834) — the Office start-card screenshot for the 15.10.0 setup guide, in both languages.
+- [#3833](https://github.com/receptron/mulmoterminal/pull/3833) — `src/composables/pluginRuntime.ts` leaves the `consistent-type-assertions` allowlist; it has used no assertion since gui-chat-protocol 2.x.
+
+## mulmoterminal@15.10.0 — 2026-12-03
+
+> **Setup guide:** [15.10.0 — Mulmo Apps, from making to sharing, and Office picks up where you left off](https://receptron.github.io/mulmoterminal/guide/en/v15.10.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.10.0.html))
+
+### Mulmo Apps: introduce, share, install by URL (#3820, #3822, #3829)
+
+- [#3821](https://github.com/receptron/mulmoterminal/pull/3821) — a guide page, `docs/guide/{en,ja}/mulmo-apps.md`, introduces Mulmo Apps (a tool plus a view; still "plugins" in commands and Settings), MulmoKit's three parts (`gui-chat-protocol`, `create-mulmoclaude-plugin`, `@mulmoclaude/core`), the bundled apps, and how to use, install, and make and share one, pointing to the existing plugin pages for detail. Glossary entry `#mulmo-app`; the installed-plugins and plugin-development pages move down one in the menu.
+- [#3823](https://github.com/receptron/mulmoterminal/pull/3823) — the bundled `mulmoterminal-plugin-create` skill's last step takes the plugin to other people: as a GitHub release (repository created with the visibility the user picks, lockfile committed, version tag, release workflow watched, exactly one `.tgz` checked, reinstalled from GitHub and verified through `/api/tools`, then the text to send), or on npm (the user runs `npm publish`, then it is checked). Every create, push, tag and publish step asks first. The plugin-development guide follows.
+- [#3830](https://github.com/receptron/mulmoterminal/pull/3830) — `@mulmoclaude/core` `^7.9.0`, whose `parseInstallSource` reads `https://github.com/<owner>/<repo>` (latest release) and `…/releases/tag/<tag>` as the `github:` source, so `plugin add` and Settings take the address a browser shows; other URLs are refused with the accepted shapes. The installed-plugins guide says so.
+
+### Office: a document conversation starts from the last one's note
+
+- [#3792](https://github.com/receptron/mulmoterminal/pull/3792) — opening a MulmoOffice document starts a new conversation; its chat now begins with a card holding the newest note another conversation left about the document before this one started (`chatStartNotes` in `common/officeDocuments.ts`, `OfficeChatStart.vue` in `ChatView`'s new `start` slot). An empty conversation begins below the session-start window instead of under it, and a reattached session whose tmux startup mark is gone counts as started, so that window no longer stays open after a host restart.
+
+### Less git on the server's main thread (#3801)
+
+- [#3825](https://github.com/receptron/mulmoterminal/pull/3825) — `concurrencyLimit(n)` (`server/infra/async/concurrency-limit.ts`) caps how many git-status git processes run at once; the wait counts toward the read's duration, so queued reads on a machine that is behind are reused as slow reads.
+- [#3826](https://github.com/receptron/mulmoterminal/pull/3826) — `useGitStatus(cwd, hidden)` sends nothing while the cell's header draws no git chip (a thumbnail in the roster or filmstrip, or a hidden launcher/command header); a refresh asked for meanwhile is sent once it shows again.
+- [#3827](https://github.com/receptron/mulmoterminal/pull/3827) — git, `gh` and `glab` are started on a worker thread (`runToolOffLoop`, `server/git/run-tool-worker.ts`), enabled at server start, so process creation no longer blocks the thread that relays keystrokes. `gitRemote.ts` reads `origin` through `git()`, compared with the old reader over generated directories.
+
+### Shared apps: paging in the preview (receptron/sharedapp#142)
+
+- [#3828](https://github.com/receptron/mulmoterminal/pull/3828) — `@receptron/sharedapp` `^0.52.0`; the author's preview answers `view.page` through `POST /api/shared-app/preview/page`, giving the next slice of the order a capped index's newest window was cut from, as MulmoServer does on published pages.
+
+## mulmoterminal@15.9.0 — 2026-12-03
+
+> **Setup guide:** [15.9.0 — Every feature, listed in Help, and how late the server runs](https://receptron.github.io/mulmoterminal/guide/en/v15.9.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.9.0.html))
+
+### The feature list in Settings > Help (#3809)
+
+- [#3811](https://github.com/receptron/mulmoterminal/pull/3811) — a Feature list tab in Settings' Help group renders the bundled `docs/guide/{en,ja}/feature-list.md` in the UI language (Japanese for ja, English otherwise, with a note) through `GET /api/feature-list`, with the version it is current as of. The conversion shares the release guides' (`toGuidePage` / `frontMatterValue`). The release checklist in CLAUDE.md now checks the list as users see it there, and a spec converts the real pages.
+
+### Release notes stop printing the guide site's markup (#3817)
+
+- [#3818](https://github.com/receptron/mulmoterminal/pull/3818) — `server/whatsNew/siteSyntax.ts` drops kramdown attribute lines (`{: .no_toc }`, `{: .note }`, `{:toc}`, …) and the `- TOC` item, and fills `{{ site.baseurl }}` (empty: the site is served at its domain root), in the shared `toGuidePage`, so the What's new window and Settings' release notes get it as the feature list did. The broken link in 4.9.0's notes works. `test/docs/guide-pages-in-app.spec.ts` converts every release guide.
+- [#3819](https://github.com/receptron/mulmoterminal/pull/3819) — a fenced code block closes only on a bare run (spaces or tabs after it), and a backtick opener whose info string holds a backtick is not a fence (CommonMark), so marker lines inside a fenced example are kept.
+
+### Server lag in the header (#3801)
+
+- [#3814](https://github.com/receptron/mulmoterminal/pull/3814) — `perf_hooks.monitorEventLoopDelay` sampled every 10 s keeps each period's longest stall for a minute; `GET /api/load` carries `lagMs`, and `ServerLagGauge.vue` shows `lag 1.2s` from 0.5 s (amber) and red from 2 s, on every platform. Stalls of 250 ms or more are logged. The rules are pure (`common/serverLag.ts`).
+- [#3808](https://github.com/receptron/mulmoterminal/pull/3808) — a git-status read starts one `git status --porcelain=v2 --branch` instead of four or five processes (`server/git/status-v2.ts`), falling back to the long way when it fails; compared with the long way over seeded real repositories and states built on purpose.
+- [#3815](https://github.com/receptron/mulmoterminal/pull/3815) — the FAQ (en, ja) explains that a MulmoTerminal started from Task Scheduler runs below normal priority, inherited by every agent, and gives the PowerShell to set the task to normal.
+
+### Shared apps: index copies (receptron/sharedapp#78)
+
+- [#3807](https://github.com/receptron/mulmoterminal/pull/3807) — every write path (submissions, intents, the author's preview and its undo, the roster's own edits) writes the index copy beside a write into a collection that declares `index`, in the same commit, as MulmoServer's rules require. `@receptron/sharedapp` `^0.50.0`.
+- [#3810](https://github.com/receptron/mulmoterminal/pull/3810) — publish brings every declared index up to date right after the app document: missing or stale copies are written and orphans deleted (`indexBackfill.ts`).
+- [#3816](https://github.com/receptron/mulmoterminal/pull/3816) — `@receptron/sharedapp` `^0.51.0`: an index whose copy schema requires a field the copy never carries is refused before anything is written.
+
+### Dependencies
+
+- [#3813](https://github.com/receptron/mulmoterminal/pull/3813) — resolution `**/engine.io-client/ws` `^8.23.1` for the high-severity ws advisory on the socket.io-client path the remote relay uses; dompurify, postcss and source-map-js deduplicated.
+
+## mulmoterminal@15.8.0 — 2026-12-03
+
+> **Setup guide:** [15.8.0 — Go back to a document's earlier version, and the apps in your theme](https://receptron.github.io/mulmoterminal/guide/en/v15.8.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.8.0.html))
+
+### MulmoOffice: a document's versions, and going back to one (#3697)
+
+- [#3800](https://github.com/receptron/mulmoterminal/pull/3800) — each row of Documents gets a Versions list (number, when, by you or the agent, newest first) with Restore on every version but the current one. Restore writes the version back to the file as a new version of the user's (`recordRestored` never folds it into the user's change before it), after recording what the file held, so nothing is lost; the agent is told with the next message. A file that cannot be kept as a version, or that changes while the restore runs, is not written over. `GET /api/office/documents/:id/versions`, `POST /api/office/documents/:id/versions/:n/restore`.
+
+### The @mulmoclaude apps follow the theme
+
+- [#3805](https://github.com/receptron/mulmoterminal/pull/3805) — Markdown, HTML, form, MulmoScript and collection views draw with the host's theme variables from `@mulmoclaude/markdown-plugin`, `html-plugin`, `mulmoscript-plugin` 7.1.0, `form-plugin` 2.3.0 and `collection-plugin` 7.3.0 (receptron/mulmoclaude#3751), so PluginFrame stops painting a light surface under them, in the Canvas, the Collections screen and the Collections pane. The chat picker inside the collection views takes the same theme classes; `@mulmoclaude/core` is at 7.8.1.
+
+### Shared apps: a collection's capacity
+
+- [#3803](https://github.com/receptron/mulmoterminal/pull/3803) — every create into a collection that declares `capacity` steps its counter in the same transaction (`countedCreate.ts`), refusing `capacity-full` past the ceiling, as the deployed rules require (receptron/sharedapp#82). Publish creates each counter only if absent; unpublish leaves them; the author's preview does not write into a counted collection.
+
+### Docs
+
+- [#3804](https://github.com/receptron/mulmoterminal/pull/3804) — the README calls the Canvas tools Mulmo Apps and explains MulmoKit and the two hosts; the translated READMEs follow.
+
+## mulmoterminal@15.7.0 — 2026-12-03
+
+> **Setup guide:** [15.7.0 — Undo in every editor, and Muse joins in](https://receptron.github.io/mulmoterminal/guide/en/v15.7.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.7.0.html))
+
+### Undo and redo in every editor
+
+- [#3781](https://github.com/receptron/mulmoterminal/pull/3781) — `plugins/editorKit/editHistory.ts` (pure: past / present / future, at most `EDIT_HISTORY_LIMIT` steps, nothing recorded for an unchanged state) and `historyKeys.ts` (Cmd/Ctrl+Z undoes, Shift with it or Ctrl+Y redoes, a press in a field is left to the field). drawVector records each save as one step, so a drag is one step and going back to the agent's version can be undone.
+- [#3782](https://github.com/receptron/mulmoterminal/pull/3782) — the wiring moves into `editorKit/useEditHistory.ts`; retouchPhoto gets undo and redo, restoring its adjustments, geometry, filter and masks together.
+- [#3783](https://github.com/receptron/mulmoterminal/pull/3783) — composeLayers, animateVector and editVideo, so every editor on the kit can undo and redo.
+
+### Delete and duplicate in drawVector
+
+- [#3784](https://github.com/receptron/mulmoterminal/pull/3784) — Duplicate (one object) and Delete (any selection) beside Move up / Move down; on the card, Delete / Backspace removes and Cmd/Ctrl+D duplicates. A locked object is not removed; a copy is placed just above the original with its names numbered apart.
+
+### Muse: the last turn, asking, review and the conversation view (#3375)
+
+- [#3791](https://github.com/receptron/mulmoterminal/pull/3791) — `sessionLastTurn` reads a muse session's `session.jsonl` (record shape measured on muse 1.4.25), so Bring that turn here, Exchange and Round table carry a muse cell's last exchange. The log is found through muse's index, scoped by `workspace_root`.
+- [#3795](https://github.com/receptron/mulmoterminal/pull/3795) — a muse session can be asked and waited on (`waitForSessionReply`), and `review.reviewer` accepts `muse`.
+- [#3797](https://github.com/receptron/mulmoterminal/pull/3797) — the phone's conversation page and the Conversation pane read a muse session (`transcript-view-muse.ts`). Every hosted agent now has a reader, and `UNREAD_SOURCES` is empty.
+- [#3798](https://github.com/receptron/mulmoterminal/pull/3798) — a muse event with no `tool_calls` listed has no calls, as for the other agents.
+
+### MulmoOffice and the chat view
+
+- [#3794](https://github.com/receptron/mulmoterminal/pull/3794) — a document can be taken off the Documents list: a bin button on each row asks first; the file stays in the workspace and its saved versions are deleted (`DELETE /api/office/documents/:id`, #3697).
+- [#3785](https://github.com/receptron/mulmoterminal/pull/3785) — the chat view fetches the turns above its newest page when you scroll near the top, as the Conversation pane does, and keeps them while it re-reads the newest page.
+
+### Cards that follow the appearance
+
+- [#3779](https://github.com/receptron/mulmoterminal/pull/3779) — `@gui-chat-plugin/spreadsheet` 5.3.0: the card follows the light / dark appearance (`followsAppearance`).
+- [#3788](https://github.com/receptron/mulmoterminal/pull/3788) — `@gui-chat-plugin/shapescript` 8.3.0 and `@gui-chat-plugin/brep` 0.2.0, both following the appearance.
+
+### Fixes
+
+- [#3777](https://github.com/receptron/mulmoterminal/pull/3777) — a new width for a cell waits while its agent is in a turn and is applied when the turn ends (`server/session/pty/held-width.ts`), so an enlarge, a restore or a window resize mid-reply no longer adds a copy of Claude's screen to the tmux history. Closes #2943.
+- [#3775](https://github.com/receptron/mulmoterminal/pull/3775) — a MulmoOffice delivery prepared before a document moved does not count as telling the conversation about the new file (#3697).
+
+### Refactoring and dependencies
+
+- [#3786](https://github.com/receptron/mulmoterminal/pull/3786), [#3789](https://github.com/receptron/mulmoterminal/pull/3789), [#3796](https://github.com/receptron/mulmoterminal/pull/3796) — the duplicate-code alerts are cleared by sharing the code: pure helpers and route prologues (#3778), the editor plugins' view props, frame scheduler and pointer drags (#3787), and the command and launcher cells' shell wiring (#3793).
+- [#3790](https://github.com/receptron/mulmoterminal/pull/3790) — dependency updates.
+
+## mulmoterminal@15.6.0 — 2026-12-02
+
+> **Setup guide:** [15.6.0 — Every editor is a dark editor](https://receptron.github.io/mulmoterminal/guide/en/v15.6.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.6.0.html))
+
+### The other four editors drawn with the editor kit (#3756 step 2, #3763)
+
+Each card gets the kit's toolbar (the document's name; its modes and actions as icon buttons with their words in a visually hidden span and `title`; one primary action), the picture on the dark stage, the controls in the side panel (beside the picture from 760px), and `followsAppearance`. Every control, event and existing `data-testid` is kept.
+
+- [#3765](https://github.com/receptron/mulmoterminal/pull/3765) — drawVector: select / edit points / pen and the point actions as tools, Save as PNG as the primary action; the object tree, align bar, paint controls and an Export section (Save as SVG, PNG width) in the panel.
+- [#3767](https://github.com/receptron/mulmoterminal/pull/3767) — composeLayers: Save as PNG as the primary action; image failures, the layer list, the selected layer's properties and an Export section (Save as JPEG, 2x size) in the panel.
+- [#3771](https://github.com/receptron/mulmoterminal/pull/3771) — animateVector: Save as animated SVG as the primary action; keyframe controls and an Export section (this frame as SVG, video) in the panel; the transport and the timeline run the card's full width under them.
+- [#3772](https://github.com/receptron/mulmoterminal/pull/3772) — editVideo: the file name (full path as the tooltip), split / move earlier / move later / delete and Send as tools, no primary action (it saves no file); the transport and timeline directly under the video, the clip list and text editor in the panel. Its stage is not sticky, so it cannot scroll over the transport.
+
+### Fixes
+
+- [#3766](https://github.com/receptron/mulmoterminal/pull/3766) — Undo of a deleted memory checks the trashed file's text as well as its device and inode, so on Linux a new file that was given the same inode is no longer put back under the memory's name (closes #3764).
+
+### Tests, CI and dependencies
+
+- [#3769](https://github.com/receptron/mulmoterminal/pull/3769) — a generated test pins that placing, closing and re-reading the grid never leaves a cell at or past `nextUid`.
+- [#3770](https://github.com/receptron/mulmoterminal/pull/3770) — macOS tests run only on the daily schedule and on dispatch; pull requests and pushes test on ubuntu (and Windows on PRs) (#3768).
+- [#3761](https://github.com/receptron/mulmoterminal/pull/3761), [#3774](https://github.com/receptron/mulmoterminal/pull/3774) — dependency updates.
+
+## mulmoterminal@15.5.0 — 2026-12-02
+
+> **Setup guide:** [15.5.0 — A dark editor for retouching photos](https://receptron.github.io/mulmoterminal/guide/en/v15.5.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.5.0.html))
+
+### A shared dark editor kit, and retouchPhoto drawn with it (#3756)
+
+- [#3757](https://github.com/receptron/mulmoterminal/pull/3757) — step 1 of 2. `plugins/editorKit/kit.css` is the editors' shared look (a toolbar of icon buttons with one primary action, a stage for the picture, a side panel with tabs, foldable sections and slider rows), coloured from the app's theme variables inherited into the plugin's shadow root, with the default theme as fallback; a container query puts the panel beside the picture from 760px. `rangeFill.ts` (pure) colours a slider's track from its resting value to its current one; `tabKeys.ts` gives the tabs Left / Right / Home / End. retouchPhoto uses it: the file name in the toolbar (full path as the tooltip), Auto / Show masks / Before / Back to the agent's values / Send as icon buttons (their words kept in a visually hidden span and `title`), Save as the primary action, the photo on a dark stage, and the controls in four tabs (Adjust, Filters, Crop & rotate, Masks), all kept mounted. `followsAppearance` is set. Every control, value, event and `data-testid` is unchanged. The other editors follow in step 2.
+
+### A cell's terminal is filed under the cell's own id (#3672)
+
+- [#3753](https://github.com/receptron/mulmoterminal/pull/3753) — stage 1: `Cell.id` (a UUID made once by `insertCellAfter` or the entry cell, kept by `parseGridState`, made by `migrateLegacy`, dropped from the server copy's offered layout so a placed cell gets a new one); `NewCell` is a cell before the grid places it; `src/components/cellIds.ts` (pure) keeps a stored id that is a UUID no earlier cell holds.
+- [#3755](https://github.com/receptron/mulmoterminal/pull/3755) — stage 2: a connection is filed under `cell-<id>` instead of `cell-<uid>`, the position `parseGridState` renumbers on every read. `src/components/cellSlotKey.ts` (pure) maps between a cell's number and its key over the grid's cells; `TerminalCell` / `LauncherCell` take a `cellId`; every other `cell-<uid>` builder (grid, close, placement, mark-unread, office, palette, jumps, header cell actions) asks the grid. Labels that show a cell's number read it through a registered lookup (`cellSlotNumbers.ts`).
+- [#3759](https://github.com/receptron/mulmoterminal/pull/3759) — stage 3: `freeCellNumbers` and the `taken` argument of the office placements are removed; after stage 2 they were only ever asked about `nextUid`, which no cell holds. `test/src/components/gridNextUid.spec.ts` pins, over generated operations, that every cell's number is below `nextUid`. The slot terminate on close and the session-mismatch reconnect in `attach` are kept (each still has a job) with their comments corrected.
+- [#3754](https://github.com/receptron/mulmoterminal/pull/3754) — `TerminalGridApps.spec.ts`'s fixture gets the id `Cell` now requires (it merged alongside #3753).
+
+### CI
+
+- [#3760](https://github.com/receptron/mulmoterminal/pull/3760) — pull-request CI no longer waits on the org's macOS runner cap for what it does not need: a push to `main` runs the tests on ubuntu only, `package-smoke` runs on ubuntu and Windows (macOS daily and on dispatch), and the concurrency group includes the event so a pending push cannot displace the daily run. Pull requests still test on ubuntu and macOS. Closes #3758.
+
+## mulmoterminal@15.4.0 — 2026-12-02
+
+> **Setup guide:** [15.4.0 — Open any app by name, from any cell](https://receptron.github.io/mulmoterminal/guide/en/v15.4.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.4.0.html))
+
+### Open any app by name, from any cell (#3741)
+
+A cell is handed only the tool groups its folder switched on. An app (a GUI tool, installed plugins included) the user names can now be opened for any cell anyway, through one route that runs the same broker an agent's MCP call does, so the session's restriction (#3033) still holds and the card reaches the Canvas the same way.
+
+- [#3742](https://github.com/receptron/mulmoterminal/pull/3742) — part 1: `POST /api/apps/call { sessionId, toolName, arguments }` connects an in-memory MCP client to the session's GUI MCP server (all groups, the session's `restrictedTo`) and calls the tool; it learns nothing about the session's groups. Refused before dispatch: a name no tool has (404), a tool in no group (it starts or drives other sessions) and the tools in `NEVER_AUTO_APPROVED_TOOLS`, which keep their permission prompt (403). New CLI `mulmoterminal app list` / `mulmoterminal app <tool> ['<json>' | -] [--session <id>] [--port <n>]`: the session from `MULMOTERMINAL_SESSION_ID`, the port from `--port`, `MULMOTERMINAL_PORT`, `PORT` (1..65535, refused otherwise); exit 2 on bad arguments, 1 on a refusal or a server failure; a 120 s time-out says the app may still finish. Verified live: an explicit call for a grid cell with no Canvas open enlarges it and opens its Canvas.
+- [#3749](https://github.com/receptron/mulmoterminal/pull/3749) — part 2: the bundled skill `mulmoterminal-app` tells an agent to call an app only when the user names it (a generic request is suggested and confirmed), to prefer the tool when it already has it, and to go `list` → `describe` → one call with the JSON on standard input, stopping on a refusal. New `mulmoterminal app describe <tool>` and `GET /api/apps/:toolName` (`{ name, description, group, parameters }`, refused as a call would be); `mulmoterminal app call <tool>` for an app named `list`, `describe` or `call`. The skill's fallback is `npx -y "mulmoterminal@>=15.4.0" app`, pinned by a spec. `startAgentPty` now gives every agent cell `MULMOTERMINAL_SESSION_ID` under the spawner's own environment, so Copilot and Muse cells can run the command; Muse's plugin bridge still resolves its session through `/api/mcp-resolve`.
+- [#3750](https://github.com/receptron/mulmoterminal/pull/3750) — part 3: an **Apps** button in the Canvas header (`AppLauncher.vue`). `GET /api/apps?sessionId=` lists the grouped apps a call accepts, cut to the session's restriction (not `/api/tools?sessionId=`, which narrows to the folder's learned groups). Choosing one builds a form from its JSON Schema (`src/utils/appForm.ts`): text, number, integer, boolean and enum controls, JSON for the rest, a **Choose…** file dialog for a string named `...path`; a required object with nothing required inside it is sent as `{}` when left empty. A refusal is shown in the form. Late answers are dropped by a generation token. The refusal rule moved to `common/appCallRefusal.ts` so the page and the server share it. Not on a remote cell. Text in five locales.
+- [#3752](https://github.com/receptron/mulmoterminal/pull/3752) — part 4: the `apps-open` keymap and cell action, listed by the command palette as **Apps on the Canvas**: the grid opens the cell's Canvas and then raises a one-shot request the Canvas takes (`canvasAppsRequest.ts`), only when that request put the Canvas on that cell. Found by driving the page: the button was hidden in a cell whose agent has no drawing tools, and such a Canvas then hid the card; it is now offered there, and the Canvas emits `appOpened` so the grid re-asks the store (`adoptStoredCard`).
+
+### Canvas
+
+- [#3739](https://github.com/receptron/mulmoterminal/pull/3739) — a card taller than the pane opens at its top (less the pane's padding, clamped to the end) instead of its last lines; a shorter one still ends the pane. The follow gate (`src/utils/canvasFollow.ts`) is now `landed` / `reading` / `away`: a new card is followed unless `away`, a resize re-pins only `landed`. Closes #3718.
+- [#3744](https://github.com/receptron/mulmoterminal/pull/3744) — the generate-image card's Tailwind layer imports `tailwindcss` with `source(none)`, so it scans only the plugin dists it names instead of the whole app; a spec requires it of every stylesheet that names an `@source`. Closes #3641.
+
+### Terminal
+
+- [#3751](https://github.com/receptron/mulmoterminal/pull/3751) — a new terminal width reaches the pty only once it stops changing (a trailing 150 ms settle, `ptyWidthSettle.ts`), so dragging the window no longer adds a copy of a Claude cell's screen to the tmux history per intermediate width (anthropics/claude-code#46834). A height-only change and a same-size re-send still go at once; a height change during a pending width goes at the width the pty has.
+
+### MulmoOffice (#3697)
+
+- [#3745](https://github.com/receptron/mulmoterminal/pull/3745) — a document's version copies (`versions/<n><ext>`) are found and pruned by number, not rebuilt from the current extension, so a revision presented under another extension no longer hides and then prunes the earlier copies (`server/office/versionCopies.ts`).
+- [#3746](https://github.com/receptron/mulmoterminal/pull/3746) — opening a document rechecks the workspace after every await before the open request, including `newConversation`, and answers `failed` when it moved.
+- [#3747](https://github.com/receptron/mulmoterminal/pull/3747) — the office intro and the documents' context carry a per-session generation, so an answer that goes out after `/clear` or `/resume` does not mark the new conversation as told.
+- [#3748](https://github.com/receptron/mulmoterminal/pull/3748) — a change found when a turn ends is credited by `turnEndAuthor` to the one other conversation still in a turn on that document (or to no session when several are), not to the conversation that stopped.
+
+### Wiki, Library and transcripts
+
+- [#3740](https://github.com/receptron/mulmoterminal/pull/3740) — wiki tables share the Markdown prose table rules (borders, padding, header row), the wiki overlay uses the sans font, and wiki table cells get a `min-width: 6em` floor so Japanese first-column labels do not wrap. Closes #3665.
+- [#3743](https://github.com/receptron/mulmoterminal/pull/3743) — the JSONL range reader keeps an unfinished line as pieces and joins it once, instead of `Buffer.concat` per chunk (quadratic in the line's length); the splitter is the pure `server/infra/fs/line-splitter.ts`. Closes #3339.
+
+### Maintenance
+
+- [#3738](https://github.com/receptron/mulmoterminal/pull/3738) — dependency update.
+- [#3737](https://github.com/receptron/mulmoterminal/pull/3737) — the features guide's office row describes MulmoOffice as shipped in 15.3.0.
+
+## mulmoterminal@15.3.0 — 2026-12-02
+
+> **Setup guide:** [15.3.0 — Draw, animate and edit video on the Canvas, MulmoOffice, plugins without a restart](https://receptron.github.io/mulmoterminal/guide/en/v15.3.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.3.0.html))
+
+### `drawVector`: a vector drawing on the Canvas (#3676)
+
+A new GUI tool, shipped as an in-tree local plugin (`plugins/drawVector/`), for drawings made of named vector objects (an icon, a logo, a simple illustration, a diagram). It is in the `render` group and in `AUTO_ALLOWED_TOOLS` (it reads no file and writes only the user's download), one card per `title`, with card text in five locales.
+
+- [#3701](https://github.com/receptron/mulmoterminal/pull/3701) — part 1: the document (a view box, a background, objects bottom first; paths with curve handles, open or closed, rectangles with a corner radius, ellipses, lines, polygons and stars, text, and groups nested up to 8 deep; each with fill, outline (width, colour, dashes, caps, joins), opacity, visibility, lock, and a place / turn / scale about its point; names unique across the whole tree, so the agent addresses any object by name). One rendering (`svg.ts`): the card shows the SVG string as an `<img>` (nothing in a drawing can run in the page; text is escaped), **Save as SVG** saves the same bytes, **Save as PNG** draws it at a width the user picks within the canvas limits. On the card: press to select and move, a corner scales about the object's point (Shift keeps proportions), the round handle turns it (Shift snaps to 15 degrees), arrow keys on a focused handle; edits in `viewState`, **Send this to the agent** / **Back to the agent's version** as in `composeLayers`. Text bounds are estimated (they only size the selection box).
+- [#3704](https://github.com/receptron/mulmoterminal/pull/3704) — fixes from the review of part 1: the rotate handle now turns by the pointer's swing round the object's point since the press (a press alone turned text starting at its point by about 48 degrees); a group's hidden children no longer count in its box, so an all-hidden group cannot be picked; path points dropped past `MAX_POINTS` or unreadable are named in the result; the schema lists every field an object takes.
+- [#3707](https://github.com/receptron/mulmoterminal/pull/3707) — part 2: **Select** / **Edit points** / **Pen** modes. Edit points shows a path's anchors and curve handles: drag an anchor (its handles follow) or a handle (the opposite stays in line at its own length; Alt moves it alone), arrow keys nudge (Shift for 10), Delete or Backspace or **Delete point** removes one, **Close path** / **Open path** (a closed shape left with fewer than three points opens). The **Pen** starts a new path (named `path`, numbered if taken) or adds to the selected open path's end: a press adds a point, a drag pulls out its curve, a press on the first point closes it; Enter, Escape or **Done** ends it. The pointer is taken back through the path's transform, so a moved, turned or scaled path is edited where it is shown.
+- [#3711](https://github.com/receptron/mulmoterminal/pull/3711) — part 3: **Objects** lists the drawing top first with groups opened out — pick any object, including one inside a group (Shift adds to the selection), show or hide, lock, **Move up** / **Move down** in its own stack. **Fill and outline** edits the selected object's name, opacity, fill or none, outline colour or none, width, dashes, line ends and corners (a group gets only name and opacity; a line or open path is not offered a fill). **Align**: with two or more top-level objects selected (Shift-press on the drawing or Shift-pick in the list) align left / centre / right / top / middle / bottom to the box around them all; with three or more, space centres evenly across or up and down. A name already taken numbers only the renamed object. Closes #3676.
+
+### `animateVector`: keyframe animation of a vector drawing (#3715)
+
+- [#3717](https://github.com/receptron/mulmoterminal/pull/3717) — part 1: a new local-plugin GUI tool. The document is `drawVector`'s drawing, flat, plus a length in seconds, a loop flag and, per object name, a track of keyframes setting any of x, y, rotation, scaleX, scaleY and opacity, each with an easing to the next (linear, ease in, ease out, ease in-out, hold). A property moves only between the keyframes that set it and holds before the first and after the last; one no keyframe sets keeps the object's own value; rotation is not wrapped. The card plays the frame at the play head, with pause / play, a time slider, **Loop**, **Save as animated SVG** (SMIL, sampled from the same interpolation, a hold drawn as a step; a viewer without SMIL shows the first frame) and **Save this frame as SVG**. `drawVector`'s `svg.ts` gains shared pieces with unchanged output. The tool definition refers to `drawVector` for the objects instead of repeating their schema.
+- [#3722](https://github.com/receptron/mulmoterminal/pull/3722) — part 2: a **Timeline** with a row per object and its keyframes as marks: press or drag along the ruler to scrub; drag a keyframe, or arrow keys on it (0.1 s, Shift 1 s), to retime it (snapped to a hundredth of a second; landing on another keyframe's time replaces it). **Add keyframe** at the play head holds the values at that moment, so the motion does not change until it is moved (an untracked object starts a track with its own placement); the picked keyframe's time (applied when the field is left), its easing, and **Delete keyframe**. Edits in `viewState`; **Send this to the agent** / **Back to the agent's version**.
+- [#3726](https://github.com/receptron/mulmoterminal/pull/3726) — part 3: **Save as video (WebM)**. Every frame is drawn from the same interpolation (nothing is captured from the playing card) and recorded with `MediaRecorder` in real time, 30 fps, at most 1920 px on the longer side with both sides even, transparent areas white; `vp9`, then `vp8`, then plain `video/webm`. The button shows the share done; a browser that cannot record WebM, or a failed recording, gets a message; leaving the card aborts the recording. Closes #3715.
+
+### `editVideo`: a video edit shown before it is rendered (#3716)
+
+- [#3724](https://github.com/receptron/mulmoterminal/pull/3724) — part 1: a new local-plugin GUI tool, one card per `videoPath` (an absolute MP4 / WebM / MOV path), in `render` and auto-allowed. The document is the source path, clips (`start`, `end`, `speed`, in source seconds and play order) and timed texts (`text`, `start`, `end`, `position` top / middle / bottom, on the edited timeline); out-of-range values are clamped and an unusable clip or text is dropped and named. The card plays the edit from the original file through the one-file grant: it seeks to each clip's start, sets its speed, and draws the text over the video at its times; play / pause, a slider over the edited timeline, and lists of clips and texts (a row plays from there). The card writes nothing. The `mulmoterminal-video-edit` skill gains "Show the plan before you render" (render only once the user agrees, and how to render a plan with ffmpeg and an ASS file).
+- [#3727](https://github.com/receptron/mulmoterminal/pull/3727) — part 2: a timeline with a bar per clip: drag a bar's ends (or arrow keys, 0.1 s / Shift 1 s) to trim, **Split at the play head**, **Move earlier** / **Move later** (arrow keys on a bar too), **Delete clip** (never the last). The player shows the frame at the edge being dragged; any clip edit pauses it. Edits in `viewState`; **Send this edit to the agent** hands back the whole edit as JSON ending "Render exactly this."; **Back to the agent's version**. Also fixed: a text cut to 500 characters on a space no longer makes the card draw nothing.
+- [#3730](https://github.com/receptron/mulmoterminal/pull/3730) — part 3: the text list becomes an editor: words, start and end (applied when the field is left), position, move to start at the play head keeping its length, play from it, delete; **Add text at** the play head (three seconds long, or to the edit's end). A text change does not pause the player. A text left past the edit's end by a clip trim or delete is kept and marked as not seen rather than dropped. The skill and tool prompt say text can be edited on the card and is in the hand-back. Closes #3716.
+
+### `composeLayers`: blend modes and per-layer tone (#3675, part 3)
+
+- [#3696](https://github.com/receptron/mulmoterminal/pull/3696) — every layer takes a `blend`, one of the 2D canvas's sixteen modes (multiply, screen, overlay, soft light, …), set per layer as `globalCompositeOperation` so the preview and the export blend alike; **Properties** gets a **Blend** menu. A photo layer takes `adjustments`, the light and colour keys `retouchPhoto`'s masks take (read by the same function), with **Adjustments** sliders in `retouchPhoto`'s words and a **Reset**; the card tones a reduced copy, the export the full photo, and toned copies are cached. Both fields are written only when used, so earlier documents still pass. Also fixed: a photo layer not at the origin was drawn out of place (its x and y were added twice). Closes #3675.
+
+### Canvas cards: fixes
+
+- [#3713](https://github.com/receptron/mulmoterminal/pull/3713) — the `retouchPhoto` card no longer scrolls the photo out of view: the preview sticks to the top of the pane (45vh, was 60vh) while the controls scroll under it, and Light, Colour, Detail, Effects and Orientation fold under their headings (Light and Colour start open). `PluginFrame` clips with `overflow: clip` instead of `hidden`, which had made the card's mount a scroll container that a sticky element stuck to. Closes #3712.
+- [#3728](https://github.com/receptron/mulmoterminal/pull/3728) — a drag whose pointer capture is lost without a `pointerup` or `pointercancel` now ends and keeps what was dragged, on every graphics card (`animateVector`'s timeline, `composeLayers`' handles, `drawVector`'s handles, point editor and pen, `retouchPhoto`'s mask handles, crop and brush). Before, the gesture stayed held and every later press was refused.
+
+### Your own grid orders (#3668)
+
+- [#3708](https://github.com/receptron/mulmoterminal/pull/3708) — step 1: the three built-in orders (`manual`, `auto`, `priority`) are key lists (`common/gridOrder.ts`) run through one comparator (`src/components/gridOrderCompare.ts`). No visible change; checked against the old `orderCells` over generated grids. Plan: `plans/feat-3668-custom-grid-order.md`.
+- [#3709](https://github.com/receptron/mulmoterminal/pull/3709) — step 2: the server's existing activity stamp goes out as `changedAt` on the `sessions` row and the `/api/activity` snapshot (and through a remote host), and the grid keeps per session `since`, when it entered its current attention state. A stamp-less push falls back to the browser's clock; a missing one is unknown.
+- [#3710](https://github.com/receptron/mulmoterminal/pull/3710) — step 3: `gridOrders` in the global config, named orders each a list of keys — `status` (ranks; an inner list is one rank), `statusChangedAt` (newest or oldest first; working cells are never moved by it, and an unknown time counts as oldest) and `priority` — with ties falling to the hand-arranged order and launch cells last. Each is listed in the toolbar's order menu and the command palette under the three built-ins; the grid stores `custom:<id>`, and an order removed from the config falls back to manual without forgetting the choice (the menu says it is no longer in `gridOrders`). A malformed entry is dropped on its own. Written by the `mulmoterminal-dirs` skill; no Settings control. The ordering guide (en/ja) gains "Your own orders". Closes #3668.
+
+### Office: a place in the toolbar, and documents (MulmoOffice)
+
+- [#3699](https://github.com/receptron/mulmoterminal/pull/3699) — Office is the third place in the toolbar, beside the terminals and Collections, and is switched to in place. The toolbar no longer disappears in the office: its first three buttons are the same everywhere, the middle belongs to the place on screen (in the office: **New chat**, **Documents**, **Chats**), and the right end (help, settings) is shared. `/office` is a route of its own rather than a mode kept per tab, so the office bar's **Settings** and **MulmoTerminal** buttons are gone. The grid and the office show one set of cells (`grid_v2`), each with its own view: what the grid had enlarged and its page are kept while the office is on screen and given back when it is left, and the office returns to the conversation it showed last (remembered by session, in this browser). Conversations an earlier version kept in the office's own grid (`grid_office_v1`) are taken into the one grid on first load. A full-screen view opened over the office keeps the office under it. Only a conversation the office has had on screen is reported to the server as an office session. The command palette's screens gain **Office**. Plan: `plans/feat-office-toolbar-switch.md`.
+- [#3720](https://github.com/receptron/mulmoterminal/pull/3720) — the first of the three places is named **Terminals** instead of **Grid view** (label and tooltip in all five languages, and the command palette's row; the keymap action `screen-terminals` keeps its name). While the office is the place, the name at the top left and the browser tab's title read **MulmoOffice**; a full-screen view keeps the name of the place it was opened over.
+- [#3719](https://github.com/receptron/mulmoterminal/pull/3719) — fixes to the above: a terminal picked from the command palette, a session's link or a newly opened terminal while the office is on screen is now what the grid shows (leaving the office used to put back the grid's earlier view, and the pick was not stored), and a chat started while the documents list is open is no longer hidden behind it.
+- [#3687](https://github.com/receptron/mulmoterminal/pull/3687) — documents in the office. What the agent makes in an office conversation (a document, a spreadsheet, a deck) is kept as one document and listed under **Documents**; opening one starts a new conversation about it, with a note of the recent conversations handed to the agent. Versions are recorded as the agent or the user changes the file, and a change the user makes in the pane is told to the agent with their next message. The agent is told all of this through a second `UserPromptSubmit` hook (`/api/hook/context`), so nothing appears in the chat. Files are made under `<workspace>/artifacts/documents`; the record and version copies live in `~/.mulmoterminal/office-documents/`. Going back to an earlier version is not offered yet. Edge cases left open are in [#3697](https://github.com/receptron/mulmoterminal/issues/3697).
+
+### Installed plugins: private repositories, local files, no restart, and a skill that builds one (#3705, #3721, #3714)
+
+- [#3706](https://github.com/receptron/mulmoterminal/pull/3706) — `plugin add github:<owner>/<repo>#<tag>` and Settings → Installed plugins install from a **private** repository's release when `GITHUB_TOKEN` is set, passed to core's `installRuntimePlugin` as `githubToken` (the CLI reads it from its shell; the server once, at start). A `github:` install that fails with HTTP 404 and no token sent gets one more line saying a private repository needs `GITHUB_TOKEN`. The token is never printed or written to the ledger. The rule is pure and shared (`bin/github-token.js`). Closes #3705.
+- [#3723](https://github.com/receptron/mulmoterminal/pull/3723) — `mulmoterminal plugin add ./my-plugin-0.1.0.tgz`: `file:<path>` or anything path-like is resolved from the current folder and passed to core as `file:<absolute path>` (`@mulmoclaude/core` `^7.6.0`); a bare `<name>.tgz` is a file only when it exists there, else an npm name; `github:` and npm names pass as typed; a folder is refused ("run `npm pack` in it"). Settings refuses `file:` (400), so a page cannot make the server read local paths. New developer page `docs/guide/{en,ja}/plugin-development.md`: sources and checks, the ledger, loading, a tool call, the View, the factory runtime, the development loop and troubleshooting. Closes #3721.
+- [#3725](https://github.com/receptron/mulmoterminal/pull/3725) — the guide's template step is `npx create-mulmoclaude-plugin @you/my-plugin` (the template is on npm) instead of a build from a MulmoClaude checkout.
+- [#3731](https://github.com/receptron/mulmoterminal/pull/3731) — a running server reads the ledger again a moment after `plugins/` changes (an install or removal from the CLI or Settings, a hand edit, MulmoClaude writing the same workspace): `fs.watch` on `plugins/` (created if missing), reacting only to `plugins.json` and `*.tgz`, one reload at a time. The live lists are replaced in place, so every reader sees the current offer; an existing but unreadable ledger keeps the current offer; an already-loaded plugin is reused. `installed-plugins:changed` refreshes Settings' list. `@mulmoclaude/core` `^7.7.0` (a same-version reinstall with new bytes unpacks to a new folder). "Restart MulmoTerminal" is gone from the CLI, Settings and the guides.
+- [#3732](https://github.com/receptron/mulmoterminal/pull/3732) — an agent already running is told: the GUI MCP endpoints (`/api/mcp/:sessionId`, `/api/mcp/:group/:sessionId`) answer `GET` with an event stream (406 without `Accept: text/event-stream`; at most 8 per session and 256 per server, then 429), the broker declares `tools.listChanged`, and each ledger reload writes `notifications/tools/list_changed` to every open stream. Claude Code holds the stream and lists its tools again; codex never opens it; other agents were not measured. POST stays stateless.
+- [#3735](https://github.com/receptron/mulmoterminal/pull/3735) — an open page follows: on `installed-plugins:changed` and on reconnect it lists again and loads Views that are new, reinstalled or re-versioned, and drops removed ones (`planViewSync`). Each `/api/plugins/runtime/list` entry gains `contentKey` (the package's sha256), and asset URLs take an optional `@<contentKey>` segment, so a same-version reinstall is a new URL — both additions MulmoClaude's route ignores. A plugin with no `dist/vue.js` has its previous View removed; a changed `css` replaces the stylesheet in a card already drawn.
+- [#3736](https://github.com/receptron/mulmoterminal/pull/3736) — bundled skill `mulmoterminal-plugin-create`: asks what the tool should do one question at a time, checks the tool name is free, shows the spec for approval, scaffolds with `npx create-mulmoclaude-plugin@latest`, builds, packs and installs into this workspace with `plugin add ./x.tgz --cwd <workspace>`, and tries it, after every change; publishing only on request, with `npm publish` left to the user. Settings → Installed plugins gains a **Make a plugin** button. Closes #3714.
+
+### CI, tests and docs
+
+- [#3700](https://github.com/receptron/mulmoterminal/pull/3700) — `package-smoke`'s build step gets `NODE_OPTIONS=--max-old-space-size=6144`: on macOS `vue-tsc` ran out of heap while `npm pack` ran the full build.
+- [#3734](https://github.com/receptron/mulmoterminal/pull/3734) — two CI timeouts not about the code under test: twelve config specs loaded the `config-routes` graph cold in their first test (now warmed once at module scope, `test/helpers/warmImport.ts`), and hooks that spawn git ran on the default hook timeout (now the budget their tests have). Closes #3733.
+- [#3703](https://github.com/receptron/mulmoterminal/pull/3703) — README and the feature reference (en/ja) describe office mode, the chat view's **Answer here** / **Session start** window, and the **Earlier messages in the conversation view** button. Closes #3702.
+- [#3698](https://github.com/receptron/mulmoterminal/pull/3698) — a plan only: `plans/feat-office-notebooks.md`, Notebooks in the office for sources the user brings in, beside Documents. Nothing is built.
+
+### Dependencies
+
+- [#3729](https://github.com/receptron/mulmoterminal/pull/3729) — routine update: `marked` `^18.4.0` (deduped to one copy so its types match across packages), `vue-router` `^5.6.0`, `eslint-plugin-vue` `^10.13.0`, `vue-eslint-parser` `^10.5.0`, and the lockfile.
+
 ## mulmoterminal@15.2.0 — 2026-12-01
 
 > **Setup guide:** [15.2.0 — Retouch photos and lay out images on the Canvas, office mode, installed plugins](https://receptron.github.io/mulmoterminal/guide/en/v15.2.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.2.0.html))

@@ -4,7 +4,7 @@ nav_title: プラグインを入れる
 layout: default
 parent: 拡張機能
 grand_parent: 日本語
-nav_order: 7
+nav_order: 8
 description: gui-chat-protocol のプラグイン（1リポジトリ = 1プラグイン）をワークスペースに入れると、エージェントがそのツールを呼べるようになり、結果が Canvas に描かれます。MulmoClaude と共有です。`mulmoterminal plugin add` での入れ方（手作業でも入れられます）、どのセルで使えて誰が実行前に確認するか、データの置き場所、外し方、読み込まれないときの確かめ方、プラグインに必要なもの。
 ---
 
@@ -13,7 +13,8 @@ description: gui-chat-protocol のプラグイン（1リポジトリ = 1プラ�
 **入れたプラグイン**は、自分で MulmoTerminal に足すツールです。
 [gui-chat-protocol](https://www.npmjs.com/package/gui-chat-protocol) のプラグインで、npm のパッケージ
 1つ（または GitHub のリポジトリ1つ）として配られます。中身は、エージェントが呼べる**ツール**と、その結果を
-セルの横の [Canvas](glossary.html#gui-panel) に描く **View** です。
+セルの横の [Canvas](glossary.html#gui-panel) に描く **View** です。入れたプラグインは
+[Mulmo App](mulmo-apps.html) のことです。何なのか、どう作るのかは先にそちらを読んでください。
 
 ![入れたプラグインの View が Canvas に出ているところ：ワークスペースのセルから呼んだ @gui-chat-plugin/weather の天気予報](../images/installed-plugin-canvas.png)
 
@@ -43,7 +44,7 @@ description: gui-chat-protocol のプラグイン（1リポジトリ = 1プラ�
 <workspace>/plugins/
   plugins.json                         ← 台帳：入れたプラグインごとに1件
   gui-chat-plugin-weather-2.1.0-0123456789ab.tgz  ← パッケージのファイル
-  .cache/<name>/<version>/             ← 各パッケージを展開する場所（自動で作られます）
+  .cache/<name>/<version>/<key>/       ← 各パッケージを展開する場所（自動で作られます）
 ```
 
 ## プラグインを入れる {#install}
@@ -73,8 +74,22 @@ npx mulmoterminal@latest plugin add github:owner/repo
 npx mulmoterminal@latest plugin add github:owner/repo#v1.0.0
 ```
 
+ブラウザに出ているアドレスをそのまま貼ってもかまいません。`https://github.com/owner/repo` なら最新のリリース、
+`https://github.com/owner/repo/releases/tag/v1.0.0` ならそのタグのものです。台帳には `github:` の形で記録されます。
+
 リリースには `.tgz` のファイルがちょうど1つ添付されている必要があります（[公開する](#publish)を参照）。
 リポジトリを手元でビルドすることはしません。
+
+手元の**パッケージファイル**（`npm pack` が作る `.tgz`）からは、コマンドを実行するフォルダーから見たパスで入れます。
+
+```bash
+npx mulmoterminal@latest plugin add ./my-plugin-0.1.0.tgz
+```
+
+ファイルは同じように検査され、`plugins/` に写されるので、入れた後に消してもかまいません。プラグインの
+**フォルダー**は断ります。先にそのフォルダーで `npm pack` を実行してください。固めるときにはパッケージ自身の
+スクリプトが動きますが、インストールではプラグインのコードを動かさないためです。設定画面はファイルのパスを
+受け付けないので、コマンドを使ってください。
 
 **非公開のリポジトリ**から入れるには、そのリポジトリを読める GitHub のトークンを、環境変数 `GITHUB_TOKEN` に
 入れておく必要があります。無いと GitHub は、存在しないリポジトリと同じく 404 を返し、MulmoTerminal はその旨を
@@ -97,7 +112,7 @@ MulmoTerminal を起動するときと同じワークスペースで実行して
 Ledger: /Users/you/mulmoclaude/plugins/plugins.json
 About to install @gui-chat-plugin/weather@2.1.0
   from npm:@gui-chat-plugin/weather@2.1.0
-  Its code is not run now; MulmoTerminal runs it when it next starts.
+  Its code is not run now; MulmoTerminal runs it when it loads the plugin, a moment after this if it is running.
 Install it? [y/N]
 ```
 
@@ -114,9 +129,14 @@ Install it? [y/N]
   プラグインは、ここでは見つけられません。名前を知るにはプラグインのコードを動かす必要があるためです。
   そういうプラグインは MulmoTerminal の起動時に飛ばされ、その旨が出力に出ます（[読み込まれないとき](#troubleshooting)）。
 
-### 2. MulmoTerminal を起動し直す
+### 2. MulmoTerminal が読み込むのを待つ
 
-止めて（`Ctrl+C`）、もう一度起動します。プラグインは起動時に1回だけ読み込まれます。
+動いている MulmoTerminal は、変更から少しして `plugins/` を読み直し、ログに `[plugins/runtime] reloaded` を出します。
+変更とは、コマンドや設定画面での追加・削除、`plugins.json` の手での編集、同じワークスペースを使う MulmoClaude
+からの変更です。それ以後に開くセルでツールが使え、設定画面と `/api/plugins/runtime/list` にも出ます。すでに
+動いていた **Claude Code** には MCP で知らせ、ツール一覧を取り直させます。開いているページも、新しい View や
+入れ直した View を自分で読み込みます。まだ追従しないものが1つあります。ほかの**すでに動いていた**エージェント
+（codex など）は、起動時のツール一覧のままです（新しいセルを開くか、そのエージェントを起動し直してください）。動いていない MulmoTerminal は、起動したときに読み込みます。
 
 ### 3. 読み込まれたか確かめる
 
@@ -180,7 +200,7 @@ Install it? [y/N]
 
 4つとも必須です。1つでも欠けた項目は無視されます。ファイル全体が JSON の配列でなければ、全部が無視されます。
 
-そのあと MulmoTerminal を起動し直します。
+動いている MulmoTerminal は、保存から少しして変更を読み込みます（[上](#install)と同じです）。
 
 ## どのセルで使えるか {#which-cells}
 
@@ -198,6 +218,21 @@ Install it? [y/N]
 **Installed plugins (plugins MCPs)** のスイッチは、起動フォームでほかのツールグループのスイッチと並んでいます。
 オンにすると、そのフォルダに MCP サーバー `mulmoterminal-plugins` を登録します（ほかのスイッチと同じ仕組みです）。
 何も入れていなくても表示され、その場合は何も足しません。
+
+**グループの無いセルでも、名前を挙げたアプリは使えます。** エージェントにアプリの名前で頼んでください
+（「~/Desktop/a.jpg を retouchPhoto で補正して」）。エージェントは `mulmoterminal app <ツール名> '<引数の JSON>'` を実行でき、
+結果はそのセルの Canvas に届きます（セルの **Canvas** ボタンで開きます）。入れたプラグインに限らず、ツールグループに入っている
+すべてのアプリで使えます。名前の一覧は `mulmoterminal app list` で、ひとつのアプリが受け取る引数は
+`mulmoterminal app describe <ツール名>` で出ます。手順は同梱のスキル `mulmoterminal-app` がエージェントに教えます。
+このスキルは、あなたが名前を挙げたアプリにだけ使います。
+
+**自分で開くこともできます。** Canvas の見出しに **アプリ** ボタンがあります。同じアプリが並ぶので、ひとつ選び、
+その引数から作られたフォームを埋めて（ファイルのパスを取る欄には **選ぶ…** ボタンがあります）、**Canvas で開く** を押します。
+カードはそのセルの Canvas に出て、エージェントには頼みません。オブジェクトや配列を取る欄は JSON で書きます。
+中に必須の項目が無いオブジェクトの欄は空のままで構いません。別のマシンで動いているセルでは、このボタンは出ません。コマンドパレットの **Canvas のアプリ**（`apps-open` アクション。`keymap` でキーを割り当てられます）でも、今のターミナルに同じ一覧を開けます。公開したりアカウントで操作したりするツール
+（`manageSharedApp`、`useSharedApp`、`manageShapeScript`）は、毎回の許可の確認を残すため、この方法では呼べません。
+起動のときに一部のグループに絞られたセルでは、ほかのものは今までどおり断られます。
+シェルのセルでは `--session <id>` を付けてください。
 
 ## 使う {#use}
 
@@ -242,11 +277,11 @@ Install it? [y/N]
 ## 更新する・外す {#update-remove}
 
 - **入っているものを見る** — **設定 → 入れたプラグイン**に、それぞれが出しているツールか、*まだ読み込まれていません*
-  （起動後に入れた・変えた。起動し直すと読み込まれる）が並びます。端末からは `npx mulmoterminal@latest plugin list`。
+  （動いている MulmoTerminal は変更から少しして読み込みます。このままなら[読み込まれないとき](#troubleshooting)を見てください）が並びます。端末からは `npx mulmoterminal@latest plugin list`。
 - **更新** — 新しい版を `plugin add` します（名前だけなら最新の版）。入っている版と置き換わり、どの版を
-  置き換えたかが出るので、起動し直します。古い版のファイルは `plugins/` と `.cache/` に使われないまま残るので、
+  置き換えたかが出ます。動いている MulmoTerminal は少しして読み込みます。古い版のファイルは `plugins/` と `.cache/` に使われないまま残るので、
   消して構いません。
-- **外す** — 設定画面のその行の削除ボタンか、`npx mulmoterminal@latest plugin remove <名前>` のあと起動し直します。`plugins.json` からその項目を
+- **外す** — 設定画面のその行の削除ボタンか、`npx mulmoterminal@latest plugin remove <名前>` で外します。動いている MulmoTerminal はそのツールを取り下げます。`plugins.json` からその項目を
   消します（手作業なら項目を消します）。`.tgz`、`.cache/` の中のフォルダ、データのフォルダは、消すまで残ります。
   データのフォルダを消すと、プラグインが保存したものが MulmoClaude でも消えます。
 
@@ -267,7 +302,7 @@ Install it? [y/N]
 | `no execute handler matching TOOL_DEFINITION.name — dispatch will fail` | 読み込みは止まりません。ツールは一覧に出ますが、`TOOL_DEFINITION.name` と同じ名前の関数が無いので、呼ぶと失敗します |
 | `tool "…" is not offered — MulmoTerminal ships a tool with that name` | 組み込みのツールと同じ名前を使っています。名前は組み込みの方のものです |
 | `tool "…" is not offered — a plugin earlier in the ledger already offers it` | 2つのプラグインが同じツール名を出しています。台帳で先にある方が使われます |
-| `ledger unreadable — no installed plugins loaded` | `plugins.json` を読めないか、JSON として解釈できません（JSON としては正しくても配列でなければ、起動時には何も出力されずに空の台帳として扱われます。`plugin list` と `plugin add` は読めない台帳として断り、上書きしません） |
+| `ledger unreadable` | `plugins.json` を読めないか、JSON として解釈できません。起動時は入れたプラグインを1つも読み込みません。動いている間は、読めるようになるまで、それまで出していたプラグインを出し続けます（JSON としては正しくても配列でなければ、起動時には何も出力されずに空の台帳として扱われます。`plugin list` と `plugin add` は読めない台帳として断り、上書きしません） |
 
 ツールは動くのに **Canvas に何も描かれない**とき:
 
@@ -284,6 +319,10 @@ Install it? [y/N]
 ## プラグインを書く {#write}
 
 プラグインは npm のパッケージです。MulmoTerminal（と MulmoClaude）がそこに求めるものは次のとおりです。
+どう入れられ、読み込まれ、呼ばれ、描かれるかの順を追った説明は、[プラグインの開発](plugin-development.html)にあります。
+
+エージェントと一緒に作るなら、設定 → 入れたプラグイン の一覧の上にある **プラグインを作る** を押してください
+（[エージェントと一緒に作る](plugin-development.html#skill)）。
 
 ### パッケージに入っていなければならないもの
 
@@ -315,22 +354,18 @@ Install it? [y/N]
 
 ### View
 
-`dist/vue.js` は `plugin`（`{ toolDefinition, viewComponent }`）を、名前付きの export で（またはデフォルト export の
-`plugin` として）出します。View には描く結果が `selectedResult` として渡されます。`gui-chat-protocol/vue` の
+`dist/vue.js` は、`toolDefinition` と `viewComponent` を持つ `plugin` という1つのオブジェクトを、
+`export const plugin = { … }` で（またはデフォルト export の `plugin` として）出します。View には描く結果が `selectedResult` として渡されます。`gui-chat-protocol/vue` の
 `useRuntime().dispatch(...)` で、自分のツールをもう一度呼べます。
 
 ### 雛形から始める
 
 MulmoClaude のリポジトリには、この形の動くプラグインを書き出す雛形ツール `create-mulmoclaude-plugin` が
 あります。中身はカウンターで、ファクトリ、View、翻訳、2つの束、リリース用の設定が入っています。
-**まだ npm には公開されていない**ので、[MulmoClaude](https://github.com/receptron/mulmoclaude) の
-チェックアウトから実行します。
+プラグインのフォルダーを作りたい場所で、`npx` で実行します。
 
 ```bash
-cd mulmoclaude/packages/create-mulmoclaude-plugin
-yarn build
-cd ~/somewhere
-node /path/to/mulmoclaude/packages/create-mulmoclaude-plugin/dist/index.js @you/my-plugin
+npx create-mulmoclaude-plugin @you/my-plugin
 cd my-plugin && yarn install && yarn build
 ```
 
@@ -338,7 +373,8 @@ cd my-plugin && yarn install && yarn build
 `message` はエージェントに伝える文、`data` はカードに描くものなので、呼ぶと Canvas にカウンターが描かれます。
 
 公開する前に MulmoTerminal で試すには、プラグインのフォルダで `npm pack` を実行し、できた `.tgz` を
-[手作業で入れて](#by-hand)、MulmoTerminal を起動し直します。（MulmoClaude なら
+`npx mulmoterminal@latest plugin add ./my-plugin-0.1.0.tgz` で入れます（[上](#install)）。動いている
+MulmoTerminal は少しして読み込みます。（MulmoClaude なら
 `mulmoclaude --dev-plugin <フォルダ>` で `dist/` から直接読み込めます。）
 
 ### 公開する {#publish}
@@ -366,6 +402,7 @@ npm、GitHub のリリース、またはその両方で公開します。1つの
 
 ## 関連
 
+- [プラグインの開発 — 入れたプラグインが動く仕組み](plugin-development.html)
 - [どのディレクトリで起動するか — ワークスペースかプロジェクトか](basics.html#launch-dir)
 - [Antigravity・Grok・Muse・Cursor はどこでも登録が要る](basics.html#antigravity-gui-tools)
 - [ワークスペース](glossary.html#workspace)

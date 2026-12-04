@@ -45,8 +45,14 @@ vi.mock("../../../src/components/FilesPane.vue", () => ({
 import TerminalGrid from "../../../src/components/TerminalGrid.vue";
 import type { Cell } from "../../../src/components/gridTabs.js";
 
-const cell = (uid: number, session: string, cwd: string): Cell => ({ uid, session, cwd });
-const commandCell = (uid: number, cwd: string): Cell => ({ uid, session: null, cwd, command: { source: "script", index: 0, label: "build", cwd } });
+const cell = (uid: number, session: string, cwd: string): Cell => ({ uid, id: `test-cell-${uid}`, session, cwd });
+const commandCell = (uid: number, cwd: string): Cell => ({
+  uid,
+  id: `test-cell-${uid}`,
+  session: null,
+  cwd,
+  command: { source: "script", index: 0, label: "build", cwd },
+});
 
 const mountGrid = () =>
   mount(TerminalGrid, {
@@ -105,7 +111,7 @@ describe("inserting a tree path into the terminal", () => {
     pane(w).vm.$emit("insert-text", "src/index.ts ");
     await flushPromises();
 
-    expect(inserted).toEqual([{ key: "cell-1", text: "src/index.ts " }]);
+    expect(inserted).toEqual([{ key: "cell-test-cell-1", text: "src/index.ts " }]);
     w.unmount();
   });
 

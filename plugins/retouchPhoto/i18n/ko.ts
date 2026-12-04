@@ -3,6 +3,8 @@ export const retouchPhotoKo = {
   loadFailed: "{path}을(를) 불러올 수 없습니다.",
   before: "원본 보기",
   reset: "에이전트의 값으로 되돌리기",
+  undo: "실행 취소",
+  redo: "다시 실행",
   send: "이 값을 에이전트에게 보내기",
   sent: "보냈습니다",
   save: "JPEG로 저장",
@@ -47,6 +49,11 @@ export const retouchPhotoKo = {
       blackAndWhite: "흑백",
       stark: "강한 흑백",
     },
+  },
+  tabs: {
+    label: "편집 도구",
+    adjust: "조정",
+    geometry: "자르기 및 회전",
   },
   groups: {
     light: "라이트",

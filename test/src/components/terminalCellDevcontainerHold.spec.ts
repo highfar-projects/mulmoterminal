@@ -60,6 +60,7 @@ const mountCell = (uid: number, sessionId: string) =>
   mount(TerminalCell, {
     props: {
       uid,
+      cellId: `test-cell-${uid}`,
       expanded: false,
       collectionsAvailable: false,
       zoomed: false,

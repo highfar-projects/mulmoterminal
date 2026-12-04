@@ -1,7 +1,7 @@
 // A seam for opening a new grid terminal cell from anywhere — the header "new terminal" button
 // (open.terminal). The new cell runs the OS default shell ($SHELL) in `cwd`. GridView owns the grid
 // state, so it REGISTERS a handler here; the button just calls openTerminalAt(). The new cell opens
-// next to the cell identified by `afterSlotKey` (the durable slot key "cell-<uid>"), or at the end when
+// next to the cell identified by `afterSlotKey` (the cell's durable slot key, cellSlotKey.ts), or at the end when
 // that can't be resolved (e.g. the single view, whose slot key isn't a grid cell).
 //
 // When the grid isn't mounted (the button pressed from the single view), the request is QUEUED and the
@@ -9,9 +9,10 @@
 // usePendingScript for the single view's Run menu. The queueing itself is createHandlerQueue, shared
 // with useSpawnedChat.
 import { router } from "../router";
+import { gridShownAtChoice } from "./officeMode";
 import { createHandlerQueue, type HandlerQueue } from "./handlerQueue";
 import type { LaunchAgent } from "../../common/launchAgent";
-import type { Cell } from "../components/gridTabs";
+import type { NewCell } from "../components/gridTabs";
 
 export interface NewTerminalRequest {
   cwd: string;
@@ -21,7 +22,7 @@ export interface NewTerminalRequest {
   agent?: LaunchAgent | undefined;
   // A cell built elsewhere with the launch panel's own builders (#2487), placed as it is: what the
   // panel would start, which `agent` cannot say for a custom agent or a launcher.
-  cell?: Omit<Cell, "uid"> | undefined;
+  cell?: NewCell | undefined;
 }
 type Handler = (req: NewTerminalRequest) => void;
 
@@ -42,7 +43,7 @@ export function openTerminalAt(cwd: string, afterSlotKey: string | null, agent?:
 }
 
 /** Place a ready-made cell next to `afterSlotKey`'s cell, as `openTerminalAt` places a new one. */
-export function openCellAt(cell: Omit<Cell, "uid">, afterSlotKey: string | null): void {
+export function openCellAt(cell: NewCell, afterSlotKey: string | null): void {
   deliver({ cwd: cell.cwd ?? "", afterSlotKey, cell });
 }
 
@@ -52,5 +53,7 @@ function deliver(request: NewTerminalRequest): void {
   // full-screen overlay, so the phone's launch (#831) would be reported as served while the new
   // terminal appeared behind the wiki or the collection browser, seen by nobody. Before the grid
   // survived an overlay, the queue-and-navigate branch did this by accident (Codex, PR #1193).
-  if (router.currentRoute.value.name !== "terminals") router.push("/terminals").catch(() => {});
+  if (router.currentRoute.value.name === "terminals") return;
+  gridShownAtChoice();
+  router.push("/terminals").catch(() => {});
 }

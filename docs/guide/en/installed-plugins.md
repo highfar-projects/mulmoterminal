@@ -4,7 +4,7 @@ nav_title: Installed plugins
 layout: default
 parent: Extensions
 grand_parent: English
-nav_order: 7
+nav_order: 8
 description: Add a gui-chat-protocol plugin — one repository, one plugin — to the workspace so the agent can call its tool and its result is drawn on the Canvas. Shared with MulmoClaude. How to install one with `mulmoterminal plugin add` (or by hand), which cells get it and who asks before it runs, where its data lives, how to remove it, what to check when it does not load, and what a plugin must ship.
 ---
 
@@ -13,7 +13,8 @@ description: Add a gui-chat-protocol plugin — one repository, one plugin — t
 An **installed plugin** is a tool you add to MulmoTerminal yourself. It is a
 [gui-chat-protocol](https://www.npmjs.com/package/gui-chat-protocol) plugin, published as one npm
 package (or one GitHub repository): a **tool** the agent can call, and a **View** that draws the
-tool's result on the [Canvas](glossary.html#gui-panel) beside the cell.
+tool's result on the [Canvas](glossary.html#gui-panel) beside the cell. Installed plugins are
+[Mulmo Apps](mulmo-apps.html) — read that page first for what they are and how to make one.
 
 ![An installed plugin's View on the Canvas: a weather forecast drawn by @gui-chat-plugin/weather, called from a cell in the workspace](../images/installed-plugin-canvas.png)
 
@@ -44,7 +45,7 @@ The ledger and the package files are in the workspace's `plugins` folder:
 <workspace>/plugins/
   plugins.json                         ← the ledger: one entry per installed plugin
   gui-chat-plugin-weather-2.1.0-0123456789ab.tgz  ← the package files
-  .cache/<name>/<version>/             ← where each package is unpacked (made for you)
+  .cache/<name>/<version>/<key>/       ← where each package is unpacked (made for you)
 ```
 
 ## Install a plugin {#install}
@@ -75,8 +76,22 @@ npx mulmoterminal@latest plugin add github:owner/repo
 npx mulmoterminal@latest plugin add github:owner/repo#v1.0.0
 ```
 
+The address a browser shows works too — `https://github.com/owner/repo` for the latest release,
+`https://github.com/owner/repo/releases/tag/v1.0.0` for that tag — and is recorded as the `github:` form.
+
 The release must have exactly one `.tgz` file attached (see [Publishing](#publish)); a repository is
 not built on your machine.
+
+From a **package file** on your machine — the `.tgz` that `npm pack` makes — by its path, from the
+folder you run the command in:
+
+```bash
+npx mulmoterminal@latest plugin add ./my-plugin-0.1.0.tgz
+```
+
+The file is checked the same way and copied into `plugins/`, so it can be deleted afterwards. A plugin
+**folder** is refused: run `npm pack` in it first, since packing runs the package's own scripts and
+installing never runs plugin code. Settings does not take a file path; use the command.
 
 **A private repository** needs a GitHub token that can read it, in the `GITHUB_TOKEN` environment
 variable. Without one GitHub answers 404, as it does for a repository that does not exist, and
@@ -99,7 +114,7 @@ It downloads the package, checks it, and shows what it is about to install befor
 Ledger: /Users/you/mulmoclaude/plugins/plugins.json
 About to install @gui-chat-plugin/weather@2.1.0
   from npm:@gui-chat-plugin/weather@2.1.0
-  Its code is not run now; MulmoTerminal runs it when it next starts.
+  Its code is not run now; MulmoTerminal runs it when it loads the plugin, a moment after this if it is running.
 Install it? [y/N]
 ```
 
@@ -117,13 +132,20 @@ neither — at most an empty `plugins/` folder is left behind):
   plugin's code: it is skipped when MulmoTerminal starts, and the output says so
   ([troubleshooting](#troubleshooting)).
 
-### 2. Restart MulmoTerminal
+### 2. Let MulmoTerminal pick it up
 
-Stop it (`Ctrl+C`) and start it again. Plugins are read once, at start-up.
+A running MulmoTerminal reads `plugins/` again a moment after any change — an install or removal
+from the command or Settings, a hand edit of `plugins.json`, or MulmoClaude on the same workspace —
+and logs `[plugins/runtime] reloaded`. From then on, cells started after that get the tool, and Settings
+and `/api/plugins/runtime/list` show it. A **Claude Code** agent that was already running is told
+over MCP and lists its tools again, and an open page loads the new or reinstalled View by itself. One
+thing does not follow yet: another agent that was **already running** (codex, for one) keeps the tool
+list it started with (start a new cell, or restart that agent). A MulmoTerminal that
+is not running loads the plugins when it starts.
 
 ### 3. Check it loaded
 
-The start-up output names each plugin it unpacked and how many loaded:
+The output names each plugin it unpacked and how many loaded, at start and at each reload:
 
 ```text
 [plugins/runtime] extracted { name: '@gui-chat-plugin/weather', version: '2.1.0' }
@@ -186,7 +208,7 @@ Open `<workspace>/plugins/plugins.json` (create it with `[]` if it does not exis
 All four are required. An entry missing one is ignored, and so is everything in the file if it is
 not a JSON list.
 
-Then restart MulmoTerminal.
+A running MulmoTerminal picks the change up a moment after you save the file, as [above](#install).
 
 ## Which cells get the tool {#which-cells}
 
@@ -204,6 +226,22 @@ An installed plugin's tool belongs to its own tool group, **`plugins`**, next to
 The **Installed plugins (plugins MCPs)** switch is in the launch form with the other tool-group
 switches, and it registers the MCP server `mulmoterminal-plugins` for that folder, the way the
 others register theirs. It is there even when nothing is installed; then it adds nothing.
+
+**A cell without the group can still use an app you name.** Ask the agent for it by name — *"use
+retouchPhoto on ~/Desktop/a.jpg"* — and it can run `mulmoterminal app <tool> '<arguments as JSON>'`:
+the result is put on that cell's Canvas (press the cell's **Canvas** button to see it). This works for
+every app in a tool group, not only installed plugins; `mulmoterminal app list` names them and
+`mulmoterminal app describe <tool>` prints the arguments one takes. The bundled skill `mulmoterminal-app`
+tells the agent how, and to do it only for an app you named.
+
+**Or open one yourself.** The Canvas has an **Apps** button in its header. It lists the same apps; pick
+one, fill in the form built from its arguments (a field for a file path has a **Choose…** button), and
+press **Open on Canvas**. The card appears on that cell's Canvas, and the agent is not asked. A field
+that takes an object or a list is typed as JSON; an object field nothing inside is required for can be
+left empty. The button is not shown on a cell running on another machine. The command palette's **Apps on the Canvas** (the `apps-open` action, which a `keymap` entry can bind) opens the same list for the current terminal. Tools that
+publish or act in your account (`manageSharedApp`, `useSharedApp`, `manageShapeScript`) keep their
+permission prompt and are not offered this way. A cell that was limited to some groups when it was
+started is still refused the others. In a Shell cell, pass `--session <id>`.
 
 ## Using it {#use}
 
@@ -250,12 +288,13 @@ both — nothing is merged or deleted.
 ## Update or remove a plugin {#update-remove}
 
 - **See what is installed** — **Settings → Installed plugins** lists each one, with the tool it offers
-  or *not loaded yet* (installed or changed since start: restart). From a terminal:
+  or *not loaded* (a running MulmoTerminal loads it a moment after the change; if it stays, see
+  [troubleshooting](#troubleshooting)). From a terminal:
   `npx mulmoterminal@latest plugin list`.
 - **Update** — `plugin add` the new version (or the name alone, for the latest); it replaces the
-  installed one, says which version it replaced, and you restart. The old version's files stay in
+  installed one and says which version it replaced; a running MulmoTerminal picks it up. The old version's files stay in
   `plugins/` and `.cache/` unused; you can delete them.
-- **Remove** — the remove button on its row in Settings, or `npx mulmoterminal@latest plugin remove <name>`, then restart. It takes the entry out
+- **Remove** — the remove button on its row in Settings, or `npx mulmoterminal@latest plugin remove <name>`; a running MulmoTerminal withdraws the tool. It takes the entry out
   of `plugins.json` (by hand: delete the entry). The `.tgz`, its `.cache/` folder and its data folders
   stay until you delete them. Deleting the data folders deletes what the plugin saved, in MulmoClaude too.
 
@@ -277,7 +316,7 @@ These are the lines the loader prints:
 | `no execute handler matching TOOL_DEFINITION.name — dispatch will fail` | not a skip: the tool is listed, but calling it fails, because no function is named after `TOOL_DEFINITION.name` |
 | `tool "…" is not offered — MulmoTerminal ships a tool with that name` | the plugin reuses a name a built-in tool has; the built-in keeps it |
 | `tool "…" is not offered — a plugin earlier in the ledger already offers it` | two plugins offer one tool name; the first entry wins |
-| `ledger unreadable — no installed plugins loaded` | `plugins.json` could not be read, or is not valid JSON. (Valid JSON that is not a list prints nothing at start-up: the server reads it as an empty ledger. `plugin list` and `plugin add` refuse it as unreadable instead, so it is not overwritten.) |
+| `ledger unreadable` | `plugins.json` could not be read, or is not valid JSON. At start no installed plugin loads; while MulmoTerminal runs, the plugins it already offers stay until the file reads again. (Valid JSON that is not a list prints nothing at start-up: the server reads it as an empty ledger. `plugin list` and `plugin add` refuse it as unreadable instead, so it is not overwritten.) |
 
 If the tool works but **nothing is drawn on the Canvas**:
 
@@ -293,7 +332,11 @@ plugin is installed here too, its card is listed by name; otherwise it is not sh
 
 ## Writing a plugin {#write}
 
-A plugin is an npm package. This is what MulmoTerminal (and MulmoClaude) need from it.
+A plugin is an npm package. This is what MulmoTerminal (and MulmoClaude) need from it. How it is
+installed, loaded, called and drawn, step by step, is in [Plugin development](plugin-development.html).
+
+To have an agent build one with you instead, press **Make a plugin** above the list in Settings →
+Installed plugins ([Let an agent build it with you](plugin-development.html#skill)).
 
 ### What the package must contain
 
@@ -324,30 +367,27 @@ The function is named after `TOOL_DEFINITION.name`. Two rules:
 
 ### The View
 
-`dist/vue.js` exports `plugin` — `{ toolDefinition, viewComponent }` — as a named export (or as the
-default export's `plugin`). The View is given the result to draw as `selectedResult`, and it can call
+`dist/vue.js` exports one object named `plugin`, holding `toolDefinition` and `viewComponent` — as
+`export const plugin = { … }`, or as the default export's `plugin`. The View is given the result to draw as `selectedResult`, and it can call
 its own tool again through `useRuntime().dispatch(...)` from `gui-chat-protocol/vue`.
 
 ### Start from the template
 
 MulmoClaude's repository has a template generator, `create-mulmoclaude-plugin`, that writes a working
 plugin of this shape: a counter with a factory, a View, translations, the two bundles, and a release
-workflow. It is **not on npm yet**, so run it from a checkout of
-[MulmoClaude](https://github.com/receptron/mulmoclaude):
+workflow. Run it with `npx`, in the folder you want the plugin's folder in:
 
 ```bash
-cd mulmoclaude/packages/create-mulmoclaude-plugin
-yarn build
-cd ~/somewhere
-node /path/to/mulmoclaude/packages/create-mulmoclaude-plugin/dist/index.js @you/my-plugin
+npx create-mulmoclaude-plugin @you/my-plugin
 cd my-plugin && yarn install && yarn build
 ```
 
 The generated `README.md` explains each file. The sample's tool answers `{ message, data }` —
 `message` for the agent, `data` for the card — so a call draws the counter on the Canvas.
 
-To try your plugin in MulmoTerminal before publishing it, run `npm pack` in its folder,
-[install the `.tgz` by hand](#by-hand), and restart MulmoTerminal. (MulmoClaude can load it straight
+To try your plugin in MulmoTerminal before publishing it, run `npm pack` in its folder, add the
+`.tgz` with `npx mulmoterminal@latest plugin add ./my-plugin-0.1.0.tgz` ([above](#install)); a
+running MulmoTerminal picks it up in a moment. (MulmoClaude can load it straight
 from `dist/` with `mulmoclaude --dev-plugin <folder>`.)
 
 ### Publishing {#publish}
@@ -376,6 +416,7 @@ Publish on npm, as a GitHub release, or both. One repository holds one plugin.
 
 ## Related
 
+- [Plugin development — how installed plugins work](plugin-development.html)
 - [Which directory to launch in — the workspace or a project](basics.html#launch-dir)
 - [Antigravity, Grok, Muse and Cursor register everywhere](basics.html#antigravity-gui-tools)
 - [The workspace](glossary.html#workspace)
