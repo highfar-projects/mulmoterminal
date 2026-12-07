@@ -202,6 +202,8 @@ export interface AppRouteDeps extends SessionActivityDeps {
   onTurnEnded?: (sessionId: string) => void;
   /** Fork-only: a dialog opened in a session — release a width held for its turn. */
   onDialogShown?: (sessionId: string) => void;
+  /** The newest hook event moved on from `previous` (see HookDeps). */
+  noteHookEventMoved: (sessionId: string, previous: string | undefined) => void;
   isAllowedOrigin: (origin: string | undefined, remoteAddress: string | undefined) => boolean;
   /** How much of a session's output the screen capture reads (the PTY buffer's cap). */
   outputBufferLimit: number;
@@ -677,6 +679,7 @@ function mountSessionFacingRoutes(app: Express, deps: AppRouteDeps): void {
     setWorking: deps.setWorking,
     setWaiting: deps.setWaiting,
     raiseDialog: deps.raiseDialog,
+    noteHookEventMoved: deps.noteHookEventMoved,
     publishActivity: deps.publishActivity,
     forgetTitle: deps.forgetTitle,
     noteTitleTurn: deps.noteTitleTurn,
