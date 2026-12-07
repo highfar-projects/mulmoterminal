@@ -1,14 +1,24 @@
 import { isRecord } from "../../common/isRecord.js";
 import { isVideoEdit, type VideoEdit } from "./edit.js";
+import { isTranscriptLines, type TranscriptLine } from "./transcript.js";
 
 /** What the card is given: the edit, flat, so its video path is where the card's identity reads it, and the agent's note.
- *  `wholeVideo` says its one clip stands for the whole video, whose length only the card can read. */
-export type VideoEditData = VideoEdit & { note?: string; wholeVideo?: true };
+ *  `wholeVideo` says its one clip stands for the whole video, whose length only the card can read. `transcript` is what is
+ *  said in the video, read from the mulmorecast transcript at `transcriptPath`. */
+export type VideoEditData = VideoEdit & { note?: string; wholeVideo?: true; transcriptPath?: string; transcript?: TranscriptLine[] };
+
+const optional = (value: unknown, check: (present: unknown) => boolean): boolean => value === undefined || check(value);
 
 export function isVideoEditData(value: unknown): value is VideoEditData {
   if (!isRecord(value)) return false;
-  const { note, wholeVideo, ...edit } = value;
-  return (note === undefined || typeof note === "string") && (wholeVideo === undefined || wholeVideo === true) && isVideoEdit(edit);
+  const { note, wholeVideo, transcriptPath, transcript, ...edit } = value;
+  return (
+    optional(note, (present) => typeof present === "string") &&
+    optional(wholeVideo, (present) => present === true) &&
+    optional(transcriptPath, (present) => typeof present === "string") &&
+    optional(transcript, isTranscriptLines) &&
+    isVideoEdit(edit)
+  );
 }
 
 /** The agent's edit without the card's note. */

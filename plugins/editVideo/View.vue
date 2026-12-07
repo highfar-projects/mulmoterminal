@@ -3,10 +3,17 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { EditorViewEmits, EditorViewProps } from "../editorKit/viewProps";
 import { agentEdit, handBackText, isVideoEditData, shownEdit } from "./editData";
+import { isRecord } from "../../common/isRecord";
 import { DEFAULT_SPEED, TEXT_POSITIONS, settledWholeVideo, withWholeVideo, type TextPosition, type VideoEdit } from "./edit";
 import { canSplitAt, deleteClip, moveClip, splitAt, trimClip, type ClipEdge } from "./clipEditing";
 import Timeline from "./Timeline.vue";
 import TextEditor from "./TextEditor.vue";
+import TranscriptPanel from "./TranscriptPanel.vue";
+import { isFixableTranscript } from "./transcriptBeside";
+import AutoEditNote from "./AutoEditNote.vue";
+import { keptTranscript, useAutoEdit, type KeptTranscript } from "./useAutoEdit";
+import { cutSpan, restoreSpan } from "./spanEditing";
+import type { TranscriptLine } from "./transcript";
 import { addText, moveText, removeText, selectionAfterRemove, setTextEnd, setTextPosition, setTextStart, setTextWords } from "./textEditing";
 import {
   afterClip,
@@ -202,9 +209,21 @@ function seek(event: Event) {
 
 onBeforeUnmount(pause);
 
-function keep() {
-  if (edit.value) emit("updateResult", { viewState: { ...props.selectedResult.viewState, edit: edit.value } });
+// What the card keeps, held here as well: two saves in one tick (the clips and the transcript a job brought) would
+// otherwise each spread the viewState from before the other.
+const savedState = ref<Record<string, unknown>>(isRecord(props.selectedResult.viewState) ? { ...props.selectedResult.viewState } : {});
+
+function save(patch: Record<string, unknown>) {
+  savedState.value = { ...savedState.value, ...patch };
+  emit("updateResult", { viewState: savedState.value });
 }
+
+function keep() {
+  if (edit.value) save({ edit: edit.value });
+}
+
+// Every change the user keeps, undo and redo included: a job's clips replace the edit only if none came while it ran.
+const editSteps = ref(0);
 
 // The edits kept so far, for undo and redo: each save is one step, so a trim drag is one. The clip and
 // text selected may not exist in the edit stepped to, so none is; the player stops, and its play head
@@ -217,6 +236,7 @@ const history = useEditHistory(edit.value, card, {
     selectedText.value = null;
     sent.value = false;
     pause();
+    editSteps.value += 1;
     keep();
     holdPlayHead();
   },
@@ -224,6 +244,7 @@ const history = useEditHistory(edit.value, card, {
 
 function persist() {
   if (edit.value) history.record(edit.value);
+  editSteps.value += 1;
   keep();
 }
 
@@ -342,6 +363,49 @@ async function playText(index: number) {
 
 function sendToAgent() {
   if (edit.value) sent.value = props.sendTextMessage(handBackText(edit.value));
+}
+
+const sourceTime = computed(() => locate(clips.value, outputTime.value).sourceTime);
+
+/** The transcript the card opens with: one a job or a correction kept, else the agent's. */
+function openingTranscript(): KeptTranscript | null {
+  const kept = keptTranscript(props.selectedResult.viewState);
+  if (kept) return kept;
+  const given = data.value;
+  return given?.transcriptPath !== undefined && given.transcript !== undefined ? { transcriptPath: given.transcriptPath, transcript: given.transcript } : null;
+}
+
+const auto = useAutoEdit({
+  videoPath: () => edit.value?.videoPath ?? null,
+  initial: openingTranscript(),
+  applyClips: (result) => {
+    if (!edit.value) return;
+    change({ ...edit.value, clips: result.clips }, true);
+    holdPlayHead();
+  },
+  editSteps: () => editSteps.value,
+  keepTranscript: (kept) => save({ transcript: kept }),
+});
+const lines = computed(() => auto.transcript.value?.transcript ?? data.value?.transcript);
+const fixable = computed(() => isFixableTranscript(edit.value?.videoPath ?? null, auto.transcript.value?.transcriptPath));
+const busy = computed(() => auto.status.value?.state === "queued" || auto.status.value?.state === "running");
+
+// A video opened on its own (from the file tree, or named alone) with nothing done to it yet is edited for the user.
+onMounted(() => {
+  const untouched = data.value?.wholeVideo === true && auto.transcript.value === null && !isRecord(savedState.value.edit);
+  void auto.resume(untouched);
+});
+
+function cutLine(line: TranscriptLine) {
+  if (!edit.value) return;
+  change(cutSpan(edit.value, line.start, line.end), true);
+  holdPlayHead();
+}
+
+function restoreLine(line: TranscriptLine) {
+  if (!edit.value) return;
+  change(restoreSpan(edit.value, line.start, line.end), true);
+  holdPlayHead();
 }
 
 const canSplit = computed(() => (edit.value ? canSplitAt(edit.value, outputTime.value) : false));
@@ -512,6 +576,22 @@ const canMove = (direction: number): boolean =>
       </div>
       <div class="ek-panel">
         <div class="ek-tabpanel">
+          <AutoEditNote :status="auto.status.value" :downloading="auto.downloading.value" :model-error="auto.modelError.value" @download="auto.download" />
+          <TranscriptPanel
+            :lines="lines"
+            :clips="clips"
+            :source-time="sourceTime"
+            :ready="status === 'ready'"
+            :busy="busy"
+            :fixable="fixable"
+            :fix-error="auto.fixError.value"
+            @play="playFrom"
+            @transcribe="auto.start('full')"
+            @auto-cut="auto.start('cut')"
+            @cut-line="cutLine"
+            @restore-line="restoreLine"
+            @fix-line="auto.fixLine"
+          />
           <section class="flex flex-col gap-1">
             <h3 class="ek-heading">{{ t("editVideo.clips") }}</h3>
             <ol class="flex flex-col gap-1">

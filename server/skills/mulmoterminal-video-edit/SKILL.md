@@ -36,8 +36,9 @@ unless they ask.
 
   (`ggml-small.bin` the same way.) Then `$model` is the file you downloaded.
 
-- `showInPane`, to open the result beside the terminal. In a project directory it exists only when
-  **Canvas** was switched on before the session started. Without it, give the user the file's path.
+- `showInPane`, to open the result beside the terminal. In a project directory a Claude or Codex cell
+  always has it; another agent has it only when **Canvas** was switched on before the session started.
+  Without it, give the user the file's path.
 - `editVideo`, to show the user the edit before you render it (section 2). It comes with **Canvas**
   too; without it, describe the plan in words instead.
 
@@ -84,6 +85,22 @@ the user what you are about to make with `editVideo`. It takes the whole plan in
 - `texts`: the subtitles and titles, each `{text, start, end, position}`. Their times are on the
   **edited** video — after the cuts and speed changes — and `position` is `top`, `middle` or
   `bottom`.
+
+For a talk or an interview, let editVideo find the cuts for you:
+
+- `autoCut: true` cuts the silences and too-quiet parts, and with `transcriptPath` the filler words
+  too ("えー", "あのー"). It replaces `clips`; the message says how much it kept.
+- `transcriptPath` is the video's transcript, `<name>.transcript.json`. The card lists what is said
+  beside the video and marks what the edit cuts. When there is none, editVideo's instructions give
+  the exact command that writes it beside the video (this machine's whisper.cpp; `--language en` for
+  English). Run it in the terminal, then call editVideo again with its path.
+
+The card can also do this without you. A video opened on its own (**Open in editVideo**, or a call
+with only `videoPath`) is transcribed and cut by MulmoTerminal itself, in the background, and the
+user corrects the result on the card: a line's cut can be undone or a line cut, and a line's text
+fixed, which is written back into the transcript. The card's **Transcribe and cut** and auto-cut
+buttons run the same job. So when the card already shows the edit the user wants, do not transcribe
+again: ask them to press **Send this edit to the agent**, and render what arrives.
 
 The Canvas plays the plan from the original: what is cut is skipped, each part plays at its speed,
 and the text appears over the picture at its times. Nothing is written. Ask the user to play it and
