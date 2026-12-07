@@ -8,6 +8,107 @@ This file records **what changed and why**. For **how to actually use** a new fe
 
 Entries here are folded into the next release's heading when it ships.
 
+## mulmoterminal@15.18.0 — 2026-12-07
+
+> **Setup guide:** [15.18.0 — The photo retouch card shows its file, and a closed Canvas puts the grid back](https://receptron.github.io/mulmoterminal/guide/en/v15.18.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.18.0.html))
+
+### Feature: retouchPhoto shows the open file's path, with more structure in its toolbar and sliders (#3886)
+
+- [#3887](https://github.com/receptron/mulmoterminal/pull/3887) — a path row above the toolbar (`PathBar.vue`) shows the open photo's folder, muted, and its file name, in bold. A long folder loses its start to the ellipsis, and the name stays whole. A button copies the path.
+  - **Toolbar**: buttons are grouped with dividers (Auto / view / history / Send), with Save at the far end. Auto is tinted with the accent colour. Auto and Send show their word beside the icon once the card is at least 520px wide (container query).
+  - **Sliders**: the track is capped so a name, its track and its value stay close. A changed value shows in the accent colour, and its name in bold.
+  - **Resetting one slider**: double-click its name, or press Delete or Backspace on the focused slider. It goes back to neutral, and one undo takes it back (`sliderResets.ts`, with `aria-keyshortcuts`).
+  - **Group headings** (`GroupHeading.vue`) carry a badge counting the sliders changed in that group.
+  - The shared `editorKit/kit.css` is unchanged, so the other editor cards keep their look. Plan: `plans/feat-3886-retouch-path-ui.md`.
+
+### Fix: closing the pane the grid enlarged a cell for gives the enlargement back (#3888)
+
+- [#3889](https://github.com/receptron/mulmoterminal/pull/3889) — from the tiled grid, these enlarge the cell so the pane has room: opening the Canvas, an agent's drawing, or an agent's `showInPane` / `requestCheck`. Closing the pane used to leave the cell enlarged in the roster, and the terminal stayed narrower than before.
+  - **The fix**: the grid marks an enlargement it made only for a pane (`TerminalGrid.enlargeForPane`). When the last pane and any checklist close, it gives the enlargement back. The checklist counts as closed when it is put away or its answers are sent.
+  - **When the zoom stays**: any change of the enlarged cell drops the mark for good, and so does a toggle the parent did not apply. An enlargement the user made, or moved, is never taken back.
+  - The rule is pure, in `src/components/paneEnlargement.ts`. Plan: `plans/fix-3888-pane-enlargement-give-back.md`.
+
+## mulmoterminal@15.17.0 — 2026-12-06
+
+> **Setup guide:** [15.17.0 — A video opened in editVideo is edited on its own, and you correct it on the card](https://receptron.github.io/mulmoterminal/guide/en/v15.17.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.17.0.html))
+
+### Feature: editVideo edits a video on its own, and the card corrects the result (#3883)
+
+- [#3884](https://github.com/receptron/mulmoterminal/pull/3884) — a video opened in editVideo on its own (**Open in editVideo**, or a call with only `videoPath`) is transcribed and cut without the agent. The server runs it as a background job (`server/backends/media/editVideoAutoEditJob.ts`, one job at a time, keyed by the video's real path): whisper.cpp through mulmorecast writes `<name>.transcript.json` beside the video, then mulmorecast cuts silence and filler words. The card follows the job's step (`/api/plugin/editVideo/autoEdit`, `useAutoEdit.ts`). It starts on its own only for a whole-video card with no transcript and no saved edit. A finished job's clips replace the edit only if the user changed nothing and fixed no line meanwhile.
+  - **Correcting on the card**: each transcript line can cut the part it covers from the edit or put it back (`spanEditing.ts`). Its text can be fixed, and the fix is written into the transcript's words (`transcriptCorrection.ts`, `/api/plugin/editVideo/transcriptLine`), so the next cut reads it. A fix is accepted only for the transcript beside the video the request names, one at a time per transcript, and not while a job runs.
+  - **Model**: never downloaded silently. The card offers editVideo's own download route (`/api/plugin/editVideo/model/download`), which needs transcribing's commands (`whisper-cli`, `ffmpeg`, `ffprobe`), not voice input's `whisper-server`. A video that already has a transcript beside it needs only what cutting needs.
+  - **Language**: voice input's language when the user fixed one, otherwise `auto` — the browser's language translated Japanese speech into English under an `en` browser.
+  - The card's Transcribe and cut buttons start the same server job instead of asking the agent. Rendering stays with **Send this edit to the agent**. The three routes are never forwarded to a remote host (the card plays its video through this machine's file grant). Plan: `plans/feat-3883-editvideo-auto-edit.md`.
+
+## mulmoterminal@15.16.0 — 2026-12-06
+
+> **Setup guide:** [15.16.0 — The ctx chip can show the tokens left](https://receptron.github.io/mulmoterminal/guide/en/v15.16.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.16.0.html))
+
+### UI: a click switches the ctx chip between percent and tokens left (#3878)
+
+- [#3879](https://github.com/receptron/mulmoterminal/pull/3879) — the cell header's context chip (`ModelContextBadge.vue`) is a `<button>`, so a click on it no longer zooms the cell (`shouldZoomOnHeaderClick` ignores buttons). A click switches it between `ctx 35%` and `ctx 130k left`, remaining = window − used, formatted by `formatTokens` like the usage chip. The choice is one for every cell, persisted in `localStorage` under `cellContextChipDisplay` (`src/composables/useContextChipDisplay.ts`, corrupt or blocked storage falls back to percent). No window, no usage and an overflow (usage past the recorded window, `ctx ?`) show no count in either mode. The tooltip carries used / window, the percent and the tokens left in both modes, plus a hint line (`tips.cell.contextShowRemaining` / `contextShowPercent`, all five locales); when the chip is switched from the keyboard while its tip is open, the tip is redrawn with the new hint. Plan: `plans/feat-3878-ctx-remaining-toggle.md`.
+
+### Dev: vite.config.ts loads under Vite's native config loader (#3880)
+
+- [#3881](https://github.com/receptron/mulmoterminal/pull/3881) — `yarn dev` warned that `vite.config.ts` used features `configLoader: 'native'` does not support, and the config did fail to load natively: a relative import without an extension, and one with `.js` where only a `.ts` exists. Both relative imports now end in `.ts`, and `tsconfig.test-server.json` (which type-checks the config through `test/config`) allows that, as `tsconfig.node.json` already did. The bundled and native loaders produce the same config. Plan: `plans/chore-3880-vite-config-native-loader.md`.
+
+## mulmoterminal@15.15.0 — 2026-12-06
+
+> **Setup guide:** [15.15.0 — A video edit can cut silences and filler words, and shows what is said](https://receptron.github.io/mulmoterminal/guide/en/v15.15.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.15.0.html))
+
+### Plugin: editVideo auto-cuts with mulmorecast and shows the transcript (#3872)
+
+- [#3875](https://github.com/receptron/mulmoterminal/pull/3875) — `mulmorecast` ^0.2.1 is a dependency. `editVideo` takes `autoCut: true` and `transcriptPath` (a mulmorecast `transcript.json`). With `autoCut`, the server runs mulmorecast's `planEdit` (silence, and with a transcript the filler words) and the kept frame ranges become the card's clips (`plugins/editVideo/autoCut.ts`); a failed auto-cut or an unreadable transcript is said in the message, with the failure's text bounded, and the card is drawn from the clips given. The transcript is read with a size bound, validated by `parseTranscriptJson`, and stored in the card's data as lines a sentence long, split at a comma past 8 s (`plugins/editVideo/transcript.ts`). The card lists them beside the player (`TranscriptPanel.vue`), outlining the line being played, striking out lines no clip keeps (`outputTimeOfSpan` in `timeline.ts`) and seeking on press. Transcription is not run inside the tool call, since the MCP bridge's fetch gives up after 5 minutes: with no transcript, the instructions carry the `mulmorecast transcribe` command (whisper.cpp, the model in the workspace's `models`), and the card's **Transcribe** and cut buttons ask the agent through `sendTextMessage`. `MAX_CLIPS` rises from 200 to 2000. The server half lives in `server/backends/media/editVideoRecast.ts` because plugin files are type-checked as browser code. Plan: `plans/feat-3872-edit-video-mulmorecast.md`.
+
+### Dev: the verify-scratch helper drops CLIENT_PORT (#3871)
+
+- [#3873](https://github.com/receptron/mulmoterminal/pull/3873) — `scripts/verify-scratch.ts start` passed its environment to the scratch server, so from a `yarn dev` cell it inherited `CLIENT_PORT`, redirected `/` to the live Vite and never became ready. `CLIENT_PORT` is now dropped alongside `TMUX_TMPDIR`.
+
+## mulmoterminal@15.14.1 — 2026-12-06
+
+> **Setup guide:** [15.14.1 — The storyboard's Edit tab is readable on a dark theme](https://receptron.github.io/mulmoterminal/guide/en/v15.14.1.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.14.1.html))
+
+### Deps: the storyboard Edit tab keeps dark text on a dark theme
+
+- [#3869](https://github.com/receptron/mulmoterminal/pull/3869) — `@mulmocast/beat-editor` ^2.0.1 and `@mulmoclaude/mulmoscript-plugin` ^8.0.1. beat-editor painted white surfaces without setting a text colour, so on a dark theme its fields and Inspector labels inherited the theme's light foreground and were barely readable. 2.0.1 puts `text-stone-900` on the editor roots, and plugin 8.0.1 is rebuilt on it so the sheet injected into the pane's shadow root carries the rule; both halves are needed. No source changes. Plan: `plans/fix-edit-tab-text-colour.md`.
+
+## mulmoterminal@15.14.0 — 2026-12-05
+
+> **Setup guide:** [15.14.0 — Slides are drawn with the MulmoCast deck 3 layouts](https://receptron.github.io/mulmoterminal/guide/en/v15.14.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.14.0.html))
+
+### Deps: the MulmoCast deck 3 family
+
+- [#3865](https://github.com/receptron/mulmoterminal/pull/3865) — `@mulmocast/deck` ^3.0.0, `@mulmocast/beat-editor` ^2.0.0, `@mulmocast/types` and `mulmocast` ^2.25.0, deduplicated to one copy each in `yarn.lock`; the deck 2 / beat-editor 1 / mulmocast 2.24 entries and what only they pulled in are gone. No source changes: every name `@mulmoclaude/mulmoscript-plugin` imports from them still exists. Plan: `plans/deps-deck-3.md`.
+- [#3868](https://github.com/receptron/mulmoterminal/pull/3868) — `@mulmoclaude/mulmoscript-plugin` ^8.0.0, the plugin's deck-3 major. It peers deck ^3 / beat-editor ^2 / types and `mulmocast` ^2.25, so the install-time peer warnings that 7.1.1 raised against the versions above are gone. Its prebuilt sheet is built from beat-editor 2, so the storyboard's Edit tab, which renders in the plugin's shadow root and is styled only by that sheet, now has deck 3's classes: a `timeline` slide's track runs through its dots (`top-[19px]`) and `columns` cards are equal height. The plugin's JavaScript and type declarations are unchanged from 7.1.1, so no source changes.
+
+## mulmoterminal@15.13.1 — 2026-12-05
+
+> **Setup guide:** [15.13.1 — A conversation moved to the background no longer empties the cell](https://receptron.github.io/mulmoterminal/guide/en/v15.13.1.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.13.1.html))
+
+### Server: keep reading the pre-fork conversation until the fork has a turn (#3860)
+
+- [#3862](https://github.com/receptron/mulmoterminal/pull/3862) — a SessionStart `fork` (← moves the conversation to the background) re-pointed the cell's cleared mark at the forked id at once (#3538), but the forked transcript is metadata only (`ai-title`, `agent-name`) until the fork's first turn copies the pre-fork history into it. The activity timeline, conversation pane, header reply, prompts pane and the restart's `--resume` therefore read an empty file. The mark now records `forkedFrom` (what `transcriptIdOf` returned when the fork arrived), persisted and shape-checked like `claudeId`. `currentTranscriptId()` returns it while the forked transcript has no `user`/`assistant` record, decided by a bounded head read (`server/session/transcript/fork-conversation.ts`, `fork-conversation-read.ts`) whose positive answer is cached per file. The restart (`ws-routes.ts`) resumes `transcriptIdOf()`, the prompts pane reads the same id (`promptHistoryId()`), and a `/resume` back to `forkedFrom` is a new move, `unfollow`, which restores the mark without drawing a new boundary. `writeMark` keeps the stored cwd when a hook names none, and the boot prune counts `forkedFrom` as a named transcript. FAQ (en, ja) notes the window before the fork's first turn. Reported in #3860.
+
+## mulmoterminal@15.13.0 — 2026-12-04
+
+> **Setup guide:** [15.13.0 — Claude and Codex can draw on the Canvas in any folder](https://receptron.github.io/mulmoterminal/guide/en/v15.13.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.13.0.html))
+
+### Server / UI: the render tool group is always on for claude and codex project cells (#3858)
+
+- [#3859](https://github.com/receptron/mulmoterminal/pull/3859) — a project (grid) cell got GUI tools only from its directory's own registration (`claude mcp add -s local`, written by the launcher's switches), so a folder never switched on gave the agent no Canvas, and a switch reached only cells started after it. Claude and codex cells are now handed the `render` group at every spawn, under the same `mulmoterminal-render` server id, as a generated `--mcp-config` (claude) or `-c mcp_servers.*` overrides (codex); nothing is written to `~/.claude.json`. Claude on the default login reads the registration itself and is handed `render` only when it is not registered, so one id is never configured twice; codex and claude on a second login (#2215) get the registered groups plus `render`. The rule is the pure `common/alwaysOnToolGroups.ts`, asked through `server/session/spawn/setup/cell-mcp-groups.ts` (formerly `accounts/account-mcp.ts`). `presentBrep`, which runs agent-written JavaScript in the server process without a sandbox, is withheld from the always-on part: such a url carries `?alwaysOn=1`, and the group route leaves the tool out of `tools/list` and refuses it on `tools/call`; a registered `render` serves it as before. The launch form keeps the render switch for claude and codex with an "always on · tick to add presentBrep" note. Copilot, agy, grok, muse and cursor are unchanged.
+
+### Docs: installing a plugin from a GitHub release, by example
+
+- [#3857](https://github.com/receptron/mulmoterminal/pull/3857) — the installed-plugins guide (en, ja) walks through installing [gui-chat-plugin-pdf](https://github.com/michiof/gui-chat-plugin-pdf) from its GitHub release with `mulmoterminal plugin add github:michiof/gui-chat-plugin-pdf#v0.1.0`.
+
+## mulmoterminal@15.12.2 — 2026-12-04
+
+> **Setup guide:** [15.12.2 — An enlarged cell shows a question at its full width](https://receptron.github.io/mulmoterminal/guide/en/v15.12.2.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.12.2.html))
+
+### Server: a turn stopped on a dialog applies a held width at once (#3848)
+
+- [#3854](https://github.com/receptron/mulmoterminal/pull/3854) — while a session's agent is in a turn, a new cell width is held so a mid-reply SIGWINCH adds no extra screen copy to the tmux history (#2943). A turn stopped on AskUserQuestion or a permission dialog still counted as working, so enlarging the cell to answer it left the pane at the old width and the choices rendered cut or overlapping until the turn ended. A width is now held only while the session is working and not blocked on a dialog (`holdsWidth` in `server/session/pty/held-width.ts`; blocked is `waiting` under the dialog label, the same split as the UI's `activityStatus`). The lifecycle releases a held width on the edge where that stops: the turn's end, or a dialog opening mid-turn. A `waiting` under another label (an unread mark) still holds. Reported in #3848; the time-limit / manual-button follow-up (#3855) was closed as not planned.
+
 ## mulmoterminal@15.12.1 — 2026-12-04
 
 > **Setup guide:** [15.12.1 — Typing no longer waits while a list asks tmux](https://receptron.github.io/mulmoterminal/guide/en/v15.12.1.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.12.1.html))

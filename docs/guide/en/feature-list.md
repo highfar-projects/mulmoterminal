@@ -5,7 +5,7 @@ layout: default
 parent: Essentials
 grand_parent: English
 nav_order: 7
-as_of: 15.12.1
+as_of: 15.18.0
 description: "What MulmoTerminal can do today, briefly, grouped by area."
 ---
 
@@ -79,7 +79,7 @@ More: [Which coding agent](agents.html) · [Several $200 plans](token-rotation.h
 
 ### GUI tools
 - A workspace cell gets the whole set of GUI tools (canvas, sheets, charts, …) however it was started
-- Your claude.ai connectors and your own MCP servers work in workspace cells; a project cell (Muse included) gets the tools enabled for its directory
+- Your claude.ai connectors and your own MCP servers work in workspace cells; a project cell (Muse included) gets the tools enabled for its directory, and a Claude or Codex cell always has the Canvas (render) tools
 - An agent can start a session with only some of the tools
 - Install gui-chat-protocol plugins from npm, a GitHub release (by `github:owner/repo` or the address the browser shows; a private one with `GITHUB_TOKEN`) or a local `.tgz` — `mulmoterminal plugin add`, or Settings → Installed plugins (check first, then install) — into the workspace ledger MulmoClaude reads too; the agent calls their tools and their results are drawn on the Canvas. A change is picked up without a restart: new cells, an open page and a running Claude Code all follow it
 - **Make a plugin** in Settings → Installed plugins starts an agent that asks what the tool should do, builds it from the template, installs it and tries it with you, and on request hands it to other people as a GitHub release or on npm
@@ -176,7 +176,7 @@ More: [Feature reference](features.html)
 ### With the agent
 - The agent opens a file in the side pane, choosing the view and the line
 - The agent puts up a checklist, and your OK / NG and notes come back as your next message; closing it unsent is reported too
-- A bundled skill edits video with ffmpeg (cuts, joins, subtitles and more), showing its plan on the Canvas first, in the same dark editor: the card plays the edit from the original, and you trim, split, reorder and delete clips and edit and retime the text before it is rendered; a video picked in the file tree starts as one clip of its whole length
+- A bundled skill edits video with ffmpeg (cuts, joins, subtitles and more), showing its plan on the Canvas first, in the same dark editor: the card plays the edit from the original, and you trim, split, reorder and delete clips and edit and retime the text before it is rendered; a video picked in the file tree starts as one clip of its whole length. Beside the player the card lists what is said, a sentence a line, playing from a line when it is pressed and striking out what the edit cuts; a video opened from the file tree is transcribed on this machine (whisper.cpp) and its silences and filler words cut (mulmorecast) on its own, in the background, and you correct the result there: cut a line's part or put it back, and fix a line's text in the transcript
 
 ## Git, worktrees and PRs
 
@@ -253,7 +253,7 @@ More: [From a collection](from-collection.html) · [MulmoCast videos](mulmocast.
 - Open Markdown, HTML and MulmoScript files on the canvas without an agent
 - Open any app (a GUI tool or an installed plugin) for any cell, whatever tools its folder switched on: name it and the agent opens it, press **Apps** on the canvas (or **Apps on the Canvas** in the command palette) to fill in its form yourself, or run `mulmoterminal app` from a shell
 - Turn a plan into a canvas page whose choices come back as your next message
-- Retouch a photo with the agent, in a dark editor with its controls in tabs: light, colour, detail and effects sliders (folding groups, with the photo kept in view), filters, straighten, rotate, flip, perspective and crop, masks (gradient, ellipse or a painted brush) for part of the photo, and Auto, where the agent decides from the card's measurements; the original is kept and the result saved as JPEG
+- Retouch a photo with the agent, in a dark editor with its controls in tabs: light, colour, detail and effects sliders (folding groups, with the photo kept in view), filters, straighten, rotate, flip, perspective and crop, masks (gradient, ellipse or a painted brush) for part of the photo, and Auto, where the agent decides from the card's measurements; the card shows the open file's path, marks the sliders you changed, and puts one back with a double-click; the original is kept and the result saved as JPEG
 - Lay out an image from layers (photos, text, shapes, fills), in the same dark editor: the agent builds it, you move, resize, turn, reorder and edit layers on the card, with a blend mode per layer and light and colour adjustments per photo, and export PNG or JPEG
 - Draw in vectors (paths, shapes, text, groups), in the same dark editor: the agent draws named objects; you move, scale and turn them, edit a path's points, draw with a pen, pick objects from a tree, duplicate and delete them, set fill and outline, align and distribute, and save SVG or PNG
 - Animate a vector drawing with keyframes, in the same dark editor: the card plays it, you retime and add keyframes on a timeline, and save an animated SVG, a single frame, or a WebM video
@@ -307,7 +307,7 @@ More: [Blueprints](blueprints.html)
 
 More: [Feature reference](features.html)
 
-- A cell's header shows the model, context used and total tokens
+- A cell's header shows the model, context used and total tokens; a click switches the context chip between how full it is and the tokens left
 - The toolbar shows Claude's and Codex's usage limits (5 hours, 7 days) per account; set the interval or turn it off
 - **Usage** looks back over recent weeks: spend, conversations and PRs by week, project and agent, with a breakdown by model and tokens
 - **Processes** shows each session's processes to stop them, and worktrees that can be removed

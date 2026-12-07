@@ -33,6 +33,8 @@ const mocks = vi.hoisted(() => ({
   transcripts: [] as string[],
   // The successor each cleared session's mark records (#3325).
   successors: new Map<string, string>(),
+  // The transcript a still-empty fork left, which the cell reads instead of the successor (#3860).
+  pendingForks: new Map<string, string>(),
 }));
 
 // Replaced by a test that holds the GUI tool restriction log back, as a restart can.
@@ -72,7 +74,7 @@ vi.mock("../../../server/session/transcript/cleared-transcripts.js", async (impo
   return {
     ...actual,
     clearedTranscripts: { has: (id: string) => mocks.successors.has(id) },
-    clearedClaudeIdOf: (id: string) => mocks.successors.get(id),
+    transcriptIdOf: (id: string) => (mocks.successors.has(id) ? (mocks.pendingForks.get(id) ?? mocks.successors.get(id) ?? null) : id),
   };
 });
 vi.mock("../../../server/agents/antigravity/antigravity-session.js", async (importOriginal) => ({
@@ -177,6 +179,7 @@ beforeEach(() => {
   mocks.onEnsureWorktreeEnv = () => {};
   mocks.transcripts = [];
   mocks.successors.clear();
+  mocks.pendingForks.clear();
   nowMs += 60_000;
   registeredGuiMcpGroups.mockResolvedValue(["render"]);
   account.bound = false;
@@ -198,13 +201,22 @@ describe("/ws/codex after a server restart (tmux survivor, no live pty)", () => 
     mocks.rememberedCwd = "/where-it-really-runs";
     await handleCodexConnection(makeDeps(), fakeWs() as unknown as WebSocket, request(`&gui=0&session=${SID}`));
     expect(registeredGuiMcpGroups).toHaveBeenCalledWith("/where-it-really-runs", expect.anything());
-    expect(spawnCodexPty).toHaveBeenCalledWith(SID, expect.anything(), null, dir, false, { mcpGroups: ["render"] });
+    expect(spawnCodexPty).toHaveBeenCalledWith(SID, expect.anything(), null, dir, false, { mcpGroups: ["render"], alwaysOnOnly: [] });
+  });
+
+  it("hands a codex grid cell render on top of whatever its directory registered (#3858)", async () => {
+    registeredGuiMcpGroups.mockResolvedValue(["external"]);
+    await handleCodexConnection(makeDeps(), fakeWs() as unknown as WebSocket, request("&gui=0"));
+    expect(spawnCodexPty).toHaveBeenCalledWith(expect.any(String), expect.anything(), null, dir, false, {
+      mcpGroups: ["render", "external"],
+      alwaysOnOnly: ["render"],
+    });
   });
 
   it("reads the directory's groups from the request cwd for a genuinely fresh grid cell", async () => {
     await handleCodexConnection(makeDeps(), fakeWs() as unknown as WebSocket, request("&gui=0"));
     expect(registeredGuiMcpGroups).toHaveBeenCalledWith(dir, expect.anything());
-    expect(spawnCodexPty).toHaveBeenCalledWith(expect.any(String), expect.anything(), null, dir, false, { mcpGroups: ["render"] });
+    expect(spawnCodexPty).toHaveBeenCalledWith(expect.any(String), expect.anything(), null, dir, false, { mcpGroups: ["render"], alwaysOnOnly: [] });
   });
 
   // The spawn reads the restriction synchronously (#3033): a resume that ran ahead of the log would
@@ -312,19 +324,27 @@ describe("tmux survivor identity (#1537)", () => {
 
 // A grid cell on a second login reads its account's `.claude.json`, which has none of the
 // launcher's per-directory switches — so the handler reads them and passes them to the spawn.
-describe("/ws (claude) on a second login (#2215)", () => {
+// Every claude grid cell is also handed render when its directory lacks it (#3858).
+describe("/ws (claude) directory groups at spawn (#2215, #3858)", () => {
   const groupsPassed = (): unknown => {
     const calls: unknown[][] = spawnClaudePty.mock.calls;
     return calls.at(-1)?.[3];
   };
 
-  it("hands a project cell on an account its directory's GUI groups", async () => {
+  it("hands a project cell on an account its directory's GUI groups, plus render", async () => {
     account.bound = true;
+    registeredGuiMcpGroups.mockResolvedValue(["data"]);
     await handleClaudeConnection(makeDeps(), fakeWs() as unknown as WebSocket, request("&gui=0"));
-    expect(groupsPassed()).toMatchObject({ directoryMcpGroups: ["render"] });
+    expect(groupsPassed()).toMatchObject({ directoryMcpGroups: ["render", "data"], alwaysOnOnly: ["render"] });
   });
 
-  it("hands none on the default login, where the cell reads them itself", async () => {
+  it("hands a default-login cell render when its directory has not registered it", async () => {
+    registeredGuiMcpGroups.mockResolvedValue(["data"]);
+    await handleClaudeConnection(makeDeps(), fakeWs() as unknown as WebSocket, request("&gui=0"));
+    expect(groupsPassed()).toMatchObject({ directoryMcpGroups: ["render"], alwaysOnOnly: ["render"] });
+  });
+
+  it("hands a default-login cell nothing when it registered render, since it reads that itself", async () => {
     await handleClaudeConnection(makeDeps(), fakeWs() as unknown as WebSocket, request("&gui=0"));
     expect(groupsPassed()).toMatchObject({ directoryMcpGroups: [] });
   });
@@ -357,6 +377,19 @@ describe("/ws (claude) reconnect of a cleared session", () => {
     const [sessionId, resume] = resumed() ?? [];
     expect(resume).toBeNull();
     expect(sessionId).not.toBe(SID);
+  });
+
+  // ← forked to an id whose transcript is metadata only: the restart reopens the conversation (#3860).
+  it.each([
+    ["an earlier successor", SUCCESSOR],
+    ["the cell's own transcript", SID],
+  ])("resumes %s while the fork it moved to is still empty", async (_label, before) => {
+    const FORKED = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee04";
+    mocks.successors.set(SID, FORKED);
+    mocks.pendingForks.set(SID, before);
+    mocks.transcripts = [`${dir}:${SID}`, `${dir}:${SUCCESSOR}`, `${dir}:${FORKED}`];
+    await handleClaudeConnection(makeDeps(), fakeWs() as unknown as WebSocket, request(`&session=${SID}`));
+    expect(resumed()).toEqual([SID, before]);
   });
 
   it("resumes its own transcript when the session is not cleared", async () => {

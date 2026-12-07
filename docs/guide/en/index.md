@@ -8,8 +8,8 @@ description: A browser-terminal cockpit for running several AI coding agents in 
 
 # MulmoTerminal Guide (English)
 
-> **15.12.1 is out.** A fix: typing in a cell no longer waits while the page's lists ask tmux, which
-> showed as lag on Windows with psmux. [Setup guide](v15.12.1.html)
+> **15.18.0 is out.** The photo retouch card shows which file is open, and closing a Canvas the grid
+> enlarged a cell for puts the grid back as it was. [Setup guide](v15.18.0.html)
 
 ## What is MulmoTerminal? {#what-is}
 
