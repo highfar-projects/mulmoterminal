@@ -254,8 +254,8 @@ const { reattachPty, handleClientFrame, handleClientClose } = createConnectionHa
     tmuxCancelCopyMode(id);
     paneModeWatch.requestCheck(id);
   },
-  // Fork-only: nor while a dialog shows, which the activity record misses in a viewed pane.
-  holdsWidth: (id) => holdsWidth(activity.get(id)) && !dialogInView(id),
+  // Fork-only: nor while an AskUserQuestion shows, which upstream covers only from #3919 (dialog-in-view.ts).
+  holdsWidth: (id) => holdsWidth(activity.get(id), lastHookEvent.get(id)) && !dialogInView(id),
 });
 
 // A width a resize frame asked for while it was held, applied now that the hold is over (#2943, #3848).
@@ -296,7 +296,7 @@ const lifecycle = createSessionLifecycle({
   forgetPaneMode: (id) => paneModeWatch.forget(id),
   onWidthHoldEnded: (id) => releaseHeldWidth(id),
 });
-const { cancelReap, reap, armReapForDetached, publishActivity, setWorking, setWaiting, raiseDialog } = lifecycle;
+const { cancelReap, reap, armReapForDetached, publishActivity, setWorking, setWaiting, raiseDialog, noteHookEventMoved } = lifecycle;
 
 // AI-title bookkeeping (session/list/session-title.ts). publishActivity stays here — it
 // publishes the whole session row, of which the title is one field.
@@ -486,6 +486,7 @@ mountAppRoutes(app, {
   setWorking,
   setWaiting,
   raiseDialog,
+  noteHookEventMoved,
   publishActivity,
 });
 
