@@ -43,6 +43,7 @@ import { bufferIsShort, readBufferShape } from "./terminalBufferHealth";
 import { disposeTerminal, loadCanvasRenderer } from "./terminalRenderer";
 import { initialFitGate, reportOnScreen, requestFit, type FitGate } from "./terminalFitGate";
 import { createPtySizeSender, type PtySizeSender } from "./ptyWidthSettle";
+import { applyHeldWidth, forgetHeldWidth, isPtyWidthFrame, showHeldWidth, type HeldWidthSlot } from "./heldPtyWidth";
 import type { CanvasAddon } from "@xterm/addon-canvas";
 import "@xterm/xterm/css/xterm.css";
 import { connWsUrl, type ConnTargetUrlInput } from "../components/wsUrl";
@@ -140,7 +141,7 @@ const sameFont = (a: TerminalFont, b: TerminalFont): boolean => a.size === b.siz
 
 const DEFAULT_FONT: Readonly<TerminalFont> = { size: TERMINAL_FONT_SIZE_DEFAULT, family: TERMINAL_FONT_FAMILY_DEFAULT };
 
-interface Conn {
+interface Conn extends HeldWidthSlot {
   key: string;
   term: Terminal;
   fitAddon: FitAddon;
@@ -228,6 +229,8 @@ function fitAndSyncSize(c: Conn): void {
   if (!step.fit) return;
   try {
     c.fitAddon.fit();
+    c.fitted = { cols: c.term.cols, rows: c.term.rows };
+    showHeldWidth(c);
   } catch {
     // host not laid out yet
   }
@@ -486,8 +489,10 @@ function ensure(key: string, target: ConnTarget, font: TerminalFont): Conn {
     // Both callbacks run later, never during this initializer, so they may name `c`.
     ptySize: createPtySizeSender(
       () => (c.released ? null : c.ws),
-      () => c.term,
+      () => c.fitted ?? c.term,
     ),
+    fitted: null,
+    heldCols: null,
   };
   conns.set(key, c);
   connView.set(key, initialConnView(target.cwd));
@@ -566,6 +571,7 @@ function connect(c: Conn) {
   // bytes instead of scrolling (#737).
   c.swallowedMouseModes.clear();
   c.sawExit = false;
+  forgetHeldWidth(c); // fork-only: heldPtyWidth.ts
   setStatus(c, "connecting");
   // Drop the previous session's resolved cwd so the Run menu can't list/launch the
   // prior project's scripts before the new `session` message arrives.
@@ -654,6 +660,8 @@ function handleMessage(c: Conn, event: MessageEvent) {
   } else if (msg.type === "credential") {
     c.knownCredential = credentialOf(msg);
     c.handlers.onCredential?.(c.knownCredential);
+  } else if (isPtyWidthFrame(msg)) {
+    if (applyHeldWidth(c, msg)) fitAndSyncSize(c);
   } else if (msg.type === "paneMode" || msg.type === "heat") {
     if (applyViewFrame(connView.get(c.key), msg)) c.wheel.forgetScrollDebt();
   } else {

@@ -9,7 +9,8 @@ import { MARKED_UNREAD_EVENT } from "../../../common/markedUnread.js";
 import type { IPty } from "node-pty";
 import type { WebSocket } from "ws";
 import { messageOf } from "../../errors.js";
-import { isResizeFrame } from "../ws-frames.js";
+import { isResizeFrame, sendFrame } from "../ws-frames.js";
+import { ptyWidthFrame } from "../../../common/ptyWidthFrame.js";
 import { resizeDecision, type PtySize } from "./held-width.js";
 import { isRecord } from "../../../common/isRecord.js";
 import { boundedTail, stripTerminalQueries, terminalModePrefix } from "./terminal-replay.js";
@@ -164,6 +165,8 @@ function applyResizeFrame(entry: PtyEntry, sessionId: string, size: PtySize, dep
   const decision = resizeDecision(deps.holdsWidth?.(sessionId) ?? false, appliedSizeOf(entry), size);
   entry.heldSize = decision.held;
   resizePty(entry, sessionId, decision.apply, deps);
+  // Fork-only: the browser shows the pty's width while one is held (common/ptyWidthFrame.ts).
+  sendFrame(entry.ws, ptyWidthFrame(decision.held ? decision.apply.cols : null));
 }
 
 /** The hold ended (the turn ended, or a dialog opened): the width held back goes to the pty now. */
@@ -172,6 +175,7 @@ export function releaseHeldSize(entry: PtyEntry, sessionId: string, deps: Resize
   if (!held) return;
   entry.heldSize = null;
   resizePty(entry, sessionId, held, deps);
+  sendFrame(entry.ws, ptyWidthFrame(null));
 }
 
 function resizePty(entry: PtyEntry, sessionId: string, size: PtySize, deps: ResizeDeps): void {

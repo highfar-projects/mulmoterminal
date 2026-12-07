@@ -57,6 +57,8 @@ export interface XtermTermState {
   /** How many terminals the manager has constructed for this state. The rebuild (#846) is
    *  otherwise invisible from outside: it swaps `c.term` for a fresh one behind the slot key. */
   constructed: number;
+  /** Every `term.resize(cols, rows)` the manager made, in order. */
+  resizes: Array<[number, number]>;
   /** `term.unicode`, shared by every terminal built on this state: which width table is active, and
    *  the version of every provider registered, in order. */
   unicode: { activeVersion: string; registered: string[]; register(provider: { version: string }): void };
@@ -88,6 +90,7 @@ export function createXtermState(): { termState: XtermTermState; keyState: Xterm
       onBufferChange: null,
       onWriteParsed: null,
       constructed: 0,
+      resizes: [],
       unicode: createUnicodeDouble(),
     },
     keyState: { handler: () => true },
@@ -111,13 +114,25 @@ function bufferNamespace(termState: XtermTermState) {
   };
 }
 
+// The size, and `resize`: the fork's held width (heldPtyWidth.ts) resizes xterm itself, recorded for its spec.
+function resizableTerm(termState: XtermTermState) {
+  return class {
+    cols = 80;
+    rows = 24;
+    resize(cols: number, rows: number): void {
+      this.cols = cols;
+      this.rows = rows;
+      termState.resizes.push([cols, rows]);
+    }
+  };
+}
+
 export function xtermModule(termState: XtermTermState, keyState: XtermKeyState) {
   return {
-    Terminal: class {
+    Terminal: class extends resizableTerm(termState) {
       options: Record<string, unknown> = {};
-      cols = 80;
-      rows = 24;
       constructor(opts: Record<string, unknown>) {
+        super();
         // The SAME object, not a copy: setFont/setTheme mutate `term.options` after construction,
         // and a test that only saw the constructor argument could not tell whether they landed.
         this.options = opts;
