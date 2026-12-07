@@ -41,6 +41,7 @@ import { configuredRemoteUpgrade } from "./backends/hostGateway/configuredRemote
 import { configuredRemoteSessionsRelay, followRemoteSessionChannels } from "./backends/hostGateway/configuredRemoteSessionsRelay.js";
 import { createConnectionHandlers, releaseHeldSize } from "./session/pty/pty-connection.js";
 import { holdsWidth } from "./session/pty/held-width.js";
+import { dialogInView } from "./session/pty/dialog-in-view.js";
 import { createTmuxSizeSync } from "./session/pty/tmux-size-sync.js";
 import { createIssueSessionSpawner } from "./session/spawn/issue-session-spawn.js";
 import { bindSessionAccount } from "./session/session-home.js";
@@ -253,7 +254,8 @@ const { reattachPty, handleClientFrame, handleClientClose } = createConnectionHa
     tmuxCancelCopyMode(id);
     paneModeWatch.requestCheck(id);
   },
-  holdsWidth: (id) => holdsWidth(activity.get(id)),
+  // Fork-only: nor while a dialog shows, which the activity record misses in a viewed pane.
+  holdsWidth: (id) => holdsWidth(activity.get(id)) && !dialogInView(id),
 });
 
 // A width a resize frame asked for while it was held, applied now that the hold is over (#2943, #3848).
@@ -455,6 +457,7 @@ mountAppRoutes(app, {
   isAllowedHost,
   rateLimits,
   onRateLimited: (sessionId) => logMove(sessionId, "hit its usage limit", rotateOnLimit(limitRotationDeps, sessionId)),
+  onDialogShown: (sessionId) => releaseHeldWidth(sessionId),
   onTurnEnded: (sessionId) => logMove(sessionId, "ended a turn at the switch line", rotateNearLimit(limitRotationDeps, sessionId)),
   isAllowedOrigin,
   publish: (channel, data) => pubsub?.publish(channel, data),

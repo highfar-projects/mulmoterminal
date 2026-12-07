@@ -200,6 +200,8 @@ export interface AppRouteDeps extends SessionActivityDeps {
   onRateLimited?: (sessionId: string) => void;
   /** A live session's turn ended: move it if its credential is at the switch line (#2919). */
   onTurnEnded?: (sessionId: string) => void;
+  /** Fork-only: a dialog opened in a session — release a width held for its turn. */
+  onDialogShown?: (sessionId: string) => void;
   isAllowedOrigin: (origin: string | undefined, remoteAddress: string | undefined) => boolean;
   /** How much of a session's output the screen capture reads (the PTY buffer's cap). */
   outputBufferLimit: number;
@@ -691,6 +693,7 @@ function mountSessionFacingRoutes(app: Express, deps: AppRouteDeps): void {
     uiPort: String(process.env.CLIENT_PORT || PORT),
     ...(deps.onRateLimited ? { onRateLimited: deps.onRateLimited } : {}),
     ...officeHooks(deps.onTurnEnded),
+    ...(deps.onDialogShown ? { onDialogShown: deps.onDialogShown } : {}),
   });
 
   // The tools pane: the toolResult sink, its replay, the available-tool list and the
