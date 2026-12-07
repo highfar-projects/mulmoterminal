@@ -55,6 +55,7 @@ import { forgetUserInputClock, stopWatchingOtherWrites } from "./write-to-sessio
 import { stopWatchesFor } from "./shared-app-watches.js";
 import { killPty } from "./pty/pty-kill.js";
 import { holdsWidth } from "./pty/held-width.js";
+import { forgetDialogInView } from "./pty/dialog-in-view.js";
 
 // The channel every session row is published on.
 export const SESSIONS_CHANNEL = "sessions";
@@ -201,6 +202,7 @@ function reap(deps: SessionLifecycleDeps, id: string) {
   deps.forgetPaneMode(id);
   titleInFlight.delete(id);
   lastHookEvent.delete(id);
+  forgetDialogInView(id);
   forgetAgentStartup(id);
   promptCounts.delete(id);
   promptCountWhenHostTyped.delete(id);

@@ -46,6 +46,7 @@ import { notifyTaskFinished } from "../session/activity/task-push.js";
 import { preferredHeaderPrompt } from "../session/transcript/transcript.js";
 import { failPendingTranslation } from "../session/scheduled/translation-worker.js";
 import type { SessionActivityDeps } from "../session/activity/session-activity-deps.js";
+import { noteDialogHook } from "../session/pty/dialog-in-view.js";
 import { publishesDirConfig, toolHookRecord, type ToolCallEnd, type ToolCallStart, type ToolHookPayload } from "../session/activity/tool-hook.js";
 
 // The header shows one line, so a longer prompt is stored truncated rather than in full.
@@ -71,6 +72,9 @@ export interface HookDeps extends SessionActivityDeps {
   /** The session moved to another conversation (a `/clear`, a `/resume` to or from ours): whatever
    *  the previous one was told, this one was not. */
   onConversationChanged?: (sessionId: string) => void;
+  /** Fork-only: a dialog opened in this session, whichever pane shows it — a held width is due now
+   *  (server/session/pty/dialog-in-view.ts). Absent: nothing reacts to one. */
+  onDialogShown?: (sessionId: string) => void;
 }
 
 // Activity hooks update a session's working / needs-attention flags. `active` (this
@@ -368,7 +372,7 @@ async function handleHookRequest(deps: HookDeps, req: Request, res: Response) {
     // As it ARRIVES, before any awaited work below: recorded later, a slow hook finishing second would
     // overwrite the one after it, or write the record back after its session was reaped. Every hook,
     // whatever flag it moves, and live sessions only — nothing reaps an id with no pty.
-    if (entry) noteHookEvent(sessionId, event, fields.notificationType);
+    if (entry) noteHookEvent(deps, sessionId, fields);
     else noteUnattachedHook(sessionId);
     const active = !!(entry && entry.active);
     const cwd = resolveHookCwd(body.cwd, entry?.cwd);
@@ -408,11 +412,14 @@ async function handleHookRequest(deps: HookDeps, req: Request, res: Response) {
   res.json({ ok: true });
 }
 
-function noteHookEvent(sessionId: string, event: string, notificationType: string | undefined): void {
+function noteHookEvent(deps: HookDeps, sessionId: string, fields: HookFields): void {
+  const { event, toolName, notificationType } = fields;
   noteAgentHook(sessionId);
   if (event === "UserPromptSubmit") promptCounts.set(sessionId, (promptCounts.get(sessionId) ?? 0) + 1);
   const next = nextHookEvent(lastHookEvent.get(sessionId), event, notificationType);
   if (next !== undefined) lastHookEvent.set(sessionId, next);
+  // Fork-only: a dialog drops the width hold even in a viewed pane (server/session/pty/dialog-in-view.ts).
+  if (noteDialogHook(sessionId, event, toolName, notificationType) === "opened") deps.onDialogShown?.(sessionId);
 }
 
 export function mountHookRoute(app: Express, deps: HookDeps) {
