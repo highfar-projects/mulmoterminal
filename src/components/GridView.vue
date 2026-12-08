@@ -553,7 +553,14 @@ const adjacentCwd = (uid: number): string =>
 // in view, which starts on the default workspace and appends.
 const launchPanelOrigin = ref<number | null>(null);
 const launchPanelOpen = ref(false);
-const launchPanelDir = computed(() => (launchPanelOrigin.value === null ? defaultCwd.value : adjacentCwd(launchPanelOrigin.value)));
+// Fork-only: the remote host of the cell the panel was opened from, so the panel opens on that host
+// with the cell's own directory — a remote path that this machine's presets know nothing of.
+const launchPanelOriginCell = computed(() => state.value.cells.find((c) => c.uid === launchPanelOrigin.value) ?? null);
+const launchPanelHost = computed(() => (isRemoteHost(launchPanelOriginCell.value?.remoteHost) ? (launchPanelOriginCell.value?.remoteHost ?? null) : null));
+const launchPanelDir = computed(() => {
+  if (launchPanelHost.value !== null) return launchPanelOriginCell.value?.cwd ?? null;
+  return launchPanelOrigin.value === null ? defaultCwd.value : adjacentCwd(launchPanelOrigin.value);
+});
 const closeLaunchPanel = () => (launchPanelOpen.value = false);
 // Re-pressing the same control closes it, so `+` and the shortcut are both a toggle — the panel
 // covers the right edge of the stage, and a control that can only open it leaves the user hunting
@@ -905,6 +912,7 @@ onBeforeUnmount(detachSpawnedChat);
       v-if="launchPanelOpen"
       :key="launchPanelOrigin ?? -1"
       :initial-dir="launchPanelDir"
+      :initial-host="launchPanelHost"
       :default-cwd="defaultCwd"
       :presets="presets"
       :config-unavailable="configUnavailable"

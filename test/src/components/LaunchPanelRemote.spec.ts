@@ -244,6 +244,23 @@ describe("the launch panel's host picker", () => {
     expect(w.emitted("start-remote")).toHaveLength(1);
   });
 
+  // Fork-only: opened from a remote cell, the panel is already on that host and the cell's directory.
+  it("opens on the origin cell's host and directory, keeping the local form off that path", async () => {
+    dirsAnswer = { status: 200, body: { cwd: "/home/u/ws", presets: [] } };
+    const w = mount(LaunchPanel, {
+      props: { initialDir: "/home/u/repo", initialHost: "lx", defaultCwd: "/home/me/workspace", presets: [], launchers: [], customAgents: [] },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    const input = () => (w.find('[data-testid="remote-launch"] [data-testid="cell-dir-input"]').element as HTMLInputElement).value;
+    expect(input()).toBe("/home/u/repo");
+    await w.find('[data-testid="remote-launch"]').trigger("submit");
+    expect(w.emitted("start-remote")).toEqual([[{ host: "lx", dir: "/home/u/repo", agent: "claude" }]]);
+    await w.find('[data-testid="remote-host-picker"] [role="radio"]').trigger("click");
+    await flushPromises();
+    expect((w.find('[data-testid="cell-launch"] [data-testid="cell-dir-input"]').element as HTMLInputElement).value).toBe("/home/me/workspace");
+  });
+
   describe("the host's worktrees", () => {
     const SESSION = "33333333-3333-4333-8333-333333333333";
     const tree = (task: string, session: unknown = null) => ({ path: `/srv/app-wt/${task}`, branch: `agent/${task}`, task, dirty: false, session });

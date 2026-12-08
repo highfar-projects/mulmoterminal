@@ -23,7 +23,9 @@ const ON_REMOTE_CELL: Record<CellAction, boolean> = {
   "terminal-park": true,
   "terminal-close": true,
   "terminal-voice": true,
-  "terminal-new-here": false,
+  // Fork-only: the launch panel opens on the cell's HOST, with its remote form on the cell's directory,
+  // so nothing local is started there (GridView's launchPanelHost).
+  "terminal-new-here": true,
   "terminal-new-adjacent": false,
   "terminal-restart": true,
   "terminal-timeline": true,

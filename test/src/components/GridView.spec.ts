@@ -692,6 +692,21 @@ describe("GridView keyboard shortcuts (#829)", () => {
     w.unmount();
   });
 
+  // Fork-only: from a remote cell the panel opens on that cell's host and its own (remote) directory.
+  it("opens the launch panel on a remote cell's host and directory", async () => {
+    const cells = [
+      { uid: 0, session: uuid(0), cwd: "/w/first" },
+      { uid: 1, session: uuid(1), cwd: "/home/u/repo", remoteHost: "lx" },
+    ];
+    const w = await mountShortcutGrid(2, { cells });
+    gridOf(w).vm.$emit("cell-shortcut", 1, "terminal-new-here");
+    await flushPromises();
+    const panel = w.findComponent({ name: "LaunchPanel" });
+    expect(panel.props("initialHost")).toBe("lx");
+    expect(panel.props("initialDir")).toBe("/home/u/repo");
+    w.unmount();
+  });
+
   // #3506: what the remote form emits has to become a cell on that host, which the form's own specs stop short of.
   it("places a remote start and a remote resume from the launch panel as cells on that host", async () => {
     const w = await mountShortcutGrid(1, {}, { "terminal-new": "F7" });
