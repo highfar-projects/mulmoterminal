@@ -18,12 +18,13 @@ import type { RemoteHostSummary } from "../../common/remoteHosts";
 
 const { t } = useI18n();
 
-const props = defineProps<{ host: RemoteHostSummary }>();
+// `initialDir` (fork-only): the directory of the remote cell the panel was opened from.
+const props = defineProps<{ host: RemoteHostSummary; initialDir?: string | null | undefined }>();
 const emit = defineEmits<{ (e: "start", value: RemoteStart): void; (e: "resume", value: RemoteResume): void; (e: "close"): void }>();
 
 const AGENTS = AGENT_PICKER_OPTIONS.flatMap((option) => (isLaunchAgent(option.agent) ? [{ agent: option.agent, label: option.label }] : []));
 
-const dir = ref("");
+const dir = ref(props.initialDir ?? "");
 const { dirs, error: dirsError } = useRemoteHostDirs(props.host.id);
 // The remote's workspace fills the field, as the local form opens on this machine's — unless the
 // user has typed something by the time it answers.

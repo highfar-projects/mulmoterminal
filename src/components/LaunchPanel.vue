@@ -32,6 +32,8 @@ const props = defineProps<{
   // The directory the form opens on: the cell the panel was opened from, or the default workspace
   // when it was opened from the toolbar with no cell in view.
   initialDir: string | null;
+  /** Fork-only: the remote host to open on (the origin cell's), with `initialDir` as its directory. */
+  initialHost?: string | null | undefined;
   defaultCwd: string | null;
   presets: CwdPreset[];
   configUnavailable?: boolean | undefined;
@@ -57,7 +59,9 @@ const emit = defineEmits<{
   (e: "close" | "retry-config" | "opened"): void;
 }>();
 
-const dir = ref(props.initialDir ?? props.defaultCwd ?? "");
+// Fork-only: a remote origin's directory is not this machine's, so the local form falls to the default.
+const localInitialDir = () => (props.initialHost ? props.defaultCwd : (props.initialDir ?? props.defaultCwd)) ?? "";
+const dir = ref(localInitialDir());
 // The handed-in dir can move after the panel opens — its own missing-directory check may hide the
 // saved directory it was picked from — so the field follows it until the user chooses one themselves.
 const dirTouched = ref(false);
@@ -65,12 +69,9 @@ function onDir(value: string) {
   dir.value = value;
   dirTouched.value = true;
 }
-watch(
-  () => props.initialDir ?? props.defaultCwd ?? "",
-  (handedIn) => {
-    if (!dirTouched.value) dir.value = handedIn;
-  },
-);
+watch(localInitialDir, (handedIn) => {
+  if (!dirTouched.value) dir.value = handedIn;
+});
 // The configured default every time, deliberately: the panel is mounted fresh per open (GridView
 // holds it behind v-if), so the picker starts where the in-cell form starts rather than inheriting
 // whatever the origin cell happens to run. Opening it on a codex cell is not a request to start
@@ -87,7 +88,9 @@ const panel = ref<HTMLElement | null>(null);
 // Where the next terminal runs (#3506). The picker is shown only when a remote host is configured,
 // so a machine without one sees the panel exactly as before.
 const { hosts: remoteHosts } = useRemoteHosts();
-const remoteHostId = ref<string | null>(null);
+const remoteHostId = ref<string | null>(props.initialHost ?? null);
+// The origin cell's directory belongs to its host only: the remote form starts on it, the local one does not.
+const remoteInitialDir = props.initialHost ? props.initialDir : null;
 const remoteHost = computed(() => remoteHosts.value.find((host) => host.id === remoteHostId.value) ?? null);
 const focusDirInput = () => panel.value?.querySelector<HTMLInputElement>('[data-testid="cell-dir-input"]')?.focus();
 watch(remoteHostId, async () => {
@@ -152,6 +155,7 @@ onBeforeUnmount(() => {
       v-if="remoteHost"
       :key="remoteHost.id"
       :host="remoteHost"
+      :initial-dir="remoteHost.id === initialHost ? remoteInitialDir : null"
       @start="(value) => emit('start-remote', value)"
       @resume="(value) => emit('resume-remote', value)"
       @close="emit('close')"

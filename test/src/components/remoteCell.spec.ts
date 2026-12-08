@@ -57,6 +57,8 @@ describe("cellActionAllowed", () => {
   const ALLOWED_ON_REMOTE = [
     "zoom-toggle",
     "mark-unread",
+    // Fork-only: the launch panel opens on the remote cell's host.
+    "terminal-new-here",
     "terminal-close",
     "terminal-move-prev",
     "terminal-move-next",
@@ -98,8 +100,11 @@ describe("actionAllowedOn", () => {
     });
   });
   it("refuses a local terminal in a remote cell's directory, from the keyboard as from the header", () => {
-    expect(actionAllowedOn(CELLS, 2, "terminal-new-here")).toBe(false);
     expect(actionAllowedOn(CELLS, 2, "terminal-new-adjacent")).toBe(false);
+  });
+  // Fork-only: the launch panel opens on the remote cell's host (GridView's launchPanelHost).
+  it("opens the launch panel from a remote cell", () => {
+    expect(actionAllowedOn(CELLS, 2, "terminal-new-here")).toBe(true);
   });
   it("allows everything with no cell, or a uid no cell has", () => {
     CELL_ACTIONS.forEach((action) => {
