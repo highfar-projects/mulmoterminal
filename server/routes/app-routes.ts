@@ -125,6 +125,8 @@ import { mountBotJobRoutes } from "../backends/botJobs/index.js";
 import { mountNotificationRoutes } from "../backends/notifier.js";
 import { mountWhisperRoutes } from "../backends/media/whisper.js";
 import { mountEditVideoAutoEditRoutes } from "../backends/media/editVideoAutoEdit.js";
+import { mountEditVideoWaveformRoute } from "../backends/media/editVideoWaveform.js";
+import { mountEditVideoRenderRoutes } from "../backends/media/editVideoRender.js";
 import { mountSchedulerRoutes } from "../backends/scheduler/scheduler.js";
 import { mountFilesRoutes } from "../backends/files/files.js";
 import { mountFilesPageRoute } from "../backends/files/filesPage.js";
@@ -200,10 +202,8 @@ export interface AppRouteDeps extends SessionActivityDeps {
   onRateLimited?: (sessionId: string) => void;
   /** A live session's turn ended: move it if its credential is at the switch line (#2919). */
   onTurnEnded?: (sessionId: string) => void;
-  /** Fork-only: a dialog opened in a session — release a width held for its turn. */
-  onDialogShown?: (sessionId: string) => void;
   /** The newest hook event moved on from `previous` (see HookDeps). */
-  noteHookEventMoved: (sessionId: string, previous: string | undefined) => void;
+  noteHookEventMoved: (sessionId: string, previous: string | undefined, previousQuestionOpen: boolean) => void;
   isAllowedOrigin: (origin: string | undefined, remoteAddress: string | undefined) => boolean;
   /** How much of a session's output the screen capture reads (the PTY buffer's cap). */
   outputBufferLimit: number;
@@ -447,8 +447,8 @@ export function mountAppRoutes(app: Express, deps: AppRouteDeps): void {
   // (movie/PDF bytes for the View's fetchMediaBlob) has its own path.
   mountMulmoScriptDispatchRoute(app);
   // Plugin routes on paths of their own, so the catch-all cannot take them: the media route above, and editVideo's
-  // automatic edit (a job the card polls) and its transcript corrections.
-  [mountMulmoScriptMediaRoute, mountEditVideoAutoEditRoutes].forEach((mount) => mount(app));
+  // automatic edit (a job the card polls), its transcript corrections, its waveform and its render.
+  [mountMulmoScriptMediaRoute, mountEditVideoAutoEditRoutes, mountEditVideoWaveformRoute, mountEditVideoRenderRoutes].forEach((mount) => mount(app));
 
   // Mount each enabled GUI plugin's REST routes (e.g. POST /api/markdown,
   // POST /api/form). The GUI MCP server dispatches tool calls to these.
@@ -696,7 +696,6 @@ function mountSessionFacingRoutes(app: Express, deps: AppRouteDeps): void {
     uiPort: String(process.env.CLIENT_PORT || PORT),
     ...(deps.onRateLimited ? { onRateLimited: deps.onRateLimited } : {}),
     ...officeHooks(deps.onTurnEnded),
-    ...(deps.onDialogShown ? { onDialogShown: deps.onDialogShown } : {}),
   });
 
   // The tools pane: the toolResult sink, its replay, the available-tool list and the

@@ -4,9 +4,108 @@ Release notes for MulmoTerminal, mirrored from the [GitHub Releases](https://git
 
 This file records **what changed and why**. For **how to actually use** a new feature, a release may also ship a dated setup guide — linked at the top of its entry, and written as a snapshot of that moment. The living reference is always the [guide](https://receptron.github.io/mulmoterminal/).
 
-## Unreleased
+## mulmoterminal@15.22.0 — 2026-12-08
 
-Entries here are folded into the next release's heading when it ships.
+> **Setup guide:** [15.22.0 — The video card renders every edit, faster, slower, moved and repeated parts too](https://receptron.github.io/mulmoterminal/guide/en/v15.22.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.22.0.html))
+
+### Feature: the editVideo card renders every edit it plays (#3893)
+
+- [#3910](https://github.com/receptron/mulmoterminal/pull/3910) — the render goes through mulmorecast 0.4.0's `renderSegments` (receptron/mulmorecast#100), so sped-up, slowed, moved and repeated clips and a video with no sound are rendered. Closes #3893.
+  - `renderableSegments(clips)` (`plugins/editVideo/renderable.ts`, pure) returns the clips as segments in play order, joining a clip that starts where the one before ended at the same speed, so a split the user made gets no fade. Only an empty edit is refused; the `speed` / `order` refusals and their wording are gone.
+  - The text pass (#3908) and the rename are unchanged; there is no silence analysis any more.
+  - Captions run only when `followsSource(segments)` (normal speed, each segment starting at or after the one before ends). Any other edit gets `{ state: "retimed" }`, and the card says why in five languages. Caption files of the replaced video are removed either way.
+
+### Fix: a Windows drive path that runs to the line end links whole (#3896)
+
+- [#3915](https://github.com/receptron/mulmoterminal/pull/3915) — in a Windows cell, a drive path (`X:\` / `X:/` at a word start) running to the end of the line links whole, spaces and `【】` included; trailing spaces and periods are trimmed and a `:12` location is kept. It is refused when an earlier word ends in an extension, a later word starts an argument, words follow the extension, or the path holds token-ending punctuation (`C:\x\a.md;D:\y\b.md` stays two links).
+  - The drive alternative is used only in Windows cells (`STARTS_ARGUMENT_OR_DRIVE`), so enclosed paths in POSIX cells are unchanged.
+  - An enclosed path's "earlier word ends in an extension" check reads the word after its location is split off, in both kinds of cell: `'/w/a.ts:12 b/c.md'` gives two links.
+  - The code and specs are the reporter's, from their fork, credited as co-author.
+
+### Fix: an open AskUserQuestion keeps the width hold off through a background agent's hooks (#3918)
+
+- [#3919](https://github.com/receptron/mulmoterminal/pull/3919) — while an AskUserQuestion is open, a new width is no longer held, even after a background agent's hook moves the newest event off `Notification`. Closes #3918; the AskUserQuestion case of #3916.
+  - Open questions are tracked by `tool_use_id` (`server/session/activity/open-questions.ts`, pure): opened on their own `PreToolUse`, closed on their own `PostToolUse` / `PostToolUseFailure`, at the turn's end (`Stop` / `StopFailure` / `UserPromptSubmit`) or on `SessionStart`.
+  - `holdsWidth` takes `questionOpen`; `holdsWidthNow(id)` reads all three inputs for the resize path and the lifecycle. Claude only; permission dialogs keep the #3898 behaviour.
+
+### Refactor: editVideo uses mulmorecast's exported `remapTranscript` (#3912)
+
+- [#3914](https://github.com/receptron/mulmoterminal/pull/3914) — mulmorecast goes to `^0.4.0`, which exports `remapTranscript` (receptron/mulmorecast#101); `server/backends/media/editedTranscript.ts`, the copy, is deleted. The two were run side by side over generated transcripts before the copy was removed; the property spec now runs against the package.
+
+## mulmoterminal@15.21.0 — 2026-12-07
+
+> **Setup guide:** [15.21.0 — The video card burns in its text and captions and writes the publish text, and a remote host can join the phone link](https://receptron.github.io/mulmoterminal/guide/en/v15.21.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.21.0.html))
+
+### Feature: captions and topic labels after the editVideo card's render (#3891, part 1)
+
+- [#3905](https://github.com/receptron/mulmoterminal/pull/3905) — mulmorecast goes to 0.3.0. After `<name>.edited.mp4` is written, the source transcript (`<name>.transcript.json`, from **Transcribe and cut**) is moved onto the edited video's clock as `<name>.edited.transcript.json`, and `makeCaptionsFor` writes `<name>.edited.srt`, `.edited.captions.json` and `<name>.edited.captioned.mp4`, with captions, highlighted phrases (telops) and a topic label burned in.
+  - **Wording** comes from mulmorecast's built-in text model, Claude Code (`claude -p`), through a runner a cancel stops and that feeds the prompt on stdin (`abortableRunner.ts`, moved out of `editVideoRender.ts`).
+  - **Captions are an outcome of the render**, not a job of their own: the edited video is already written when they start, so a render whose captions fail, are cancelled, lack `claude` or have no transcript is still done. The status carries a `captions` outcome and, while rendering, a `step` (`video`, then `captions`).
+  - **Card**: "Writing captions and topic labels with Claude Code…" during that step; when done, the captioned copy's path (`RenderedPath.vue`), or a note saying why there are no captions, naming the transcribe button when the transcript is missing.
+  - The edited transcript, srt and captioned copy beside the edited video are removed before it is replaced, before the captions step, and when that step fails or is cancelled. A failing command's message falls back to its stdout when stderr is empty, where claude prints a usage limit.
+  - `editedTranscript.ts` copies mulmorecast's unexported `remapTranscript` (receptron/mulmorecast#101), checked beside the original over generated inputs; its spec pins the property.
+
+### Feature: the card's render burns in its text over the video (#3893)
+
+- [#3908](https://github.com/receptron/mulmoterminal/pull/3908) — the render now burns the card's own text items (words, start, end, top / middle / bottom) into `<name>.edited.mp4`. Speed, reordered and repeated clips are still refused, waiting for receptron/mulmorecast#100.
+  - **Text pass**: a pure `cardTextAss(texts, size)` (`plugins/editVideo/cardTextAss.ts`) builds an ASS script, one style per position, 5% in from the edge, white text on a translucent box sized as a share of the video height. A second ffmpeg pass (`ass=card-text.ass`, run in a temp dir so the filter argument holds no path) writes a second partial file, and only that one is renamed over the result.
+  - **Escaping, measured on libass**: `{` / `}` become `\{` / `\}`; every `\` gets a U+2060 word joiner after it, since `\\` is not an escape in ASS; a newline becomes `\N`.
+  - The route, the job and the status carry `texts`, and the card counts a finished file as stale when its clips or its texts differ. Captions run after the text pass, so the captioned copy carries both. Cancel stops either pass, and both partial files and the temp dir are removed on failure or cancel.
+
+### Feature: fix caption words on the editVideo card and burn them again (#3891, part 2)
+
+- [#3909](https://github.com/receptron/mulmoterminal/pull/3909) — once a render has captions, the card lists their words (each caption with its time, the highlighted phrases, the topic labels). **Save and burn again** saves the fix through mulmorecast and burns the captioned copy again, without asking Claude Code.
+  - **Server** (`editVideoCaptionsFix.ts`): mulmorecast's `readCaptionsToFix` / `saveCaptionsFix`, keyed by the source video; fixes land in `<name>.edited.captions.json`, marked hand-fixed, the file mulmorecast's own review page writes. `GET /api/plugin/editVideo/captions?videoPath=` reads the words, `POST` saves and burns.
+  - **The job** (`fixCaptions`) takes the video's render before saving, so a second fix or a render during the save is refused or told about the first. It refuses unless the last render here has done captions, and a refused save puts the render back as it was. The burn runs as that render's `captions` step and can be cancelled. Refusals carry a reason: `stale`, `rendering`, `missing`, `malformed`, `notCaptioned`, `failed`.
+  - **Change to part 1**: `captions.json` is no longer removed before a caption run, which lost a hand fix on every render. mulmorecast reuses a fix made from the same transcript and sets one made from other input aside.
+  - **Card** (`CaptionWords.vue`): shown only while the render's captions are done and the render is of the card's edit; read again after every render or burn; height-capped and scrolling. Only words are fixable, not times, as in mulmorecast's fix format.
+
+### Feature: the editVideo card writes the publish text with Claude Code (#3891, part 3)
+
+- [#3911](https://github.com/receptron/mulmoterminal/pull/3911) — under the caption words, **Write the publish text with Claude Code** runs mulmorecast's `writePublishTextFor` on the edited video: title ideas, a description with chapters, and tags from the edited transcript, saved as `<name>.edited.youtube.md`. mulmorecast writes the file only after the model's answer passes its checks.
+  - **Server**: one job per source video (`editVideoPublishTextJob.ts`; idle / writing / done / failed / cancelled / unavailable / blocked). It starts only when the video's last render here finished with its captions done, and never while that video renders. `POST /api/plugin/editVideo/publishText` starts it, `GET ?videoPath=` reads it, `POST .../publishText/cancel` stops it. None is forwarded to a remote host.
+  - **Card** (`PublishText.vue`, `usePublishText`): the button, **Stop** while writing, then the text to copy and its path; it says when the text belongs to an earlier edit, and why writing did not happen.
+  - Because mulmorecast 0.3.0 has no entry for the YouTube text alone, the whole `publish` step runs: when `<name>.edited.shorts.json` lists shorts, `<name>.edited.shorts.md` is written too, and with no list an earlier one is removed. The card shows only the YouTube text.
+  - Shared with the render rather than copied: `jobClient.ts`, `useJobFollower.ts` (answers applied in the order asked), `useCopied.ts`, `badVideoPath`; `renderClient` and `useRender` go through them.
+
+### Fix: a remote host opted in with `phoneLink` joins the phone link (#3897)
+
+- [#3907](https://github.com/receptron/mulmoterminal/pull/3907) — a remote host's phone link was never connected: the browser connects only its own server's, and `/api/remote-host/*` is never forwarded, so a remote's sessions never reached the phone unless its own page was kept open.
+  - **Opt-in per host**: a `remoteHosts` entry in `~/.mulmoterminal/config.json` takes `"phoneLink": true`. Connecting hands that host the browser's parked session, refresh token included; for a host behind `ssh -L` that token leaves this machine, so nothing is sent without it. Any value other than `true` / `false` rejects the entry with a reason.
+  - **From the server, not through the gateway**: `POST /api/remote-hosts/phone-link { session }` asks each opted-in host's `/api/remote-host/status` and, when the link is neither connected nor re-subscribing (`phoneLinkStep`), posts the session to its `/api/remote-host/reconnect` with the host's token. `POST /api/remote-hosts/phone-link/disconnect` disconnects them. `/api/remote-host/*` stays off the forwarded list, and the remote's own session blob is not passed back.
+  - **When**: the toolbar control asks after Connect and on every self-heal (load, tab return, server reconnect) once this machine's link is up; Disconnect also disconnects the opted-in hosts. One host's link and unlink run in the order they reached the server, so a link round already under way cannot land after a Disconnect. A remote's failure is logged in the console, not shown on the control.
+  - **Limits**: a remote that restarts reconnects at the next self-heal of a page on this server, not by itself. Disconnect here also disconnects a link someone connected from the remote's own page. Plan: `plans/fix-3897-remote-host-phone-link.md`.
+
+## mulmoterminal@15.20.0 — 2026-12-07
+
+> **Setup guide:** [15.20.0 — The video card renders its own edit, and cells with no known time no longer jump to the top](https://receptron.github.io/mulmoterminal/guide/en/v15.20.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.20.0.html))
+
+### Feature: the editVideo card renders its edit itself (#3893)
+
+- [#3903](https://github.com/receptron/mulmoterminal/pull/3903) — a film button beside **Send this edit to the agent** writes `<name>.edited.mp4` beside the source with mulmorecast `planEdit` + `renderPlan` on this machine, no agent involved; the source is never changed.
+  - **What renders**: only clips in source order, not overlapping, at normal speed (mulmorecast 0.2.1 renders kept ranges with ffmpeg `select`, so its output is always in source order at 1x). The automatic cut always fits. For any other edit the button is off and its tooltip gives the reason; **Send this edit to the agent** remains the way to finish. Speed, order and repeats are requested upstream in receptron/mulmorecast#100; text over the video waits on receptron/mulmorecast#96.
+  - **Keeping exactly the card's clips**: everything outside the clips becomes a hand cut and `minCut_s` is `Infinity`, so nothing is cut for being quiet. A video with no audio track fails with mulmorecast's own message.
+  - **Card**: progress with **Stop**, then the new file's path with a copy button; a changed edit marks the file as from an earlier edit. A render outlives the card, and a reopened card shows it. Status answers older than the newest request never replace it, and a dropped poll answer does not stop polling.
+  - **Server**: one render per video (a second start returns the running one's status); ffmpeg writes a `.<uuid>.partial.mp4` renamed over the result only on success. Cancel stops the render pass through an `execFile` runner with an `AbortSignal`; the analysis pass inside `planEdit` cannot be stopped, so a cancel there takes effect when it ends. Clips are re-checked with the card's rule and a list with any invalid clip is refused (400). Every editVideo route that names a video takes only a video the card plays, and none is forwarded to a remote host. Plan: `plans/feat-editvideo-render.md`.
+
+### Fix: a pushed row without a time no longer sorts as the newest (#3902)
+
+- [#3904](https://github.com/receptron/mulmoterminal/pull/3904) — reported on 15.19.0 in #3846: under a `statusChangedAt` (newest) order, cells whose time the server does not know (`changedAt: null`, e.g. after a restart) appeared at the top, parked cells included. `foldCellActivity` took `next.changedAt ?? fallback_ms`, and the live push paths (`useGridActivity`, `useRemoteGridActivity`) passed `Date.now()`, so a pushed row without a stamp got its arrival time; a later seed for the same state kept it.
+  - The fallback is removed: a moving state takes `next.changedAt`, null included. The server stamps every live transition (`nextActivity`, `nextDialogActivity`) and leaves a restored state's time empty on purpose, so a missing stamp only ever means "not known", which `gridOrderCompare` ranks as the oldest.
+  - A remote host older than #3668 sends no `changedAt`; its cells now stay unknown on pushes too, as the seed already made them. Plan: `plans/fix-3902-pushed-null-changedat.md`.
+
+## mulmoterminal@15.19.1 — 2026-12-07
+
+> **Setup guide:** [15.19.1 — The video card's timeline draws each clip's waveform](https://receptron.github.io/mulmoterminal/guide/en/v15.19.1.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.19.1.html))
+
+### Feature: the editVideo timeline draws each clip's waveform (#3892, part 2)
+
+- [#3899](https://github.com/receptron/mulmoterminal/pull/3899) — at the detailed level, each timeline bar draws the audio of the part it plays, so a cut can be placed where the talking stops.
+  - **Server**: `GET /api/plugin/editVideo/waveform?videoPath=` (`server/backends/media/editVideoWaveform.ts`). ffmpeg, spawned by the absolute path `diagnoseBinary` resolves, decodes the audio to mono 16-bit samples on stdout, folded into peaks as a stream (`waveformPeaks.ts`), so nothing holds the whole audio. 200 with the waveform, 202 while decoding, 422 once for a failed decode (a video with no audio), 503 with no ffmpeg, 400 for a bad path. Listed as never forwarded to a remote host, beside the auto-edit routes.
+  - **Cache**: beside the video as `<file name>.waveform.json`, with the video's name, size and mtime; a changed video is decoded again. Named after the whole file name so `a.mp4` and `a.mov` never share one. A folder that cannot be written keeps the peaks in memory (bounded). A failed decode is not cached.
+  - **One decode per video, belonging to the video as it began**: a change during a decode starts a new one; cache writes of one video are queued with ownership asked right before each, so an older result never lands last.
+  - **Card**: fetched only at the detailed level once the video loads, polled while 202; any failure means no waveform and an unchanged card. Peaks are scaled to the video's loudest and max-pooled on long clips, drawn as an SVG behind the bar's handles.
+  - `existingFile` and its helpers move verbatim from `editVideoAutoEdit.ts` to `videoFile.ts`. Plan: `plans/feat-editvideo-waveform.md`.
 
 ## mulmoterminal@15.19.0 — 2026-12-07
 

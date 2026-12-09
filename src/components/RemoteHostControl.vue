@@ -25,10 +25,7 @@ import {
   isRemoteHostStatus,
 } from "./remoteHostSession";
 import { registerRemoteHostSelfHeal } from "./remoteHostSelfHeal";
-import { disconnectPeers, reconnectPeers, type PeerDeps } from "./remoteHostPeers";
-import { REMOTE_HOSTS_ROUTE } from "../composables/useRemoteHosts";
-import { parseRemoteHostsResponse } from "../../common/remoteHosts";
-import { fetchJson } from "../utils/fetchJson";
+import { linkRemoteHosts, unlinkRemoteHosts } from "./remotePhoneLink";
 import { remoteHostAlarm, remoteHostView } from "./remoteHostView";
 import { usePubSub } from "../composables/usePubSub";
 import type { RunnerHealth } from "../../common/remoteHostHealth";
@@ -105,21 +102,6 @@ async function fetchStatus(url: string, method: "GET" | "POST", body?: unknown):
   }
 }
 
-// The remote hosts' phone links follow this one (remoteHostPeers.ts): a WSL peer's sessions reach the
-// phone only when its own server is connected too.
-const peerDeps: PeerDeps = {
-  listHosts: async () => {
-    const result = await fetchJson(REMOTE_HOSTS_ROUTE, parseRemoteHostsResponse);
-    return result.ok ? result.data.hosts : [];
-  },
-  fetchStatus,
-};
-
-function syncPeers(): Promise<void> {
-  const blob = loadStoredSession();
-  return status.value.connected && blob ? reconnectPeers(blob, peerDeps) : Promise.resolve();
-}
-
 function applyOk(result: Extract<FetchResult, { ok: true }>): void {
   status.value = result.status;
   health.value = result.health;
@@ -173,8 +155,8 @@ async function onConnect() {
     }
     applyOk(res);
     rememberSession(res.session); // park the session for popup-free reconnect after a restart
+    if (res.session) void linkRemoteHosts(res.session);
     popoverRef.value?.close();
-    void syncPeers().catch(() => undefined);
   } catch (err) {
     error.value = errorText(err);
   } finally {
@@ -189,8 +171,8 @@ async function onDisconnect() {
   if (res.ok) {
     applyOk(res);
     rememberSession(null); // forget the parked session on an explicit disconnect
+    void unlinkRemoteHosts();
     popoverRef.value?.close();
-    void disconnectPeers(peerDeps).catch(() => undefined);
   } else {
     error.value = res.error;
   }
@@ -202,8 +184,14 @@ async function onDisconnect() {
 function selfHeal() {
   return refreshStatus()
     .then(tryAutoReconnect)
-    .then(syncPeers)
+    .then(linkOptedInRemotes)
     .catch(() => undefined);
+}
+
+// The remote hosts config.json opts in with `phoneLink` follow this machine's link (#3897).
+async function linkOptedInRemotes() {
+  const blob = loadStoredSession();
+  if (status.value.connected && blob) await linkRemoteHosts(blob);
 }
 
 // On mount: heal once. Then keep healing on the signals that mean the server may

@@ -190,6 +190,19 @@ describe("Windows paths", () => {
     expect(windowsTexts(line)).toEqual(expected);
   });
 
+  it.each([
+    ["C:\\x\\a.md;D:\\y\\b.md", ["C:/x/a.md", "D:/y/b.md"]],
+    ["C:\\x\\a.md, D:\\y\\b.md", ["C:/x/a.md", "D:/y/b.md"]],
+    ["C:\\x\\a.md！ D:\\y\\b c.md", ["C:/x/a.md", "D:/y/b c.md"]],
+    ["see C:\\x\\a.md, then D:\\My Docs\\b.md", ["C:/x/a.md", "D:/My Docs/b.md"]],
+    ["C:\\bin\\tool.exe\targ.txt", ["C:/bin/tool.exe"]],
+    ["C:\\x\\a.md>out b.md", ["C:/x/a.md"]],
+    ["C:\\x\\a.md\tb c.md", ["C:/x/a.md"]],
+    ["D:\\Program Files (x86)\\【様】案内 2.xlsx", ["D:/Program Files (x86)/【様】案内 2.xlsx"]],
+  ])("stops a path at token-ending punctuation: %j", (line, texts) => {
+    expect(findFilePathLinks(line, { windowsPaths: true }).map((l) => l.text)).toEqual(texts);
+  });
+
   it("is off by default: a backslash is part of the name", () => {
     expect(texts(".claude\\evidence\\test.md")).toEqual([]);
     expect(texts("C:\\work\\a.ts")).toEqual([]);
@@ -257,6 +270,19 @@ describe("a path holding a space", () => {
     ["apostrophes, not quotes", "don't open /a/My Docs/b.md it's", [["Docs/b.md", "Docs/b.md"]]],
   ])("does not join %s", (_case, line, expected) => {
     expect(spans(line)).toEqual(expected);
+  });
+
+  it("does not join across a word that is a file with a location", () => {
+    expect(spans("'/w/a.ts:12 b/c.md'")).toEqual([
+      ["/w/a.ts", "/w/a.ts:12"],
+      ["b/c.md", "b/c.md"],
+    ]);
+  });
+
+  it("reads a later `C:/` word as a path of its own only in a Windows cell", () => {
+    const line = "see '/tmp/a b C:/c.md' now";
+    expect(spans(line)).toEqual([["/tmp/a b C:/c.md", "/tmp/a b C:/c.md"]]);
+    expect(spans(line, true)).not.toContainEqual(["/tmp/a b C:/c.md", "/tmp/a b C:/c.md"]);
   });
 
   it("leaves an unenclosed path with a space as before: only the tail", () => {
