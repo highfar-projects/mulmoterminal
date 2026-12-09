@@ -28,6 +28,11 @@
 #   休止・スリープから戻った直後は接続が切れているので、$resumeGrace 秒はこの判定をしない
 #   画面がロックされている間もこの判定をせず、ロックを解除してから $resumeGrace 秒も待つ
 # - 起動・状態の変化・休止からの復帰・止めた理由を launcher.log に残す（トレイの「ログを開く」でも開く）
+# - Windows 側は、前回 npx が取ってきた版（npm のキャッシュ npm-cache\_npx\<hash>）があれば、npx を通さず
+#   それを node で直接起動する（GitHub が遅い・つながらない日でも数秒で起動する）。無ければ npx で取りにいく。
+#   最新版を取りにいくのは「<名前> (更新して起動)」のショートカット（-Update）と、下の「Restart MulmoTerminal」だけ。
+#   npx は取ってきた版を同じキャッシュのフォルダに置くので、更新が一度成功すれば普段の起動も新しい版になる。
+#   更新が失敗する・$updateLimit 秒で終わらないときは、前回の版で起動し直す
 # - ブラウザからの「Restart MulmoTerminal」（終了コード 76）では npx をもう一度動かす（最新版を取りにいく）
 #   「両方」では、親が再起動したら、このランチャーが起動した WSL 側にも再起動を頼み、両方を更新する
 # - 停止はまず POST /api/shutdown（ブラウザの Stop ボタンと同じ正規の終了）。止まらないときだけ強制終了
@@ -39,7 +44,7 @@
 # このファイルは UTF-8 (BOM 付き) で保存すること。Windows PowerShell 5.1 は BOM なしの UTF-8 を
 # Shift_JIS として読み、日本語の直後の改行や引用符を飲み込んで、行を黙って実行しなくなる。
 # -Install はコピー先のファイルに BOM が無ければ付け直す。
-param([switch]$Install, [switch]$Uninstall, [switch]$ShowConfig, [ValidateSet('windows', 'wsl', 'both')][string]$Runtime)
+param([switch]$Install, [switch]$Uninstall, [switch]$ShowConfig, [switch]$Update, [ValidateSet('windows', 'wsl', 'both')][string]$Runtime)
 
 # ========================= 設定（既定値） =========================
 # ここは誰が使っても動く既定値。自分の値は launcher.config.json に書く（上の説明を参照）。
@@ -49,6 +54,7 @@ $BrowserPath         = ''            # 空なら自動で探す。見つから�
 $UseDedicatedProfile = $false        # true にすると普段のプロファイルと分けて開く（ログイン状態は共有されない）
 $BrowserProfile      = ''            # 開くプロファイル。表示名（例: "仕事"）かフォルダ名（例: "Profile 1"）。空ならブラウザ任せ
 $Package             = 'github:highfar-projects/mulmoterminal'   # npx で起動するもの。本家は 'mulmoterminal'
+                                     # 展開済みのフォルダのフルパスを書くと、Windows 側はいつもそれを node で直接動かす（更新しない）
 $StopWithWindow      = $true         # MulmoTerminal の窓を閉じたらサーバーも止める
 $DefaultRuntime      = 'windows'     # -Runtime を付けずに起動・登録したとき: 'both' / 'windows' / 'wsl'
 
@@ -180,9 +186,12 @@ function New-RuntimeBitmap([int]$size) {
 
 # ============================ 登録 / 削除 ============================
 if ($Uninstall) {
-    foreach ($n in 'MulmoTerminal', 'MulmoTerminal (WSL)', 'MulmoTerminal (Windows + WSL)') { Remove-Item (Join-Path $lnkDir "$n.lnk") -ErrorAction SilentlyContinue }
+    foreach ($n in 'MulmoTerminal', 'MulmoTerminal (WSL)', 'MulmoTerminal (Windows + WSL)') {
+        Remove-Item (Join-Path $lnkDir "$n.lnk") -ErrorAction SilentlyContinue
+        Remove-Item (Join-Path $lnkDir "$n (更新して起動).lnk") -ErrorAction SilentlyContinue
+    }
     Remove-Item (Join-Path $appDir '*.ico') -ErrorAction SilentlyContinue
-    Write-Host "スタートメニューの MulmoTerminal / MulmoTerminal (WSL) / MulmoTerminal (Windows + WSL) を削除しました。"
+    Write-Host "スタートメニューの MulmoTerminal / MulmoTerminal (WSL) / MulmoTerminal (Windows + WSL) と、それぞれの「(更新して起動)」を削除しました。"
     exit
 }
 if ($Install) {
@@ -219,16 +228,24 @@ if ($Install) {
     [IO.File]::WriteAllBytes($iconFile, $ico.ToArray())
     # conhost --headless を挟むと、ショートカットから起動してもコンソール窓が一切出ない
     # （powershell -WindowStyle Hidden だけだと一瞬見えるうえ、既定のターミナルが Windows Terminal だと隠れない）
-    $lnkPath = Join-Path $lnkDir "$appName.lnk"
-    $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($lnkPath)
-    $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\conhost.exe'
-    $lnk.Arguments = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$self`" -Runtime $Runtime"
-    $lnk.WorkingDirectory = $env:USERPROFILE
-    $lnk.IconLocation = $iconFile
-    $lnk.Description = "$appName を起動する"
-    $lnk.Save()
-    Write-Host "スタートメニューに登録しました: $lnkPath"
+    function New-LauncherShortcut([string]$name, [string]$extraArgs, [string]$description) {
+        $lnkPath = Join-Path $lnkDir "$name.lnk"
+        $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($lnkPath)
+        $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\conhost.exe'
+        $lnk.Arguments = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$self`" -Runtime $Runtime$extraArgs"
+        $lnk.WorkingDirectory = $env:USERPROFILE
+        $lnk.IconLocation = $iconFile
+        $lnk.Description = $description
+        $lnk.Save()
+        Write-Host "スタートメニューに登録しました: $lnkPath"
+    }
+    New-LauncherShortcut $appName '' "$appName を起動する（前回取ってきた版があればそれで）"
+    # 前回の版を使うのは Windows 側だけなので、WSL だけのときは「更新して起動」は要らない（いつも npx で取りにいく）
+    $updateName = "$appName (更新して起動)"
+    if ($Runtime -ne 'wsl') { New-LauncherShortcut $updateName ' -Update' "$appName の最新版を取ってきて起動する" }
+    else { Remove-Item (Join-Path $lnkDir "$updateName.lnk") -ErrorAction SilentlyContinue }
     Write-Host "スタートメニューで「$appName」を探して起動できます。右クリック →「タスクバーにピン留め」も使えます。"
+    if ($Runtime -ne 'wsl') { Write-Host "「$appName」は前回取ってきた版ですぐ起動します。最新版にするときは「$updateName」から起動してください。" }
     if ($Runtime -eq 'both') { Write-Host "Windows 側の窓 1 つで、WSL 側のセルも開けます（起動フォームの「実行先」で WSL を選ぶ）。" }
     if (Test-Path $configFile) { Write-Host "個別の設定 $configFile はそのまま使います。" }
     else { Write-Host "自分の値（ポートや作業フォルダなど）は $configFile に書けます（見本: launcher.config.example.json）。" }
@@ -240,6 +257,8 @@ if ($Install) {
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 $startLimit  = 300                 # 秒。初回や更新時は npx のダウンロードとビルドがある
+$updateLimit = 900                 # 秒。前回の版があるときに npx で更新を待つ上限。過ぎたら前回の版で起動し直す
+                                   # （前回の版が無いときは、これまでどおり $startLimit で失敗にする）
 $closeGrace  = 15                  # 秒。ブラウザの接続が無い状態がこれだけ続いたら止める
 $resumeGrace = 120                 # 秒。休止・スリープから戻ったあと、これだけは窓が閉じたと判断しない
 $sleepGap    = 15                  # 秒。1 秒ごとの確認がこれ以上あいたら、その間は休止していたとみなす
@@ -332,6 +351,9 @@ $servers = @(foreach ($kind in $kinds) {
         Mutex = (New-Object System.Threading.Mutex($false, "Local\MulmoTerminalLauncher-$p")); OwnsMutex = $false
         OutLog = (Join-Path $appDir "server-$kind.log"); ErrLog = (Join-Path $appDir "server-$kind-error.log")
         Exe = $null; Args = @(); Dir = $null; StartedAt = $null
+        # Windows 側だけ: Local = 前回の版を node で直接動かすコマンド、Npx = npx で取りにいくコマンド。
+        # Mode は今動かしている方（'local' / 'npx'）。Pinned = Package にフォルダが書いてある（更新しない）
+        Local = $null; Npx = $null; Mode = $null; Pinned = $false
     }
 })
 $primary = $servers | Where-Object Primary | Select-Object -First 1
@@ -395,19 +417,51 @@ function Set-WslCommand($s) {
     $s.Dir = $env:USERPROFILE
     $null
 }
+# 前回 npx が $Package を取ってきたフォルダ（npm-cache\_npx\<hash>\node_modules\<名前>）を探す。
+# <hash> は npx に渡した指定から決まるので、更新しても同じフォルダに上書きされる。どのフォルダが $Package の分かは
+# そこの package.json の _npx.packages に書いてある（npm 11）。見つからなければ $null（npx で取りにいく）
+function Find-NpxCache {
+    $cache = if ($env:npm_config_cache) { $env:npm_config_cache } else { Join-Path $env:LOCALAPPDATA 'npm-cache' }
+    $root = Join-Path $cache '_npx'
+    if (-not (Test-Path $root)) { return $null }
+    $hits = foreach ($d in Get-ChildItem $root -Directory -ErrorAction SilentlyContinue) {
+        $pj = Join-Path $d.FullName 'package.json'
+        if (-not (Test-Path $pj)) { continue }
+        try { $j = [IO.File]::ReadAllText($pj) | ConvertFrom-Json } catch { continue }
+        if (-not ($j._npx -and (@($j._npx.packages) -contains $Package)) -or -not $j.dependencies) { continue }
+        foreach ($dep in $j.dependencies.PSObject.Properties) {
+            $dir = Join-Path $d.FullName "node_modules\$($dep.Name)"
+            if (Test-Path (Join-Path $dir 'bin\mulmoterminal.js')) { [pscustomobject]@{ Dir = $dir; Time = $d.LastWriteTime } }
+        }
+    }
+    $hits | Sort-Object Time -Descending | Select-Object -First 1 -ExpandProperty Dir
+}
+
 function Set-WindowsCommand($s) {
+    $env:MULMOTERMINAL_RELAUNCH_ON_EXIT = '1'
+    $tail = @('--cwd', "`"$WorkDir`"", '--port', "$($s.Port)", '--no-open')
+    $s.Dir = $WorkDir
+    # 前回の版: Package がフォルダならそれ（いつもそれを使い、更新しない）、そうでなければ npx のキャッシュ。
+    # npx にフォルダを渡すと prepare（ビルド）が走って失敗するので、bin を node で直接動かす
+    $s.Pinned = [IO.Path]::IsPathRooted($Package)
+    $localDir = if ($s.Pinned) { $Package } else { Find-NpxCache }
+    if ($localDir) {
+        $bin = Join-Path $localDir 'bin\mulmoterminal.js'
+        if (-not (Test-Path $bin)) { return "launcher.config.json の Package に $bin がありません。" }
+        $nodeExe = Resolve-WindowsNode
+        if (-not $nodeExe) { return 'node が見つかりません。Node.js を入れるか、launcher.config.json の NodeVersion を指定してください。' }
+        $ver = try { ([IO.File]::ReadAllText((Join-Path $localDir 'package.json')) | ConvertFrom-Json).version } catch { '?' }
+        $s.Local = @{ Exe = $nodeExe; Args = @("`"$bin`"") + $tail; Version = $ver; Dir = $localDir }
+    }
+    if ($s.Pinned) { return $null }
     if ($NodeVersion) {
         $nodeExe = Resolve-WindowsNode
-        $s.Exe = $nodeExe
-        $prefix = @("`"$(Join-Path (Split-Path $nodeExe) 'node_modules\npm\bin\npx-cli.js')`"")
+        $s.Npx = @{ Exe = $nodeExe; Args = @("`"$(Join-Path (Split-Path $nodeExe) 'node_modules\npm\bin\npx-cli.js')`"") + @('--yes', $Package) + $tail }
     } else {
-        $s.Exe = (Get-Command npx -ErrorAction SilentlyContinue).Source
-        if (-not $s.Exe) { return 'npx が見つかりません。Node.js を入れるか、launcher.config.json の NodeVersion を指定してください。' }
-        $prefix = @()
+        $npxExe = (Get-Command npx -ErrorAction SilentlyContinue).Source
+        if ($npxExe) { $s.Npx = @{ Exe = $npxExe; Args = @('--yes', $Package) + $tail } }
+        elseif (-not $s.Local) { return 'npx が見つかりません。Node.js を入れるか、launcher.config.json の NodeVersion を指定してください。' }
     }
-    $env:MULMOTERMINAL_RELAUNCH_ON_EXIT = '1'
-    $s.Args = $prefix + @('--yes', $Package, '--cwd', "`"$WorkDir`"", '--port', "$($s.Port)", '--no-open')
-    $s.Dir = $WorkDir
     $null
 }
 $script:commandErrors = @()
@@ -442,7 +496,17 @@ function Confirm-PeerConfig {
 }
 Confirm-PeerConfig
 
-function Start-Server($s) {
+# $mode: Windows 側をどちらで動かすか。'npx' = 最新版を取りにいく / 'local' = 前回の版 / '' = 起動時の既定
+# （前回の版があればそれ、-Update のときと前回の版が無いときは npx）。WSL 側はいつも npx（$s.Exe / $s.Args）
+function Start-Server($s, [string]$mode = '') {
+    if ($s.Kind -eq 'windows') {
+        if (-not $mode) { $mode = if ($s.Local -and ($s.Pinned -or -not $Update)) { 'local' } else { 'npx' } }
+        if ($mode -eq 'npx' -and -not $s.Npx) { $mode = 'local' }
+        $cmd = if ($mode -eq 'local') { $s.Local } else { $s.Npx }
+        $s.Exe = $cmd.Exe; $s.Args = $cmd.Args; $s.Mode = $mode
+        Write-LauncherLog $(if ($mode -eq 'local') { "$($s.Label) 側: 前回の版 $($s.Local.Version) を直接起動（$($s.Local.Dir)）" }
+                            else { "$($s.Label) 側: npx で最新版を取りにいく（$Package）" })
+    }
     $p = Start-Process $s.Exe -ArgumentList $s.Args -WorkingDirectory $s.Dir -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput $s.OutLog -RedirectStandardError $s.ErrLog
     $null = $p.Handle   # これを読んでおかないと、終了後に ExitCode が取れない
@@ -558,6 +622,18 @@ function Show-ChildWarning([string]$message) {
     $tray.ShowBalloonTip(8000, "$appName", "$message`nWindows 側はそのまま使えます。トレイのアイコンを右クリック →「ログを開く」で原因を確認できます。", 'Warning')
 }
 
+# npx での更新が失敗した・終わらないとき、前回の版で起動し直す。前回の版が無ければ何もせず $false。
+# 取ってくる途中（git clone）で止めたなら、前回の版のフォルダには手が付いていない
+function Invoke-Fallback($s, [string]$why) {
+    if ($s.Kind -ne 'windows' -or $s.Mode -ne 'npx' -or -not $s.Local) { return $false }
+    Write-LauncherLog "$($s.Label) 側: $why。前回の版 $($s.Local.Version) で起動し直す"
+    if (-not $s.Proc.HasExited) { taskkill /PID $s.Proc.Id /T /F 2>$null | Out-Null }
+    Start-Server $s 'local'
+    if ($s.Primary -and $script:state -eq 'starting') { $script:startedAt = Get-Date }
+    $tray.ShowBalloonTip(8000, $appName, "最新版を取ってこられませんでした（$why）。前回の版 $($s.Local.Version) で起動します。", 'Warning')
+    $true
+}
+
 $miOpen.Add_Click({ Open-Window })
 $tray.Add_DoubleClick({ if ($script:state -eq 'running') { Open-Window } })
 $miLog.Add_Click({
@@ -580,7 +656,11 @@ function Update-Label {
     $elapsed = [int]((Get-Date) - $script:startedAt).TotalSeconds
     $lines = @("$appName を起動しています... $elapsed 秒")
     if ($servers.Count -gt 1) { $lines += ($servers | ForEach-Object { "$($_.Label): $($stateText[$_.State])" }) -join ' / ' }
-    $lines += '初回や更新があったときは数分かかります'
+    $lines += switch ($primary.Mode) {
+        'local' { "前回の版 $($primary.Local.Version) で起動しています" }
+        'npx'   { '最新版を取ってきています。数分かかることがあります' }
+        default { '初回や更新があったときは数分かかります' }
+    }
     $label.Text = $lines -join "`n"
     $splash.Refresh()   # 下の Test-Port が一瞬止まる間も、描画が途中のままにならないように
 }
@@ -698,7 +778,7 @@ $timer.Add_Tick({
         if ($code -eq $exitRestart) {
             # ブラウザから再起動された: npx をもう一度動かす（最新のコミットを取りにいく）
             Write-LauncherLog "$($s.Label) 側を再起動（終了コード 76）"
-            Start-Server $s
+            Start-Server $s 'npx'
             if ($s.State -eq 'running') { $s.State = 'restarting' }
             if ($s.Primary -and $script:state -eq 'running') { $tray.Icon = $iconStarting; Set-TrayText "${appName}: 再起動中..." }
             # 親の再起動は親にしか届かない（ブラウザは親の /api/restart を呼ぶ）。子も同じ版にそろえるため、
@@ -706,6 +786,7 @@ $timer.Add_Tick({
             if ($s.Primary) { foreach ($c in $servers | Where-Object { -not $_.Primary }) { Request-Restart $c } }
             continue
         }
+        if ($s.State -in @('starting', 'restarting') -and (Invoke-Fallback $s "更新が終了コード $code で失敗した")) { continue }
         $s.State = 'stopped'
         if ($s.Primary) {
             if ($script:state -eq 'starting') { Set-Failed "サーバーが終了しました（終了コード $code）"; return }
@@ -724,6 +805,9 @@ $timer.Add_Tick({
             $s.State = 'running'
             Write-LauncherLog "$($s.Label) 側が応答（ポート $($s.Port)、$(if ($s.Role -eq 'own') { '起動したもの' } else { '起動済みのものを使う' })）"
             if ($s.Primary -and $wasRestarting) { $script:missingSince = $null }
+        } elseif ($s.Role -eq 'own' -and $s.Mode -eq 'npx' -and $s.Local -and
+                  ((Get-Date) - $s.StartedAt).TotalSeconds -ge $updateLimit) {
+            [void](Invoke-Fallback $s "更新が $updateLimit 秒で終わらなかった")
         } elseif (-not $s.Primary -and $s.State -eq 'starting' -and $s.Role -eq 'own' -and
                   ((Get-Date) - $s.StartedAt).TotalSeconds -ge $startLimit) {
             $s.State = 'stopped'
@@ -744,6 +828,8 @@ $timer.Add_Tick({
                 $extra = @($script:commandErrors) + @($script:peerNotice | Where-Object { $_ })
                 $more = if ($extra.Count) { "`n" + ($extra -join "`n") } else { '' }
                 $tray.ShowBalloonTip(4000, "$appName を起動しました", "$tip トレイのアイコンから開き直せます。$more", 'Info')
+            } elseif ($primary.Role -eq 'own' -and $primary.Mode -eq 'npx' -and $primary.Local) {
+                # 前回の版がある更新は、上の 2. が $updateLimit 秒で前回の版に切り替える。ここでは失敗にしない
             } elseif ([int]((Get-Date) - $script:startedAt).TotalSeconds -ge $startLimit) {
                 Set-Failed "$startLimit 秒待っても応答がありません"
             }

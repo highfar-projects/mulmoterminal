@@ -13,6 +13,19 @@ MulmoTerminal をコンソール窓なしで起動し、Edge か Chrome のア�
 | `wsl` | MulmoTerminal (WSL) | WSL2 の Linux 側だけ |
 | `both` | MulmoTerminal (Windows + WSL) | 両方。Windows 側の窓 1 つで、WSL 側のセルも開ける（本家の remoteHosts 機能） |
 
+`windows` と `both` では、スタートメニューにもう 1 つ「&lt;名前&gt; (更新して起動)」が入ります。
+
+| ショートカット | Windows 側のサーバー |
+| --- | --- |
+| MulmoTerminal | 前回取ってきた版をそのまま起動する（数秒。ネットワークを使わない）。前回の版が無い初回だけ npx で取りにいく |
+| MulmoTerminal (更新して起動) | npx で最新版を取ってきて起動する。失敗したとき・15 分で終わらないときは、前回の版で起動し直す |
+
+- 前回の版は、npx が取ってきて置いた npm のキャッシュ（`%LOCALAPPDATA%\npm-cache\_npx\<hash>\node_modules\mulmoterminal`）です。
+  npx は更新した版を同じフォルダに置くので、更新が一度成功すれば、普段の起動も新しい版になります。
+- ブラウザの「Restart MulmoTerminal」は、これまでどおり最新版を取りにいきます（失敗したら前回の版に戻ります）。
+- WSL 側は、どちらのショートカットでも毎回 npx で取りにいきます。
+- GitHub からの取得が遅い・切れる日でも、普段のショートカットは影響を受けません。
+
 ## 入れる・更新する
 
 入れ方は 2 通りです（`-Runtime` は上の表から選ぶ）。どちらの方法でも、ファイルは `%LOCALAPPDATA%\MulmoTerminalLauncher`
@@ -71,7 +84,7 @@ powershell -ExecutionPolicy Bypass -File .\mulmoterminal-launcher.ps1 -Install -
 
 | キー | 既定値 | 意味 |
 | --- | --- | --- |
-| `Package` | `github:highfar-projects/mulmoterminal` | npx で起動するもの。本家は `mulmoterminal` |
+| `Package` | `github:highfar-projects/mulmoterminal` | npx で起動するもの。本家は `mulmoterminal`。展開済みのフォルダのフルパスを書くと、Windows 側はいつもその `bin\mulmoterminal.js` を node で直接動かす（版を固定したいとき用。「更新して起動」も Restart も更新しない） |
 | `DefaultRuntime` | `windows` | `-Runtime` を付けずに起動・登録したときの動かし方 |
 | `Browser` | `edge` | `edge` または `chrome` |
 | `BrowserPath` | 空（自動で探す） | 見つからないときだけ exe のフルパス |
@@ -103,7 +116,7 @@ powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\MulmoTerminalLaunche
 powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\MulmoTerminalLauncher\mulmoterminal-launcher.ps1" -Uninstall
 ```
 
-スタートメニューの 3 つのショートカットを消します。`%LOCALAPPDATA%\MulmoTerminalLauncher` のフォルダ（設定とログ）は残るので、
+スタートメニューのショートカット（3 つと、それぞれの「(更新して起動)」）を消します。`%LOCALAPPDATA%\MulmoTerminalLauncher` のフォルダ（設定とログ）は残るので、
 要らなければ手で消してください。
 
 ## 困ったとき
