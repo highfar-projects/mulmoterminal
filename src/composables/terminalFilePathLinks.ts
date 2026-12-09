@@ -88,16 +88,20 @@ function splitLocation(content: string): { pathLength: number; location?: FileLo
 const wordEndsInFileExtension = (word: string): boolean => endsInFileExtension(word.slice(0, splitLocation(word).pathLength));
 
 // A later word that is a flag or a path of its own makes the text a command line
-// (`/bin/bash -lc cat /tmp/a.md`), not one path.
-const STARTS_ARGUMENT = /^(?:-|\/|~[\\/]|\.\.?[\\/]|[A-Za-z]:[\\/])/;
+// (`/bin/bash -lc cat /tmp/a.md`), not one path. A drive starts one only where drives are paths.
+const STARTS_ARGUMENT = /^(?:-|\/|~[\\/]|\.\.?[\\/])/;
+const STARTS_ARGUMENT_OR_DRIVE = /^(?:-|\/|~[\\/]|\.\.?[\\/]|[A-Za-z]:[\\/])/;
 
 // Whether `words` (the path split at its spaces) read as one path: no word before the last ends in an
 // extension (`./a.md and ./b.md`), none after the first starts an argument, and the last holds a
 // separator — a space in the FILE name (`/usr/bin/grep foo.md`) cannot be told from a command.
-function readsAsOnePath(words: string[], separator: RegExp): boolean {
+const POSIX_WORDS: [RegExp, RegExp] = [SLASH_ONLY, STARTS_ARGUMENT];
+const WINDOWS_WORDS: [RegExp, RegExp] = [SLASH_OR_BACKSLASH, STARTS_ARGUMENT_OR_DRIVE];
+
+function readsAsOnePath(words: string[], separator: RegExp, startsArgument: RegExp): boolean {
   const last = words[words.length - 1] ?? "";
   if (!separator.test(last) || words.slice(0, -1).some(wordEndsInFileExtension)) return false;
-  return !words.slice(1).some((word) => STARTS_ARGUMENT.test(word));
+  return !words.slice(1).some((word) => startsArgument.test(word));
 }
 
 // The enclosed text as one path, or null when it reads as words (`see src/a.ts for details`), as
@@ -107,7 +111,7 @@ function enclosedPath(content: string, windowsPaths: boolean): { path: string; l
   if (!(windowsPaths ? WINDOWS_ANCHOR : POSIX_ANCHOR).test(content)) return null;
   const { pathLength, location } = splitLocation(content);
   const path = content.slice(0, pathLength);
-  if (!endsInFileExtension(path) || !readsAsOnePath(path.split(" "), windowsPaths ? SLASH_OR_BACKSLASH : SLASH_ONLY)) return null;
+  if (!endsInFileExtension(path) || !readsAsOnePath(path.split(" "), ...(windowsPaths ? WINDOWS_WORDS : POSIX_WORDS))) return null;
   const opened = windowsPaths ? toSlashes(path) : path;
   return location ? { path: opened, location } : { path: opened };
 }
@@ -136,6 +140,9 @@ const insideAny = (start: number, spans: FilePathLink[]): boolean => spans.some(
 
 // A drive standing at the start of a word: not `ab:`, not the `C:` of `file:///C:/`.
 const DRIVE_START = /(?<![A-Za-z0-9_\\/])[A-Za-z]:[\\/]/g;
+// Punctuation that ends a token ends a path here too, so `C:\a.md;D:\b.md` stays two paths, and so
+// does a character no Windows name may hold. Brackets stay: `Program Files (x86)`, `【様】案内.xlsx`.
+const ENDS_PATH_AFTER_DRIVE = /["'`:,;、。：；，！？<>|*?\t]/;
 
 // The drive path that runs from `start` to the end of the line, or null when the rest does not read
 // as one path. Unlike an enclosed one, the FILE name may hold a space (`2026-11 要望.txt`): what
@@ -144,9 +151,10 @@ function pathToLineEnd(line: string, start: number): FilePathLink | null {
   const content = withoutTrailingPeriods(line.slice(start).trimEnd());
   const { pathLength, location } = splitLocation(content);
   const path = content.slice(0, pathLength);
-  const words = path.split(/ +/);
+  const words = path.split(/\s+/);
+  if (ENDS_PATH_AFTER_DRIVE.test(path.slice(2))) return null;
   if (!endsInFileExtension(path) || words.slice(0, -1).some(wordEndsInFileExtension)) return null;
-  if (words.slice(1).some((word) => STARTS_ARGUMENT.test(word))) return null;
+  if (words.slice(1).some((word) => STARTS_ARGUMENT_OR_DRIVE.test(word))) return null;
   const end = start + content.length;
   return location ? { start, end, text: toSlashes(path), location } : { start, end, text: toSlashes(path) };
 }

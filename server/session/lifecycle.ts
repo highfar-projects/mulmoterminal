@@ -17,6 +17,7 @@
 import {
   activity,
   lastHookEvent,
+  openQuestions,
   promptCounts,
   promptCountWhenHostTyped,
   aiTitles,
@@ -42,6 +43,7 @@ import { forgetCursorBadges } from "../agents/cursor/cursor-usage.js";
 import { parseWaitGraceMs, reapDecisionFor, reapTimerDelay, shouldForgetActivity } from "./reaping/reap-policy.js";
 import { sessionRow, shouldRefreshReply } from "./activity/activity-transition.js";
 import { dialogEffect, flagEffect, type ActivityFlag, type FlagEffect } from "./activity/activity-flag.js";
+import type { Activity } from "./types.js";
 import type { WorkPhase } from "./activity/workPhase.js";
 import { forgetHistoryMemo, readLatestResponse } from "./session-reads.js";
 import { cleanupSessionSettings } from "./session-settings.js";
@@ -55,7 +57,6 @@ import { forgetUserInputClock, stopWatchingOtherWrites } from "./write-to-sessio
 import { stopWatchesFor } from "./shared-app-watches.js";
 import { killPty } from "./pty/pty-kill.js";
 import { holdsWidth } from "./pty/held-width.js";
-import { forgetDialogInView } from "./pty/dialog-in-view.js";
 
 // The channel every session row is published on.
 export const SESSIONS_CHANNEL = "sessions";
@@ -202,7 +203,7 @@ function reap(deps: SessionLifecycleDeps, id: string) {
   deps.forgetPaneMode(id);
   titleInFlight.delete(id);
   lastHookEvent.delete(id);
-  forgetDialogInView(id);
+  openQuestions.delete(id);
   forgetAgentStartup(id);
   promptCounts.delete(id);
   promptCountWhenHostTyped.delete(id);
@@ -284,11 +285,17 @@ function noteWidthHoldEnded(deps: SessionLifecycleDeps, id: string): void {
   }
 }
 
+const questionOpen = (id: string): boolean => (openQuestions.get(id)?.size ?? 0) > 0;
+const holdsNow = (id: string, record: Activity | undefined): boolean => holdsWidth(record, lastHookEvent.get(id), questionOpen(id));
+
+/** Whether a session's new width waits now, from what the registry holds for it. */
+export const holdsWidthNow = (id: string): boolean => holdsNow(id, activity.get(id));
+
 function applyFlagEffect(deps: SessionLifecycleDeps, id: string, effect: FlagEffect) {
   if (!effect.next) return;
-  const wasHolding = holdsWidth(activity.get(id), lastHookEvent.get(id));
+  const wasHolding = holdsNow(id, activity.get(id));
   activity.set(id, effect.next);
-  if (wasHolding && !holdsWidth(effect.next, lastHookEvent.get(id))) noteWidthHoldEnded(deps, id);
+  if (wasHolding && !holdsNow(id, effect.next)) noteWidthHoldEnded(deps, id);
   claimActivityOwnership(id); // this instance drives this session — persist may write/remove it
   publishActivity(deps, id);
   // Persist so an in-progress turn / the blocked-or-done set survives a restart (ACTIVITY_STATE_FILE).
@@ -308,10 +315,10 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     setWaiting: (id: string, waiting: boolean, event?: string) => setFlag(deps, id, "waiting", waiting, event),
     /** A dialog opened: `waiting` under the dialog label, written even over an unread mark. */
     raiseDialog: (id: string) => applyFlagEffect(deps, id, dialogEffect(activity.get(id), Date.now())),
-    /** The newest hook event moved on from `previous`; a dialog it opened ends the width hold. */
-    noteHookEventMoved: (id: string, previous: string | undefined) => {
+    /** The newest hook event or the open questions moved on from `previous`; a dialog that opened ends the width hold. */
+    noteHookEventMoved: (id: string, previous: string | undefined, previousQuestionOpen: boolean) => {
       const record = activity.get(id);
-      if (holdsWidth(record, previous) && !holdsWidth(record, lastHookEvent.get(id))) noteWidthHoldEnded(deps, id);
+      if (holdsWidth(record, previous, previousQuestionOpen) && !holdsNow(id, record)) noteWidthHoldEnded(deps, id);
     },
   };
 }

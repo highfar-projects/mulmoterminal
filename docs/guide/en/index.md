@@ -8,8 +8,8 @@ description: A browser-terminal cockpit for running several AI coding agents in 
 
 # MulmoTerminal Guide (English)
 
-> **15.19.0 is out.** The video card opens simple, with a switch to every editing control, and answers
-> Space, J / K / L, frame steps and in / out marks. [Setup guide](v15.19.0.html)
+> **15.22.0 is out.** The editVideo card renders every edit it plays, sped-up, slowed, moved and repeated parts
+> included. A Windows path at the end of a line links whole. [Setup guide](v15.22.0.html)
 
 ## What is MulmoTerminal? {#what-is}
 

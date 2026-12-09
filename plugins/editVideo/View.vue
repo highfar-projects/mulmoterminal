@@ -15,6 +15,12 @@ import { keptTranscript, useAutoEdit, type KeptTranscript } from "./useAutoEdit"
 import { cutOutputRange, cutSpan, restoreSpan } from "./spanEditing";
 import { useTransport } from "./useTransport";
 import { useEditLevel } from "./useEditLevel";
+import { useWaveform } from "./useWaveform";
+import { useRender } from "./useRender";
+import RenderNote from "./RenderNote.vue";
+import CaptionWords from "./CaptionWords.vue";
+import PublishText from "./PublishText.vue";
+import RenderButton from "./RenderButton.vue";
 import MarkControls from "./MarkControls.vue";
 import ClipTools from "./ClipTools.vue";
 import type { TranscriptLine } from "./transcript";
@@ -70,6 +76,15 @@ const playing = ref(false);
 const frameRequest = ref<number | null>(null);
 const { level, toggleLevel } = useEditLevel();
 const detailed = computed(() => level.value === "detailed");
+const waveform = useWaveform(
+  () => edit.value?.videoPath ?? null,
+  () => detailed.value && status.value === "ready",
+);
+const render = useRender(
+  () => edit.value?.videoPath ?? null,
+  () => clips.value,
+  () => edit.value?.texts ?? [],
+);
 const transport = useTransport({
   outputTime,
   isPlaying: () => playing.value,
@@ -512,8 +527,12 @@ const canMove = (direction: number): boolean =>
       <button type="button" data-testid="edit-video-send" class="ek-tool" :title="sent ? t('editVideo.sent') : t('editVideo.send')" @click="sendToAgent">
         <span class="material-symbols-outlined" aria-hidden="true">send</span><span class="ek-sr">{{ sent ? t("editVideo.sent") : t("editVideo.send") }}</span>
       </button>
+      <RenderButton :renderable="render.renderable.value" :ready="status === 'ready'" :rendering="render.rendering.value" @start="render.start" />
     </div>
     <p v-if="data?.note" class="ek-note border-b border-[var(--ek-border)] px-3 py-2">{{ data.note }}</p>
+    <RenderNote :status="render.status.value" :stale="render.stale.value" @cancel="render.cancel" />
+    <CaptionWords :video-path="edit?.videoPath ?? null" :status="render.status.value" :stale="render.stale.value" :save="render.fixCaptions" />
+    <PublishText :video-path="edit?.videoPath ?? null" :clips="clips" :render="render.status.value" :render-stale="render.stale.value" />
     <div class="ek-body">
       <div class="flex min-w-0 flex-1 flex-col">
         <!-- Not sticky: the transport below belongs with the picture, and a pinned stage would scroll over it. -->
@@ -597,6 +616,7 @@ const canMove = (direction: number): boolean =>
             :clips="clips"
             :time="outputTime"
             :selected="selectedClip"
+            :waveform="waveform"
             @select="selectedClip = $event"
             @drag-start="dragStart"
             @trim="trim"

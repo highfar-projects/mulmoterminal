@@ -74,7 +74,6 @@ describe("decideForward: which requests cross", () => {
       "/api/files/browse/index",
       "/api/files/browse/search",
       "/api/files/browse/sha256",
-      "/api/remote-host/reconnect",
       "/api/worktrees/create",
     ]);
   });
