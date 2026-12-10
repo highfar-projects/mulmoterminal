@@ -4,6 +4,129 @@ Release notes for MulmoTerminal, mirrored from the [GitHub Releases](https://git
 
 This file records **what changed and why**. For **how to actually use** a new feature, a release may also ship a dated setup guide — linked at the top of its entry, and written as a snapshot of that moment. The living reference is always the [guide](https://receptron.github.io/mulmoterminal/).
 
+## Unreleased
+
+Entries here are folded into the next release's heading when it ships.
+
+## mulmoterminal@15.26.1 — 2026-12-10
+
+> **Setup guide:** [15.26.1 — A document on the canvas shows the agent's edit again](https://receptron.github.io/mulmoterminal/guide/en/v15.26.1.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.26.1.html))
+
+### Fixes
+
+- [#3958](https://github.com/receptron/mulmoterminal/pull/3958) — `@mulmoclaude/markdown-plugin` ^8.0.1: **a presentDocument card shows the agent's edit after a lost save event** ([receptron/mulmoclaude#3802](https://github.com/receptron/mulmoclaude/issues/3802)). The card counted its own saves and skipped one file-change event per save; the pub/sub socket has no replay, so a save whose event was lost left the count stuck, and the agent's next write was taken for the card's own: the old text stayed and **Reload from disk** stayed disabled. The plugin now reads the file and treats a change as its own only when the file holds a text it wrote ([receptron/mulmoclaude#3808](https://github.com/receptron/mulmoclaude/pull/3808)). MulmoTerminal publishes the same file-change events, so the bug applied here too.
+
+## mulmoterminal@15.26.0 — 2026-12-10
+
+> **Setup guide:** [15.26.0 — MulmoOffice opens at Documents, and cells keep their order across a restart](https://receptron.github.io/mulmoterminal/guide/en/v15.26.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.26.0.html))
+
+### MulmoOffice
+
+- **Switching to MulmoOffice opens Documents, every time** ([#3948](https://github.com/receptron/mulmoterminal/pull/3948)). The name at the top left of the toolbar used to enter the office at its conversation: the one the grid held, or a new one when the grid held none, so someone whose grid had no workspace conversation got a different, empty chat on each switch. The switch now goes to Documents, the same screen each time. With it, the office no longer starts a conversation as soon as it is entered: one the grid holds is still brought up, but a new session is started only when the chat is the place on screen (a document opened, a chat chosen, or the `/office` address). The `/office` address and `--office` start as before, from Documents, Collections or the chat by what there is. The kind icon of each row in the Documents list is larger, centred on the row.
+
+### Fixes
+
+- [#3956](https://github.com/receptron/mulmoterminal/pull/3956) — **A cell used the day before keeps its change time across a restart** (#3953). Reaping an idle session forgot its record but kept it owned, and the next persist from any other session removed every owned id missing from its snapshot, so the time `activity-state.json` kept for it was erased and the cell sorted last in the "newest first" order after a restart. An owned id that is no longer tracked now keeps its entry on disk, as idle, when it carries a time. Regression from #3846.
+
+### CI and tests
+
+- [#3954](https://github.com/receptron/mulmoterminal/pull/3954) — the docs-read trace (#3837) is installed only on a Linux CI run, and loads the TypeScript compiler only for a spec that may import a docs file. It ran in every spec file's own worker on every platform; vitest's setup share on an ubuntu shard went from 28% to 8%. Refs #3951.
+- [#3955](https://github.com/receptron/mulmoterminal/pull/3955) — a failed or cancelled scheduled run of `ci.yml` (the only macOS run) or `windows-daily.yaml` comments on one open issue per workflow, or files it; and a push to main no longer cancels the scheduled Windows run. Closes #3952.
+
+## mulmoterminal@15.25.0 — 2026-12-09
+
+> **Setup guide:** [15.25.0 — Edit a presented document and hand the edits to the agent, and a much bigger spreadsheet](https://receptron.github.io/mulmoterminal/guide/en/v15.25.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.25.0.html))
+
+### Feature: edit a presented document, and draft the edits for the agent (#3944)
+
+- [#3949](https://github.com/receptron/mulmoterminal/pull/3949) — `@mulmoclaude/markdown-plugin` ^8.0.0 (major): the presentDocument card edits its document in place in a CodeMirror source editor, and its **Chat** button puts a diff of the edits since the agent last saw the document into the cell's input box, not sent. Closes #3944.
+  - The plugin's six `@codemirror/*` peers are declared; `commands`, `language`, `search` and `view` are new.
+  - The draft is a bracketed paste with no CR into the cell the Canvas mirrors (`draftToPaneCell`). Its control bytes are removed first by `sanitizeTerminalLines`, which moved unchanged into `common/terminalLines.ts` so the page and the chat view's send decide by one rule (its `findLastIndex` became an equivalent `reduce`, proved over generated inputs; the generator and property stay as `test/common/terminalLines.spec.ts`).
+  - Only presentDocument cards get the handler (`src/utils/cardDraft.ts`), and a cell that takes no input passes none, so the button is hidden there.
+
+### Feature: the chat under a collection in MulmoOffice (#3943)
+
+- [#3943](https://github.com/receptron/mulmoterminal/pull/3943) — **In MulmoOffice, asking about a collection answers in a chat**. The pane under an open collection showed the conversation as a terminal, because the office gave its chat view to the enlarged conversation only. The cell that pane holds is now a chat in the office too, and "Terminal" there shows the terminal with the header that leads back. The pane in MulmoTerminal is unchanged. A request a collection starts a chat with (a new collection, for one) used to be typed into the terminal's input box for review; started from the office it is put in the chat's message box instead, where it can be read and sent (`draftInChat` on `/api/plugin/spawnBackgroundChat`, so this half needs the server restarted). What is being written in a chat's message box is now kept by session, so it survives the cell moving into or out of the collection pane.
+
+### Spreadsheet 5.9.0
+
+- [#3947](https://github.com/receptron/mulmoterminal/pull/3947) — `@gui-chat-plugin/spreadsheet` ^5.9.0. The card opens an .xlsx or CSV file, finds and replaces, undoes and redoes, adds and reorders sheets, merges cells, and shows cell styles, conditional formats and pivot tables. A number written as text (`"1,200"`) is entered as that number; a code such as `"007"` stays text. `csvSpreadsheet` types its arguments as inline sheets, since 5.9.0 made `sheets` optional.
+
+### Build and dependencies
+
+- [#3942](https://github.com/receptron/mulmoterminal/pull/3942) — `typecheck`, `build` and `prepack` run one `vue-tsc -b` per project, so each fits Node's default heap.
+- [#3938](https://github.com/receptron/mulmoterminal/pull/3938) — `vite` ^8.4.2.
+- [#3939](https://github.com/receptron/mulmoterminal/pull/3939) — dependencies refreshed within their ranges.
+- [#3946](https://github.com/receptron/mulmoterminal/pull/3946) — the Windows daily CI job gets a 45-minute limit.
+
+## mulmoterminal@15.24.0 — 2026-12-09
+
+> **Setup guide:** [15.24.0 — A gatecrasher access policy as a table, and images in a presented document](https://receptron.github.io/mulmoterminal/guide/en/v15.24.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.24.0.html))
+
+### Feature: preview a gatecrasher policy and check it in review (#3933)
+
+- [#3937](https://github.com/receptron/mulmoterminal/pull/3937) — `.gatecrasher/policy.json` opens in the Files pane (right pane or full screen), or from a clicked path, as a role x entity x operation table, with the undecided cells (reason, evidence, recommendation) and gatecrasher's own validate errors and warnings. Closes #3933.
+  - A new `gatecrasher` preview kind, chosen by path (a `policy.json` whose folder is `.gatecrasher`), rendered at `/api/files/browse/gatecrasher` with the containment, theme, sandbox and tab toolbar of the other rendered previews. `model.json` and `surface.json` are read from the same folder under the same containment; a missing or broken sibling is named on the page. Labels in the five languages the rendered documents speak.
+  - `gatecrasher@^0.1.0` is a runtime dependency, imported only from `gatecrasher/browser`.
+  - `useOpenFile` asks `filePreviewKind` about the open file's path instead of its name; for every other kind the answer is unchanged, proved by running the old function beside the new one over generated paths.
+  - `RenderedBody` takes the negotiated `language`. The route is added to `REMOTE_BYTE_ROUTES`.
+  - `mulmoterminal-review` runs `npx -y gatecrasher@0.1 validate` and `cells --base origin/<default> --json --fail-on-uncovered` when the repo has `.gatecrasher/`, and reports errors, uncovered files and unexplained widening as findings.
+
+### Fix: images under artifacts/images show in a presented document (#3925)
+
+- [#3932](https://github.com/receptron/mulmoterminal/pull/3932) — `GET /artifacts/images/<rest>` is served, the URL the shared markdown renderer (`resolveImageSrc`) gives such an image and MulmoClaude mounts. Before, the request fell to the dev redirect or the SPA fallback and the image showed broken. Closes #3925.
+  - `artifactImageRelPath` (pure) takes media extensions only and refuses an empty, dot or dotfile segment and a backslash. The file is contained in the workspace with `resolveContained` and sent with `sendRawFile`, so the route serves a subset of what `/api/files/raw` serves, with the same headers and Range.
+
+### Dependencies
+
+- [#3930](https://github.com/receptron/mulmoterminal/pull/3930) — routine update: `@gui-chat-plugin/spreadsheet` ^5.8.0, `@gui-chat-plugin/jinglescript` and `jinglescript` ^1.7.0, `gui-chat-protocol` ^2.3.1, `vue-i18n` ^11.4.27; dev `light-my-request` ^7.0.0 (major, test helper only), `knip`, `typescript-eslint`, `vue-tsc`. CI's typecheck and build steps run with a 6 GB heap.
+- [#3931](https://github.com/receptron/mulmoterminal/pull/3931) — `marked` ^18.4.1, deduplicated to one copy (the type errors #3930 saw came from two copies, not an API change).
+- [#3934](https://github.com/receptron/mulmoterminal/pull/3934) — `material-symbols` ^0.50.0. Upstream removed the icon `backup`; nothing shipped uses it, but a user config naming it shows the bare word.
+- [#3935](https://github.com/receptron/mulmoterminal/pull/3935) — `@google/genai` ^3.8.0 and `echarts` ^6.1.0.
+- [#3936](https://github.com/receptron/mulmoterminal/pull/3936) — lockfile refresh of the CodeMirror and Lezer packages (`@codemirror/view` 6.44.2).
+
+## mulmoterminal@15.23.0 — 2026-12-08
+
+> **Setup guide:** [15.23.0 — Captions for every edit, a thumbnail with a catch line you can fix, and the office as a mode](https://receptron.github.io/mulmoterminal/guide/en/v15.23.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.23.0.html))
+
+### Feature: captions for every edit the card renders (#3917)
+
+- [#3922](https://github.com/receptron/mulmoterminal/pull/3922) — the editVideo card makes captions for every edit it renders, not only one in source order at normal speed: sped-up, slowed, moved and repeated parts are captioned where they play. Closes #3917.
+  - mulmorecast goes to 0.5.0, whose `remapTranscriptToSegments` (receptron/mulmorecast#107) moves the source transcript onto the clock of the `renderSegments` render: parts in play order, a part played twice says its words twice, and each word is timed by the frames the render made of it.
+  - `RenderedEdit` carries the planned segments, and every render goes on to captions. The `retimed` outcome, its card note and wording, and `followsSource` are removed; `isCaptionsOutcome` refuses `retimed`.
+  - Edits that captioned before caption the same. The caption-word fixes (#3909) and the publish text (#3911) now reach these edits too.
+
+### Feature: a thumbnail with a catch line, made and fixed on the editVideo card (#3891)
+
+- [#3924](https://github.com/receptron/mulmoterminal/pull/3924) — under the publish text, **Make a thumbnail with Claude Code** has Claude Code write a catch line from the edited transcript; mulmorecast 0.6.0 picks a frame and burns the line in as `<name>.edited.thumbnail.jpg`. The card shows the picture, the line and the path, offers **Stop**, and says when the thumbnail is of an earlier edit.
+  - It passes `faces: "none"` (receptron/mulmorecast#109), so no face-detection packages are added.
+  - The publish text job is now a shared output job (`editVideoOutputJob.ts`, `editVideoOutputRoutes.ts`, `outputJobClient.ts`, `useOutputJob.ts`, `outputJobMessage.ts`). Its running state is renamed `writing` to `working` on the wire.
+  - A render now stops the video's publish-text and thumbnail runs and waits for them before it starts (`editVideoRenderGate.ts`): it replaces the edited video and transcript they read. During the wait the video counts as rendering, Stop cancels the render before it begins (a render asked for after that takes its place), and the captions fix neither offers nor takes words.
+  - New local-only routes `GET/POST /api/plugin/editVideo/thumbnail` and `POST …/thumbnail/cancel`.
+- [#3927](https://github.com/receptron/mulmoterminal/pull/3927) — the catch line is fixed on the card: **Draw it with this line** saves it through mulmorecast's `saveCatchLineFix` and draws the same frame again without asking Claude Code (only `ffmpeg` and `ffprobe` are needed). **Make it again with a new line** asks Claude Code for a new line, and mulmorecast keeps a fixed one aside.
+  - The fix rides on the thumbnail start (`catchLine: { madeFrom, catchLine }` or `regenerate: true`), so the save runs inside the thumbnail run, before the drawing. The shared output job takes an optional `Asked`; the publish text takes nothing, as before.
+  - The thumbnail's done status carries `madeFrom` and `maxChars`. The card counts the line by character and collapses spaces, as mulmorecast does.
+
+### Feature: MulmoOffice, the office is a mode, with Documents and Collections as its places (#3926)
+
+- [#3926](https://github.com/receptron/mulmoterminal/pull/3926) — the toolbar listed Terminals, Office and Collections as three places. Office is a mode (the whole app shown without the terminals), and listing it beside two places put Documents inside Office as a button while Collections sat outside it. This reverses the 2026-11-30 decision "Office is the third place in the toolbar"; `plans/feat-office-toolbar-switch.md` is rewritten.
+  - **The mode switch is the name at the top left** (MulmoTerminal / MulmoOffice, `toolbar-mode-switch`). The Office button is gone from the left group; outside the office the group is Terminals and Collections. `--office` and `/office` still start in the office.
+  - **In the office the toolbar lists Documents and Collections in words, then the Chats menu** (`OfficePlaces.vue`, `OfficeBar.vue`). The menu's first entry is New chat, then the earlier conversations; there is no Chat place and no New chat button on the bar. The Chats button is lit while a conversation is on screen, and the menu opens from every place of the office.
+  - **Documents is a place with its own address**, `/office/documents` (route `officeDocuments`, drawn by `OfficeDocumentsPlace.vue`), where it was a list laid over the chat and kept in page state (`officeDocumentsOpen`, removed). A reload stays on it. "Make something new" starts a conversation: the one on screen when nothing has been said in it or it is still starting, else a new one; nothing is started once the documents have been left.
+  - **Collections opened from the office stays the office**: the same name and places, Collections lit, and no doors to feeds, the wiki and files, no pinned collections and no session tally. The mode follows the place a view was opened over, as before; `officeMode` is now true for both office addresses.
+  - **Where the office starts**, once per page and only when entered at `/office`: Documents when there are some, Collections when there are only those (`officeCollections.ts` reads the workspace's list, feeds left out), the conversation otherwise. Someone who went elsewhere while the lists were read is not moved, including one who came back to the conversation.
+  - A chat started while the documents are on screen is shown in the office's conversation (`useSpawnedChat.ts`). An earlier conversation nothing has been said in is listed as "Untitled chat" rather than "New chat".
+  - Cells and the terminals' view are unchanged.
+  - **Not in this change**: a chat about a collection still shows as a terminal in the pane under the collection, and the Collections screen keeps its tab strip, "Launch with" and the accounting door in the office.
+  - **Not exercised**: a conversation with a logged-in Claude (opening a document into a chat, starting a chat from the menu) is covered by specs only.
+
+### Fix: a file path broken onto the next row links whole (#3920)
+
+- [#3923](https://github.com/receptron/mulmoterminal/pull/3923) — a file path that does not fit on one terminal row links whole, from either half, with a link range that spans the two rows.
+  - Rows are joined across xterm's soft wrap (`isWrapped`) and across an agent's own break, which is read from its shape (`src/composables/terminalWrappedRows.ts`, pure): the row above ends in a run of path characters holding a separator that is not already a path on its own, and the break was forced (the last character is within `RIGHT_EDGE_SLACK_COLUMNS` of the edge, or the run ends with `-` and the next row's first piece would not have fitted).
+  - A seam is kept only when a detected link crosses it, and a chain is followed at most `MAX_JOINED_ROWS` rows each way. Reading a single row is unchanged, proved by running the old reader beside the new one over generated rows.
+  - Accepted misses: a path split inside its extension links only its first half, and a directory ending at the right edge followed by a bare file name reads as one path.
+
 ## mulmoterminal@15.22.0 — 2026-12-08
 
 > **Setup guide:** [15.22.0 — The video card renders every edit, faster, slower, moved and repeated parts too](https://receptron.github.io/mulmoterminal/guide/en/v15.22.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.22.0.html))

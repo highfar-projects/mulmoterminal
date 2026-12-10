@@ -8,8 +8,8 @@ description: A browser-terminal cockpit for running several AI coding agents in 
 
 # MulmoTerminal Guide (English)
 
-> **15.22.0 is out.** The editVideo card renders every edit it plays, sped-up, slowed, moved and repeated parts
-> included. A Windows path at the end of a line links whole. [Setup guide](v15.22.0.html)
+> **15.26.1 is out.** A document on the canvas shows the agent's edit again, even after the notice of your own
+> save was lost on the way. [Setup guide](v15.26.1.html)
 
 ## What is MulmoTerminal? {#what-is}
 

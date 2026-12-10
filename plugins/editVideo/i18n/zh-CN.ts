@@ -53,7 +53,6 @@ export const editVideoZhCN = {
       unavailable: "没有字幕：这台机器缺少字幕所需的 {commands}。",
       failed: "字幕已停止：{error}",
       cancelled: "字幕已停止；上面的视频导出时没有字幕。",
-      retimed: "没有字幕：这个编辑有改变速度、移动或重复播放的部分，而字幕只能按原视频的时间生成。",
     },
     fix: {
       heading: "字幕文字",
@@ -81,7 +80,7 @@ export const editVideoZhCN = {
     heading: "发布文案",
     start: "用 Claude Code 写发布文案",
     again: "重新写",
-    writing: "Claude Code 正在根据编辑后视频的转写，写标题候选、带章节的简介和标签… 需要一两分钟。",
+    working: "Claude Code 正在根据编辑后视频的转写，写标题候选、带章节的简介和标签… 需要一两分钟。",
     done: "已写入：",
     copy: "复制文案",
     stale: "这份文案属于之前的编辑。请重新导出，再写一次。",
@@ -91,6 +90,29 @@ export const editVideoZhCN = {
     blocked: {
       rendering: "这个视频正在导出。导出完成后再写。",
       noTranscript: "这里最后一次导出没有字幕，因此没有可依据的转写。请重新导出。",
+    },
+  },
+  thumbnail: {
+    heading: "缩略图",
+    start: "用 Claude Code 制作缩略图",
+    again: "让 Claude Code 写新的宣传语再制作",
+    working: "Claude Code 正在根据编辑后视频的转写写宣传语，再选取画面并压入文字… 需要一两分钟。",
+    done: "已制作：",
+    catchLine: "宣传语：{line}",
+    image: "带有宣传语「{line}」的缩略图",
+    stale: "这张缩略图属于之前的编辑。请重新导出，再制作一次。",
+    cancelled: "已停止制作缩略图。",
+    unavailable: "这台机器缺少缩略图所需的 {commands}。",
+    failed: "缩略图已停止：{error}",
+    blocked: {
+      rendering: "这个视频正在导出。导出完成后再制作。",
+      noTranscript: "这里最后一次导出没有字幕，因此没有可写宣传语的转写。请重新导出。",
+    },
+    fix: {
+      label: "宣传语（{count}/{max} 字）",
+      save: "用这句宣传语重新制作",
+      note: "改好的宣传语不经 Claude Code，直接压入同一画面，下次在这里制作时也会使用。",
+      drawing: "正在把改好的宣传语压入同一画面…",
     },
   },
   marks: {
