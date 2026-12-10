@@ -23,6 +23,7 @@ import { collectionTerminalClaim } from "../composables/collectionTerminalClaim"
 import type { RunCommand } from "./runCommand";
 import type { PrPhase, WorkPhase } from "./rosterPhase";
 import type { SessionCollection } from "../../common/sessionCollection";
+import { sanitizeTerminalLines } from "../../common/terminalLines";
 import type { CwdPreset } from "./presets";
 import type { Launcher, LaunchPick } from "./launchers";
 import type { CustomAgent } from "../../common/customAgents";
@@ -1141,6 +1142,16 @@ function sendToPaneCell(text: string): boolean {
   return key === null ? false : conn.submitText(key, text);
 }
 
+// A card's draft for the agent (#3944): pasted into the pane's cell and NOT sent, so the user reads
+// it, adds the instruction it is for and sends it. The draft carries a document's text verbatim, so
+// control bytes go first: one could end the bracketed paste early, and a newline after it would submit.
+function draftToPaneCell(text: string): boolean {
+  const uid = paneCellUid.value;
+  const key = uid === null ? null : slotOf(uid);
+  const draft = sanitizeTerminalLines(text);
+  return key !== null && draft !== "" && conn.pasteText(key, draft);
+}
+
 // Whether the terminal on screen can be typed into at all. A COMMAND cell's terminal is handed no
 // `persist-key`, so its connection is filed under `ephemeral-<uuid>` and the cell's own key names
 // nothing (Terminal.vue) — offering an insert there would put items in the menu that silently do
@@ -1270,6 +1281,7 @@ const gridCellProps = (cell: Cell) => ({
   // Nothing to enlarge INTO while the collection pane is holding this cell: the pane wins over the
   // zoom (cellTeleport.ts), so the button would set a state nobody sees until they leave (#2001).
   hideExpand: placementOf(cell) === "collection",
+  inCollectionPane: placementOf(cell) === "collection",
   conversationOpenable: placementOf(cell) !== "collection" && panesAllowedOn(cell.uid, "transcript"),
   zoomed: zoomed.value,
   home: props.home,
@@ -2241,6 +2253,7 @@ function onRosterDragLeave(event: DragEvent) {
           :cwd="paneCellCwd"
           :host="paneCellHost"
           :send-text-message="sendToPaneCell"
+          :draft-text-message="paneCellTakesInput ? draftToPaneCell : undefined"
           :unavailable="canvasUnavailable"
           :expanded="paneFull"
           :style="{ flex: paneFull ? '1 1 0%' : `0 0 ${paneWidth}px` }"

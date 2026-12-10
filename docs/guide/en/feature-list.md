@@ -5,7 +5,7 @@ layout: default
 parent: Essentials
 grand_parent: English
 nav_order: 7
-as_of: 15.22.0
+as_of: 15.26.1
 description: "What MulmoTerminal can do today, briefly, grouped by area."
 ---
 
@@ -151,6 +151,7 @@ More: [Feature reference](features.html)
 ### Viewing
 - A file pane (tree and editor) beside an enlarged cell, or full-screen
 - Each kind shown as it should be: Markdown, HTML, SVG, images, PDF, video, audio, JSON, CSV / TSV as a table
+- A gatecrasher access policy (`.gatecrasher/policy.json`) as a who-can-do-what table, with its undecided cells and its errors and warnings; a review checks a pull request against it
 - The Markdown preview follows the theme's colours, typesets maths, draws mermaid diagrams, and sits beside the editor following its headings
 - Jump to a heading from the outline
 - A folder as a list or a gallery; video and audio play in the gallery
@@ -176,7 +177,7 @@ More: [Feature reference](features.html)
 ### With the agent
 - The agent opens a file in the side pane, choosing the view and the line
 - The agent puts up a checklist, and your OK / NG and notes come back as your next message; closing it unsent is reported too
-- A bundled skill edits video with ffmpeg (cuts, joins, subtitles and more), showing its plan on the Canvas first, in the same dark editor: the card plays the edit from the original, and you trim, split, reorder and delete clips and edit and retime the text before it is rendered; a video picked in the file tree starts as one clip of its whole length. Beside the player the card lists what is said, a sentence a line, playing from a line when it is pressed and striking out what the edit cuts; a video opened from the file tree is transcribed on this machine (whisper.cpp) and its silences and filler words cut (mulmorecast) on its own, in the background, and you correct the result there: cut a line's part or put it back, and fix a line's text in the transcript. The card opens simple (player, transcript, finishing) and a switch adds the hand-editing tools; Space, J / K / L, frame steps and in / out marks work as in a video editor, and the timeline draws each clip's waveform. Its film button renders any edit, sped-up, moved and repeated parts included, to `<name>.edited.mp4` beside the original, with the card's text burned in, without an agent, then, for an edit in the video's order at normal speed, burns captions, topic labels and highlighted phrases into `<name>.edited.captioned.mp4` from the card's transcript (wording by Claude Code), whose words you fix on the card and burn again without the model; a button has Claude Code write the publish text (title ideas, a description with chapters, tags) from the edited transcript, to copy
+- A bundled skill edits video with ffmpeg (cuts, joins, subtitles and more), showing its plan on the Canvas first, in the same dark editor: the card plays the edit from the original, and you trim, split, reorder and delete clips and edit and retime the text before it is rendered; a video picked in the file tree starts as one clip of its whole length. Beside the player the card lists what is said, a sentence a line, playing from a line when it is pressed and striking out what the edit cuts; a video opened from the file tree is transcribed on this machine (whisper.cpp) and its silences and filler words cut (mulmorecast) on its own, in the background, and you correct the result there: cut a line's part or put it back, and fix a line's text in the transcript. The card opens simple (player, transcript, finishing) and a switch adds the hand-editing tools; Space, J / K / L, frame steps and in / out marks work as in a video editor, and the timeline draws each clip's waveform. Its film button renders any edit, sped-up, moved and repeated parts included, to `<name>.edited.mp4` beside the original, with the card's text burned in, without an agent, then burns captions, topic labels and highlighted phrases into `<name>.edited.captioned.mp4` from the card's transcript (wording by Claude Code), whose words you fix on the card and burn again without the model; a button has Claude Code write the publish text (title ideas, a description with chapters, tags) from the edited transcript, to copy; another makes a thumbnail, a frame with a catch line Claude Code wrote, shown on the card, whose line you fix there and draw again without the model
 
 ## Git, worktrees and PRs
 
@@ -251,6 +252,7 @@ More: [From a collection](from-collection.html) · [MulmoCast videos](mulmocast.
 ### Canvas
 - Documents, HTML pages, charts, sheets, 3D models and more that the agent made appear on the canvas beside the cell
 - Open Markdown, HTML and MulmoScript files on the canvas without an agent
+- Edit a document on the canvas inside its card, and draft what you changed into the cell\'s input box as a diff with its Chat button (not sent)
 - Open any app (a GUI tool or an installed plugin) for any cell, whatever tools its folder switched on: name it and the agent opens it, press **Apps** on the canvas (or **Apps on the Canvas** in the command palette) to fill in its form yourself, or run `mulmoterminal app` from a shell
 - Turn a plan into a canvas page whose choices come back as your next message
 - Retouch a photo with the agent, in a dark editor with its controls in tabs: light, colour, detail and effects sliders (folding groups, with the photo kept in view), filters, straighten, rotate, flip, perspective and crop, masks (gradient, ellipse or a painted brush) for part of the photo, and Auto, where the agent decides from the card's measurements; the card shows the open file's path, marks the sliders you changed, and puts one back with a double-click; the original is kept and the result saved as JPEG
@@ -260,7 +262,7 @@ More: [From a collection](from-collection.html) · [MulmoCast videos](mulmocast.
 - Every editor undoes and redoes your changes: the toolbar's buttons, Cmd/Ctrl+Z, and Shift+Cmd/Ctrl+Z or Ctrl+Y
 
 ### Sheets and charts
-- A sheet with formulas that recalculates as you edit and saves to Excel; it can hold your own functions
+- A sheet with formulas that recalculates as you edit and saves to Excel; it can hold your own functions; it opens Excel and CSV files as sheets, and has find and replace, undo, sheet tabs you add and reorder, merged cells, styles and conditional formats, and pivot tables
 - Charts drawn from a sheet's range redraw when the sheet changes; maps, box plots, word clouds, 3D and more
 - A bundled skill turns CSV or Excel into summary statistics, tables and charts, and answers questions about the data
 
@@ -318,7 +320,7 @@ More: [Feature reference](features.html)
 
 More: [Getting started](getting-started.html)
 
-- MulmoOffice: Office is one of the toolbar's three places, beside Terminals and Collections, showing one chat with the agent, with new chat, earlier chats and Documents (what the agent made, kept with its versions, opened into the conversation about it that is still open (resumed when it is off screen) or, once that has closed after a long pause or grown large, a new one that starts from the note the last one left, gone back to at any version kept, or taken off the list); `--office` or the `/office` address opens straight into it
+- MulmoOffice: a mode that uses the app without the terminals, switched by the name at the top left of the toolbar; its places are Documents and Collections, with a Chats menu (new chat, earlier chats) that shows one chat with the agent, and it is entered at Documents every time from that name, while the `/office` address starts from Documents, Collections or the chat by what there is. Documents holds what the agent made, kept with its versions, opened into the conversation about it that is still open (resumed when it is off screen) or, once that has closed after a long pause or grown large, a new one that starts from the note the last one left, gone back to at any version kept, or taken off the list; the conversation under a collection is a chat there too; `--office` or the `/office` address opens straight into it
 - Start with `npx mulmoterminal` (it reads the `.env` where you run it); `init` checks the setup and prepares config.json, an old Node stops with how to update, and a broken npx cache is spotted with the command to clear it
 - With tmux, terminals survive a server crash or restart (psmux on Windows)
 - A crashed server is brought back by the launcher and the browser reconnects
