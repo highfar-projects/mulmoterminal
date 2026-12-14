@@ -101,6 +101,7 @@ import { mountDirSuggestRoute } from "../files/dir-suggest-route.js";
 import { mountRevealRoute } from "../files/reveal.js";
 import { mountOpenFileRoute } from "../files/open-file.js";
 import { mountGitRemoteRoute } from "../git/gitRemote.js";
+import { mountForgeCountsRoute } from "../git/forge-counts.js";
 import { mountWorktreeRoutes } from "../git/worktree-routes.js";
 import { mountDevcontainerRoutes } from "../config/devcontainer-routes.js";
 import { mountPickFileRoute } from "../files/pick-file.js";
@@ -115,6 +116,8 @@ import { mountSelfContainmentRoutes } from "../backends/collections/collectionSe
 import { mountSharedAppPreviewRoutes } from "../backends/sharedApp/sharedAppPreviewRoutes.js";
 import { syncCollectionWatcherRoots } from "../backends/collections/collectionWatchers.js";
 import { mountGoogleRoutes } from "../backends/calendar/google.js";
+import { mountDataSourceKeyRoutes } from "../config/data-source-key-routes.js";
+import { createDataSourceKeyStore } from "../config/data-source-keys.js";
 import { mountWikiRoutes } from "../backends/plugins/wiki.js";
 import { mountAccountingRoutes } from "../backends/plugins/accounting.js";
 import { mountFeedsRoutes } from "../backends/feeds/feeds.js";
@@ -681,6 +684,7 @@ function mountSessionFacingRoutes(app: Express, deps: AppRouteDeps): void {
     setWorking: deps.setWorking,
     setWaiting: deps.setWaiting,
     raiseDialog: deps.raiseDialog,
+    setBackground: deps.setBackground,
     noteHookEventMoved: deps.noteHookEventMoved,
     publishActivity: deps.publishActivity,
     forgetTitle: deps.forgetTitle,
@@ -750,6 +754,8 @@ function mountSessionFacingRoutes(app: Express, deps: AppRouteDeps): void {
   // GRID-ONLY (dev_tool): POST /api/git-remote reports a cell dir's GitHub repository
   // URL (null if it isn't a GitHub repo), so the header can offer an "open on GitHub" link.
   mountGitRemoteRoute(app, { isAllowedOrigin: deps.isAllowedOrigin });
+  // POST /api/forge-counts — the open issue / pull request counts beside a cell's path.
+  mountForgeCountsRoute(app, { isAllowedOrigin: deps.isAllowedOrigin });
 
   mountWorkingTreeRoutes(app, deps.isAllowedOrigin);
   mountRoomRoutes(app, { isAllowedOrigin: deps.isAllowedOrigin });
@@ -791,6 +797,7 @@ function mountSessionFacingRoutes(app: Express, deps: AppRouteDeps): void {
   // which is exactly the local-browser case; `mulmoterminal google login` is the
   // fallback for remote setups. Same-origin guarded; tokens never reach a response.
   mountGoogleRoutes(app, { isAllowedOrigin: deps.isAllowedOrigin });
+  mountDataSourceKeyRoutes(app, { isAllowedOrigin: deps.isAllowedOrigin, store: createDataSourceKeyStore() });
 
   // Sidebar listing, one session's detail, the grid's attention poll, the tool timeline and
   // codex's own sessions (see routes/session-routes.ts).

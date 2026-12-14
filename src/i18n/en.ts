@@ -12,6 +12,7 @@
 // `groups.*` and `tabs.*` are keyed by the ids in components/settings/settingsTabs.ts, which is why
 // that table holds no words. A spec pins that every id there has a message here and in every other
 // locale.
+import { launchMcpGroupsEn } from "./launchMcpGroups/en";
 import { blueprintsEn } from "./blueprints/en";
 import { usageViewEn } from "./usageView/en";
 import { tipsEn } from "./tips/en";
@@ -37,6 +38,7 @@ import { headerChipsEn } from "./headerChips/en";
 import { headerButtonsEn } from "./headerButtons/en";
 import { settingsControlsEn } from "./settingsControls/en";
 import { settingsHelpEn } from "./settingsHelp/en";
+import { dataSourcesEn } from "./dataSources/en";
 import { settingsTabLabelsEn } from "./settingsTabLabels/en";
 import { shortcutsEn } from "./shortcuts/en";
 import { filesTreeEn } from "./filesTree/en";
@@ -156,6 +158,7 @@ export const en = {
     },
 
     ...settingsHelpEn,
+    ...dataSourcesEn,
 
     push: {
       intro:
@@ -511,6 +514,7 @@ export const en = {
       blocked: "waiting",
       done: "done",
       idle: "idle",
+      background: "background",
     },
     /** What a `working` row is doing right now. "editing" reads clearer than "implementing" in the
      *  tiny roster badge, which is why the word differs from the phase name. */
@@ -524,6 +528,7 @@ export const en = {
       done: "Done — review",
       working: "Working…",
       idle: "Idle",
+      background: "Working in the background…",
     },
     /** Appended when the attention sound could not play, so the row says why it was not heard. */
     cellMissedNotify: "{label} (missed while sound was unavailable)",
@@ -562,7 +567,7 @@ export const en = {
     resumeFilterAria: "Filter the conversations",
     resumeFilterPlaceholder: "Filter by title",
     resumeNoMatch: "No conversation matches",
-    mcpGroupAlwaysOn: "always on · tick to add presentBrep",
+    ...launchMcpGroupsEn,
     mcpGroupsNextStart:
       "Takes effect for the next terminal started in this directory — a cell already open here keeps the tools it started with, so restart it.",
     agentUnavailable: {

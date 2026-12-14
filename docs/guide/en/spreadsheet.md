@@ -182,6 +182,14 @@ Some things that help:
   (`.xlsx`); the agent says which worksheets it has and which one it read. A large file is fine. The
   agent reads only its first lines into the conversation and lets a script read the rest.
 
+**Not sure what to ask yet?** Start from the worry instead: "Sales dropped this spring and I want to
+know why", "Is the new menu working?". The bundled `mulmoterminal-analysis-guide` skill takes it from
+there. It asks what you will decide with the answer, narrows the worry into a question the data can
+settle, finds the data (bringing in [public statistics](#public-statistics) when you have none), runs
+the analysis, and explains the result in plain words: what it shows, how sure it is, what it does not
+show, and what to check next. It is careful not to say more than the data supports, such as a cause
+from two things that merely move together, or a finding from a handful of cases.
+
 ### What the agent does {#analysis-steps}
 
 1. **Checks the data first** and tells you: the number of rows, each column and whether it holds
@@ -322,6 +330,141 @@ or `/cafe-sales-check data/cafe-sales-august.csv`. If the file lacks a column th
 stops and says which, rather than guessing. A skill is read when a session starts, so start a new
 one after making it. Skill names never start with `mulmoterminal-`, which belongs to the skills
 MulmoTerminal ships.
+
+## Bringing in public statistics {#public-statistics}
+
+When the numbers you need are not in a file you have, the agent can fetch them. The first source is
+**e-Stat**, the Japanese government's statistics portal: population, prices (CPI), employment,
+household spending, industry and regional figures.
+
+1. **Get a free key.** Register at e-Stat and issue an application ID, then save it in
+   **Settings > Integrations > Data sources** (or set `ESTAT_APP_ID` in the server's environment).
+   The key stays on this machine and is never shown again.
+2. **Give the agent the tool.** It is `importData`, in the **External accounts** group (`external`).
+   In the workspace a Claude, Codex or Copilot cell has it already; in a project directory tick
+   **External accounts** before starting the session.
+3. **Ask in plain words**: "Get Tokyo's population by year from e-Stat", "I want the consumer price
+   index since 2015". Or press **Find data** in the Data sources section, which starts an agent
+   that asks what you want.
+
+The agent searches first and shows you the tables it found; **nothing is fetched until you choose
+one**. The table you choose is saved as a CSV under `artifacts/data/estat/` and shown as a
+spreadsheet with two sheets: **Data**, one row per combination of the table's categories with the
+value last, and **Source**, with the table, the agency, when it was fetched, what symbols such as
+`-` or `X` in the value column mean, and the credit e-Stat requires. From there it is the same
+analysis as any CSV ([Analysing data from start to finish](#analysing-data-from-start-to-finish)).
+
+One answer from e-Stat carries at most 100,000 rows; for a larger table the agent says only part was
+taken and offers to look for a narrower one. If the data you need is not there, the agent can draft a
+**data-source request** on MulmoTerminal's issue tracker for you to send.
+
+### A company's annual report (EDINET) {#company-reports}
+
+The second source is **EDINET**, the Financial Services Agency's disclosure system: a Japanese
+company's annual securities report (有価証券報告書), whose key-figures section gives sales, profit,
+assets, employees and more for the last five years.
+
+1. **Get a free key.** Create an account on EDINET and issue an API key (the steps are in the
+   [EDINET API documents](https://disclosure2dl.edinet-fsa.go.jp/guide/static/disclosure/WZEK0110.html)),
+   then save it in **Settings > Integrations > Data sources** (or set `EDINET_API_KEY`).
+2. **Ask about the company**: "Show Toyota's sales and profit over the last five years", or give its
+   stock code (7203). If the name fits several companies, the agent asks which one.
+
+EDINET lists filings one day at a time, so the agent looks back day by day from the filing deadline,
+pausing between requests as EDINET's terms ask: expect up to a minute per fiscal year. It shows the
+reports it found and fetches only the one you pick. Two CSVs are saved under `artifacts/data/edinet/`:
+the **key figures**, one row per item (連結 for the group, 個別 for the company alone) and one column
+per year with the latest first, which is what is shown; and **every item** in the report, kept beside
+it. A value of `-` is an explicit zero, and amounts are usually in yen. The Source sheet carries
+EDINET's credit and a note that the key-figures table was taken out of the report and rearranged,
+as its licence (PDL 1.0) asks. Reports from before 2014 have no converted CSV and cannot be fetched.
+
+### A company's public record (gBizINFO) {#company-records}
+
+**gBizINFO** is the Ministry of Economy, Trade and Industry's database of what the government knows
+about each Japanese company, listed or not: its registered facts, subsidies granted, government
+contracts won, patents and trademarks, certifications, commendations, workplace figures and the key
+figures of its annual report.
+
+1. **Get a free token.** Apply on the [gBizINFO API application form](https://info.gbiz.go.jp/hojin/various_registration/form);
+   the token arrives through the link in the confirmation email. Save it in **Settings > Integrations >
+   Data sources** (or set `GBIZINFO_API_TOKEN`).
+2. **Ask** in plain words: "What subsidies has this company received?", "Show 株式会社〇〇's patents".
+
+The agent searches by name or 13-digit corporate number, shows the companies that fit, and fetches
+only the one you pick, a second apart per request. Under `artifacts/data/gbiz/` it saves an overview
+(registered facts and workplace figures) and a CSV for each part that holds anything. Each list keeps
+the ministry or system every entry came from, and the Source sheet says the data comes from gBizINFO
+(METI) and was rearranged, as its terms ask.
+
+### Bank of Japan time series {#boj-series}
+
+The fourth source is the **Bank of Japan's Time-Series Data Search**: interest rates, exchange rates,
+money stock, loans and deposits, corporate goods and services price indexes, the TANKAN survey, flow
+of funds and the balance of payments. **No key is needed.**
+
+Ask in plain words: "Show the dollar-yen rate this year", "money stock M2 over the last ten years",
+"the TANKAN business conditions index for large manufacturers". The Bank keeps its series in about
+fifty databases, so the agent first picks the database, then lists the series that fit and fetches
+only the ones you choose. They are saved under `artifacts/data/boj/` as one long table: one row per
+series and period (series code, name, unit, period, value), the whole history unless you ask for
+particular years. Periods read 2026-11-02, 2026-11, 2026Q1 or FY2025. A blank value is missing; a
+daily series lists every calendar day, so weekends and holidays are blank. The Source sheet carries
+the credit the Bank's terms of use ask for.
+
+### US and international time series (FRED) {#fred-series}
+
+The fifth source is **FRED**, the Federal Reserve Bank of St. Louis's economic database: US GDP,
+unemployment, consumer prices, Treasury yields and the federal funds rate, and many international
+series.
+
+1. **Get a free key.** Create a FRED account and request a key at
+   [fredaccount.stlouisfed.org/apikeys](https://fredaccount.stlouisfed.org/apikeys), then save it in
+   **Settings > Integrations > Data sources** (or set `FRED_API_KEY`).
+2. **Ask** in plain words, in any language: "Show the US unemployment rate since 2000". FRED is searched
+   in English, so the agent translates for you.
+
+The agent lists the most popular series that fit and fetches only the ones you choose. They are saved
+under `artifacts/data/fred/` as one long table (series id, title, units, date, value); a monthly, quarterly or
+annual date is the first day of its period, and a weekly date is the day its week ends. The Source sheet carries the notice FRED's terms ask for: "This product uses
+the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis", with a link to
+the terms. Some series belong to a third party (marked as copyrighted); using one beyond your own needs
+takes the owner's permission, and the agent tells you which.
+
+### US-listed companies' financials (SEC EDGAR) {#sec-financials}
+
+The sixth source is **SEC EDGAR**, the US Securities and Exchange Commission's filings: the annual
+figures of every company that files with it, US-listed companies and foreign ones listed in the US.
+
+1. **Save your contact.** SEC EDGAR has no keys, but its
+   [access policy](https://www.sec.gov/os/accessing-edgar-data) asks every automated client to say who
+   it is. Enter your own email address in **Settings > Integrations > Data sources** (or set
+   `SEC_EDGAR_CONTACT`); it is sent to the SEC with each request.
+2. **Ask**: "Show Apple's revenue and net income for the last ten years". Name the company, its ticker
+   or its CIK.
+
+The agent lists the companies that fit and fetches only the one you choose. Two tables are saved under
+`artifacts/data/sec/`: the key figures (revenue, operating and net income, assets, liabilities, equity,
+cash, operating cash flow, diluted EPS) by fiscal year end, and every annual item the filings tag. They
+come from annual reports (10-K, 20-F, 40-F); when a later report restates a year, its figure is the one
+kept. A fiscal year end is the company's own (Apple's is in late September).
+
+### A corporation's registered facts (corporate numbers) {#corporate-numbers}
+
+The seventh source is the National Tax Agency's **corporate number** system: every Japanese
+corporation's number, registered name, address and kind, and every change since 2015 — a rename, a
+move, a registration closed by liquidation or merger, and who took it over.
+
+1. **Get an application ID.** Apply on the [Web-API page](https://www.houjin-bangou.nta.go.jp/webapi/);
+   it is free, but the ID arrives by email two weeks to a month later. Save it in **Settings >
+   Integrations > Data sources** (or set `HOUJIN_BANGOU_APP_ID`).
+2. **Ask**: "What is this company's corporate number and registered address?", "When did it merge, and into what?"
+
+The agent searches by name (any part of it) or number, shows the corporations that fit, and fetches
+only the ones you pick (up to ten at once). Under `artifacts/data/houjin/` it saves one table with
+every published record, the current one and each earlier one, codes written as names. The Source
+sheet carries the notice the agency asks for: the data comes from its Web-API, and the agency does
+not guarantee the service built on it.
 
 ## Where the files are {#files}
 
