@@ -102,6 +102,22 @@ beforeEach(() => {
     if (String(url).includes("/worktrees/diff"))
       return { ok: true, json: async () => ({ isWorktree: true, base: "main", ahead: 1, dirty: 0, files: [], patch: "", truncated: false }) };
     if (String(url).includes("/worktrees/")) return { ok: true, json: async () => ({ ok: true, branch: "fix-x" }) };
+    if (String(url).endsWith("/rate-limits/refresh"))
+      return {
+        ok: true,
+        json: async () => ({
+          accounts: [
+            {
+              id: "second",
+              label: "Second",
+              agent: "claude",
+              probe: "ok",
+              rotation: true,
+              limits: { fiveHour: null, sevenDay: { usedPercentage: 30, resetsAt_sec: null } },
+            },
+          ],
+        }),
+      };
     if (String(url).endsWith("/switch-token"))
       return {
         ok: true,
@@ -243,14 +259,18 @@ describe("a remote cell", () => {
     const terminal = () => remote.findComponent({ name: "TerminalView" });
     const mark = () => remote.findComponent({ name: "AccountMark" });
     const switchPath = `/remote/lx/api/session/${SESSION}/switch-token`;
+    const usagePath = "/remote/lx/api/rate-limits/refresh";
     expect(requested).not.toContain(switchPath);
+    expect(requested).not.toContain(usagePath);
 
     terminal().vm.$emit("credential", { id: "first", label: "First", detail: "First" });
     await flushPromises();
     expect(mark().props("choices")).toMatchObject([
       { id: "first", current: true, weekLeftPercent: null },
-      { id: "second", current: false, weekLeftPercent: null },
+      { id: "second", current: false, weekLeftPercent: 70 },
     ]);
+    expect(requested).toContain(usagePath);
+    expect(requested).not.toContain("/api/rate-limits/refresh");
 
     const before = terminal().props("connectKey");
     switchEnds = false;
@@ -264,6 +284,7 @@ describe("a remote cell", () => {
     expect(requested).toContain(`${switchPath} {"tokenId":"second"}`);
     expect(requested.filter((url) => url.startsWith("/api/session/"))).toEqual([]);
     expect(terminal().props("connectKey")).not.toBe(before);
+    remote.unmount();
   });
 
   it("offers no path menu, which acts on this machine; a local cell does", async () => {

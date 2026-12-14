@@ -141,7 +141,8 @@ too, the session stays where it is, with Claude Code's own limit message.
   Each shows how much of its weekly allowance is left, and how long until that window resets, taken from the same readings as the toolbar gauge
   (so it is blank until those have been measured, and "At its limit" when it is out).
   For a cell running on another machine or in WSL, the list holds the subscriptions in that machine's
-  config, without the figures.
+  config, with what that machine measured. While this page has a rotated cell of that machine open, it
+  asks that machine to measure its usage; how often, and whether at all, is that machine's own setting.
 - **The toolbar's usage gauge** gets one entry per subscription; hover it for the name and address.
   A subscription that is out of its allowance shows `at limit` in the warning colour instead of
   figures; hover it for when its windows were last due to reset. The `/login` account's own figures

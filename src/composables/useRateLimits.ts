@@ -7,12 +7,13 @@
 // the server to spend a Claude query on a probe, and `same-origin-guard.ts` gates POSTs while
 // leaving safe methods open — so a GET that triggered a probe could be fired by any page the user
 // happens to visit, at their expense.
-import { ref } from "vue";
+import { ref, watch, type Ref } from "vue";
 import { parseRateLimits, type RateLimits } from "../../common/rateLimits";
 import { isRecord } from "../../common/isRecord";
 import type { AccountReading, ClaudeProbeState, RateLimitSnapshot } from "./rateLimitGauge";
 import { isProbeStall } from "../../common/probeStall";
 import { isAccountId } from "../../common/agentAccounts";
+import { isRemoteHost, pathOnHost } from "../components/remoteCell";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 
 const FETCH_TIMEOUT_MS = 8000;
@@ -25,46 +26,9 @@ const REFRESH_MS = 120_000;
 // alone — which is exactly how this read as broken the first time it was opened.
 const AWAITING_PROBE_MS = 6000;
 
-const snapshot = ref<RateLimitSnapshot | null>(null);
-let timer: ReturnType<typeof setTimeout> | null = null;
-let watchers = 0;
-
 const PROBE_STATES: readonly ClaudeProbeState[] = ["ok", "no-claude", "no-windows", "no-report"];
 const isProbeState = (v: unknown): v is ClaudeProbeState => typeof v === "string" && PROBE_STATES.some((state) => state === v);
 
-// A failure leaves the last known windows in place. Blanking them would read as "0% used", which
-// is the opposite of the truth we just failed to fetch.
-async function load(): Promise<boolean> {
-  try {
-    const res = await fetchWithTimeout("/api/rate-limits/refresh", { method: "POST" }, FETCH_TIMEOUT_MS);
-    if (!res.ok) return false;
-    const data: unknown = await res.json();
-    if (!isRecord(data)) return false;
-    const accounts = accountReadingsOf(data.accounts);
-    snapshot.value = {
-      claude: parseRateLimits(data.claude),
-      codex: parseRateLimits(data.codex),
-      // Carried verbatim rather than inferred here: the server is the only place that knows
-      // whether a probe was refused, timed out, or answered with no windows (#1011).
-      claudeProbe: isProbeState(data.claudeProbe) ? data.claudeProbe : undefined,
-      claudeStall: isProbeStall(data.claudeProbeStall) ? data.claudeProbeStall : undefined,
-      claudeProbeCwd: typeof data.claudeProbeCwd === "string" ? data.claudeProbeCwd : undefined,
-      accounts: accounts.map(({ probing: _probing, ...reading }) => reading),
-    };
-    // Waiting on ANY probe, an account's included: each takes the better part of a minute.
-    return data.probing === true || accounts.some((account) => account.probing);
-  } catch {
-    // offline, aborted, or the route is not there — keep what we had
-    return false;
-  }
-}
-
-// Which chain is the live one. A counter alone cannot answer that: `load()` is in flight across
-// the gap where a header unmounts and remounts, so its completion lands AFTER the new chain has
-// started and — knowing only that a watcher exists — schedules a second timer. `timer` then holds
-// the newer handle, stop() clears that one, and the older chain polls on forever. Every request it
-// makes is one the server may answer by spending a Claude query, so a leaked chain quietly doubles
-// the cost of the thing being measured.
 // An account's reading (#2215). Rows that do not parse are dropped one by one, not the list.
 const lastLimitsOf = (raw: unknown): { lastLimits?: RateLimits } => {
   const lastLimits = parseRateLimits(raw);
@@ -93,24 +57,62 @@ const accountReadingsOf = (raw: unknown): (AccountReading & { probing: boolean }
       )
     : [];
 
-let generation = 0;
+/** One machine's readings and the chain that polls them. Reference-counted so two watchers do not
+ * double the polling — and so the last one leaving actually stops it, which is what keeps the server
+ * from probing for nobody. */
+function createRateLimitPoll(refreshPath: string) {
+  const snapshot = ref<RateLimitSnapshot | null>(null);
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let watchers = 0;
 
-// Chained rather than an interval, so the gap can depend on the answer: seconds while a probe is
-// on its way, minutes once the gauge is whole.
-function scheduleNext(delay_ms: number, chain: number): void {
-  if (watchers === 0 || chain !== generation) return;
-  timer = setTimeout(() => {
+  // A failure leaves the last known windows in place. Blanking them would read as "0% used", which
+  // is the opposite of the truth we just failed to fetch.
+  async function load(): Promise<boolean> {
+    try {
+      const res = await fetchWithTimeout(refreshPath, { method: "POST" }, FETCH_TIMEOUT_MS);
+      if (!res.ok) return false;
+      const data: unknown = await res.json();
+      if (!isRecord(data)) return false;
+      const accounts = accountReadingsOf(data.accounts);
+      snapshot.value = {
+        claude: parseRateLimits(data.claude),
+        codex: parseRateLimits(data.codex),
+        // Carried verbatim rather than inferred here: the server is the only place that knows
+        // whether a probe was refused, timed out, or answered with no windows (#1011).
+        claudeProbe: isProbeState(data.claudeProbe) ? data.claudeProbe : undefined,
+        claudeStall: isProbeStall(data.claudeProbeStall) ? data.claudeProbeStall : undefined,
+        claudeProbeCwd: typeof data.claudeProbeCwd === "string" ? data.claudeProbeCwd : undefined,
+        accounts: accounts.map(({ probing: _probing, ...reading }) => reading),
+      };
+      // Waiting on ANY probe, an account's included: each takes the better part of a minute.
+      return data.probing === true || accounts.some((account) => account.probing);
+    } catch {
+      // offline, aborted, or the route is not there — keep what we had
+      return false;
+    }
+  }
+
+  // Which chain is the live one. A counter alone cannot answer that: `load()` is in flight across
+  // the gap where a header unmounts and remounts, so its completion lands AFTER the new chain has
+  // started and — knowing only that a watcher exists — schedules a second timer. `timer` then holds
+  // the newer handle, stop() clears that one, and the older chain polls on forever. Every request it
+  // makes is one the server may answer by spending a Claude query, so a leaked chain quietly doubles
+  // the cost of the thing being measured.
+  let generation = 0;
+
+  // Chained rather than an interval, so the gap can depend on the answer: seconds while a probe is
+  // on its way, minutes once the gauge is whole.
+  function scheduleNext(delay_ms: number, chain: number): void {
+    if (watchers === 0 || chain !== generation) return;
+    timer = setTimeout(() => {
+      void load().then((probing) => scheduleNext(probing ? AWAITING_PROBE_MS : REFRESH_MS, chain));
+    }, delay_ms);
+  }
+
+  const runChain = (chain: number): void => {
     void load().then((probing) => scheduleNext(probing ? AWAITING_PROBE_MS : REFRESH_MS, chain));
-  }, delay_ms);
-}
+  };
 
-const runChain = (chain: number): void => {
-  void load().then((probing) => scheduleNext(probing ? AWAITING_PROBE_MS : REFRESH_MS, chain));
-};
-
-/** Reference-counted so two mounted headers do not double the polling — and so the last one
- * leaving actually stops it, which is what keeps the server from probing for nobody. */
-export function useRateLimits() {
   return {
     snapshot,
     start(): void {
@@ -131,4 +133,40 @@ export function useRateLimits() {
       timer = null;
     },
   };
+}
+
+type RateLimitPoll = ReturnType<typeof createRateLimitPoll>;
+
+const REFRESH_PATH = "/api/rate-limits/refresh";
+const local = createRateLimitPoll(REFRESH_PATH);
+
+/** This machine's readings, shared by every view of them. */
+export const useRateLimits = (): RateLimitPoll => local;
+
+const remotePolls = new Map<string, RateLimitPoll>();
+const remotePoll = (host: string): RateLimitPoll => {
+  const known = remotePolls.get(host);
+  if (known) return known;
+  const poll = createRateLimitPoll(pathOnHost(host, REFRESH_PATH));
+  remotePolls.set(host, poll);
+  return poll;
+};
+
+/** The readings a cell's subscription is judged by (fork-only): this machine's for a local cell, read
+ *  and never asked for (#2954), and its host's for a remote one. Nobody else asks a WSL peer, whose own
+ *  page is not open, and unasked it never measures: it then cannot move a session off a subscription
+ *  that is nearly out. So a remote cell asks while it is on a rotated one, once per host. */
+export function useCellRateLimits(host: string | null | undefined, rotated: () => boolean): Ref<RateLimitSnapshot | null> {
+  if (!isRemoteHost(host)) return local.snapshot;
+  const poll = remotePoll(host);
+  watch(
+    rotated,
+    (on, _previous, onCleanup) => {
+      if (!on) return;
+      poll.start();
+      onCleanup(() => poll.stop());
+    },
+    { immediate: true },
+  );
+  return poll.snapshot;
 }

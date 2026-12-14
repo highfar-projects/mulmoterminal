@@ -30,6 +30,7 @@ const ROUTES: Record<string, RemoteRoute> = {
   push: { method: "POST", path: "/api/worktrees/push", key: "cwd", access: "write", query: ["cwd"], bodyWithin: ["cwd"] },
   memo: { method: "POST", path: "/api/session/:sid/memo", key: "session", access: "write", query: [] },
   documentReads: REMOTE_ROUTES.documentReads,
+  usageRefresh: REMOTE_ROUTES.usageRefresh,
   drop: {
     method: "POST",
     path: "/api/session/:sid/drop",
@@ -158,6 +159,14 @@ describe("/remote/<id>/api/…", () => {
     );
     expect(answer.status).toBe(201);
     expect(reached.map((r) => [r.method, r.url, r.body])).toEqual([["POST", `/api/session/${SESSION}/memo`, '{"memo":"hi"}']]);
+  });
+
+  it("carries a write with no body, and refuses it from another origin", async () => {
+    const path = "/remote/lx/api/rate-limits/refresh";
+    expect((await call("POST", path, { origin: "http://evil.example" })).status).toBe(403);
+    expect(reached).toEqual([]);
+    expect((await call("POST", path, pageOrigin())).status).toBe(200);
+    expect(reached.map((r) => [r.method, r.url])).toEqual([["POST", "/api/rate-limits/refresh"]]);
   });
 
   // The body is read by the JSON parser before the decision, so a path in it is held to the query's cwd.
