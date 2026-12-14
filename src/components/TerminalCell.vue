@@ -58,6 +58,7 @@ import { registerCellAction } from "../composables/useCellAction";
 import type { CellSelfAction } from "../../common/headerActions";
 import { reapSessionOnServer, restartSession, switchTokenOnServer } from "../composables/restartSession";
 import { accountSwitchChoices } from "../composables/accountSwitchChoices";
+import { useCellTokenRotation } from "../composables/remoteTokenRotation";
 import { useAppConfig } from "../composables/useAppConfig";
 import { useRateLimits } from "../composables/useRateLimits";
 import TimelineOverlay from "./TimelineOverlay.vue";
@@ -140,7 +141,6 @@ import {
   cellActionAllowed,
   isRemoteHost,
   onThisMachine,
-  REMOTE_CELL_DECLINE_EN,
   repoWritePath,
   sessionChannelOf,
   sessionDetailPath,
@@ -900,8 +900,11 @@ const cellCredential = ref<CellCredential | null>(null);
 const accountMarkLabel = computed(() => (accountId.value ? accountLabel(props.accounts ?? [], accountId.value) : (cellCredential.value?.label ?? null)));
 const accountMarkDetail = computed(() => (accountId.value ? null : (cellCredential.value?.detail ?? null)));
 // Only a cell rotation placed can be moved, and only to what the config offers (#2950).
+// A remote cell's offers are its host's (fork-only), without figures: the gauge's are this machine's.
+const cellRotation = useCellTokenRotation(props.remoteHost, sessionId, () => cellCredential.value?.id ?? null, tokenRotation);
+const markUsage = computed(() => (isRemote ? null : rateLimitSnapshot.value));
 const accountMarkChoices = computed(() =>
-  accountId.value || isRemote ? [] : accountSwitchChoices(tokenRotation.value, cellCredential.value?.id ?? null, rateLimitSnapshot.value, Date.now()),
+  accountId.value ? [] : accountSwitchChoices(cellRotation.value, cellCredential.value?.id ?? null, markUsage.value, Date.now()),
 );
 
 // Start what the Agent Picker picked, in `dir`. EVERY launch in the form goes through here: the
@@ -1229,11 +1232,8 @@ async function restart(): Promise<void> {
 // Move the session to the subscription picked on the account mark (#2950): the restart, with the
 // server told which credential the new process is to run on.
 async function switchSubscription(tokenId: string): Promise<void> {
-  const id = sessionId.value;
-  if (!id) return;
-  // The subscriptions are this machine's; a remote agent runs on the other machine's own login.
-  if (isRemote) return void termRef.value?.showHint(REMOTE_CELL_DECLINE_EN, "restart_alt");
-  await restartWith((sessionToReap) => switchTokenOnServer(sessionToReap, tokenId));
+  if (!sessionId.value) return;
+  await restartWith((sessionToReap) => switchTokenOnServer(sessionToReap, tokenId, props.remoteHost ?? null));
 }
 
 async function restartWith(reap: (sessionId: string) => Promise<boolean>): Promise<void> {

@@ -100,6 +100,10 @@ export const REMOTE_ROUTES = {
   skills: { method: "GET", path: "/api/skills", key: "cwd", access: "read", query: ["cwd"] },
   memo: { method: "POST", path: "/api/session/:sid/memo", key: "session", access: "write", query: [] },
   terminate: { method: "POST", path: "/api/session/:sid/terminate", key: "session", access: "write", query: [] },
+  // DIVERGES FROM UPSTREAM (fork-only): the subscriptions a session may move to, and the move, on the
+  // host that holds its tokens. It ends and resumes one session, as `terminate` and a reconnect do.
+  switchTokenChoices: { method: "GET", path: "/api/session/:sid/switch-token", key: "session", access: "read", query: [] },
+  switchToken: { method: "POST", path: "/api/session/:sid/switch-token", key: "session", access: "write", query: [] },
   drop: {
     method: "POST",
     path: "/api/session/:sid/drop",

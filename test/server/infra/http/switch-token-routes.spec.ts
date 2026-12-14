@@ -50,15 +50,46 @@ function mount(over: Partial<SwitchTokenRouteDeps> = {}) {
     ...over,
   };
   let handler: ((req: Req, res: FakeRes) => unknown) | undefined;
-  const app = { post: (_path: string, h: (req: Req, res: FakeRes) => unknown) => (handler = h) } as unknown as Express;
+  let reader: ((req: Req, res: FakeRes) => unknown) | undefined;
+  const app = {
+    get: (_path: string, h: (req: Req, res: FakeRes) => unknown) => (reader = h),
+    post: (_path: string, h: (req: Req, res: FakeRes) => unknown) => (handler = h),
+  } as unknown as Express;
   mountSwitchTokenRoutes(app, deps);
   const call = (id: string, body: unknown) => {
     const res = makeRes();
     handler?.({ headers: {}, params: { id }, body, method: "POST", path: "/api/session/:id/switch-token" }, res);
     return res;
   };
-  return { deps, call };
+  const read = (id: string) => {
+    const res = makeRes();
+    reader?.({ headers: {}, params: { id }, method: "GET", path: "/api/session/:id/switch-token" }, res);
+    return res;
+  };
+  return { deps, call, read };
 }
+
+describe("GET /api/session/:id/switch-token (fork-only)", () => {
+  it("names the subscriptions, and never where their tokens are kept", () => {
+    const tokens = [
+      { id: "a", label: "A", email: "a@example.com", file: "~/secret/a" },
+      { id: "b", label: "B", keychain: "item-b" },
+    ];
+    const res = mount({ rotation: () => ({ enabled: true, includeDefaultLogin: false, tokens }) }).read(UUID);
+    expect(JSON.parse(JSON.stringify(res.payload))).toEqual({
+      enabled: true,
+      includeDefaultLogin: false,
+      tokens: [
+        { id: "a", label: "A", email: "a@example.com" },
+        { id: "b", label: "B" },
+      ],
+    });
+  });
+
+  it("refuses a malformed session id", () => {
+    expect(mount().read("nope").statusCode).toBe(400);
+  });
+});
 
 describe("POST /api/session/:id/switch-token (#2950)", () => {
   it("pins the pick, ends the session and says it ended", () => {

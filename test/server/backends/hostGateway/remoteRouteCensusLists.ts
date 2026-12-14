@@ -92,7 +92,6 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
     "POST /api/remote-host/reconnect",
     "POST /api/remote-hosts/phone-link",
     "POST /api/remote-hosts/phone-link/disconnect",
-    "POST /api/session/:id/switch-token",
     "POST /api/transcribe",
     "POST /api/transcribe/model/download",
     "POST /api/whats-new",
