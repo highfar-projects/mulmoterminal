@@ -139,24 +139,29 @@ function newSessionTitle(seed: string | undefined): string {
 //
 // Its own function because the spawn body is at its line budget and this is one decision made
 // from three sources, not part of spawning.
-function resolveSessionBackend(input: { cwd: string; sessionId: string; launch?: DirModelChoice | undefined; canResume: boolean }) {
+function resolveSessionBackend(input: { cwd: string; sessionId: string; launch?: DirModelChoice | undefined; resume: string | null }) {
   const loaded = loadDirConfig(input.cwd);
   // `devcontainer: true` is "use the container when it is up", never "require it": a stopped or
   // removed container (they are large) falls back to the host instead of ending the cell at once.
   const fallBack = loaded.devcontainer === true && !isDevcontainerRunning(input.cwd);
   if (fallBack) console.log(`[pty] devcontainer for ${input.cwd} is not running — starting on the host instead`);
   const dir = fallBack ? { ...loaded, devcontainer: false } : loaded;
+  // Only --resume when the session has a transcript — claude doesn't write a session's .jsonl until
+  // its first prompt, so a started-but-unused session can't be resumed; we restart fresh (reusing
+  // the id via --session-id) instead. A devcontainer's transcripts are not on this disk: the ws route
+  // asked the container already, and the command run in it looks again (config/devcontainer-resume.ts).
+  const canResume = input.resume !== null && (dir.devcontainer === true || sessionExistsOnDisk(input.resume, input.cwd));
   const choice = effectiveChoice({
     launch: input.launch,
     remembered: launchChoices.get(input.sessionId),
     dir: { provider: dir.provider, model: dir.model },
-    resuming: input.canResume,
+    resuming: canResume,
   });
   const resolved = requireResolution(resolveProvider(choice, getProviders(), process.env));
   // Remembered so a later resume continues on the backend this session began on, instead of
   // silently moving to the directory's default mid-conversation.
   if (input.launch) launchChoices.set(input.sessionId, choice);
-  return { dir, resolved };
+  return { dir, resolved, canResume };
 }
 
 /**
@@ -215,9 +220,10 @@ function sessionAddDirs(sessionId: string, configured: string[] | null | undefin
 /** The env a devcontainer session's settings file carries, on top of the provider's own — see
  *  infra/claude-credentials.ts for why this, and not a mounted credentials file or a
  *  `devcontainer exec --remote-env` flag, is what gets the host's Claude Code login there. A host
- *  session is untouched: it already has its own `~/.claude` login. */
-function sessionEnv(providerEnv: Record<string, string>, useDevcontainer: boolean): Record<string, string> {
-  return useDevcontainer ? { ...providerEnv, ...devcontainerAuthEnv() } : providerEnv;
+ *  session is untouched: it already has its own `~/.claude` login. The token rotation chose for this
+ *  session wins over the server's own, which stands in for a login only where nothing was chosen. */
+function sessionEnv(chosenEnv: Record<string, string>, useDevcontainer: boolean): Record<string, string> {
+  return useDevcontainer ? { ...devcontainerAuthEnv(), ...chosenEnv } : chosenEnv;
 }
 
 /** The `--settings` payload's `host`/`env`/socket triple, all three driven by the same
@@ -228,10 +234,10 @@ function sessionEnv(providerEnv: Record<string, string>, useDevcontainer: boolea
 function sessionHookSettings(
   hookSettingsJson: SpawnDeps["hookSettingsJson"],
   sessionId: string,
-  providerEnv: Record<string, string>,
+  env: Record<string, string>,
   useDevcontainer: boolean,
 ): string {
-  return hookSettingsJson("localhost", sessionId, sessionEnv(providerEnv, useDevcontainer), useDevcontainer ? hookSocketPath(PORT) : undefined);
+  return hookSettingsJson("localhost", sessionId, env, useDevcontainer ? hookSocketPath(PORT) : undefined);
 }
 
 /**
@@ -297,7 +303,7 @@ function sessionProgram(
   customAgentId: string | undefined,
   resume: string | null,
   unset: readonly string[],
-  { devcontainer, permissionMode }: { devcontainer: { cwd: string; enabled: boolean }; permissionMode: string },
+  { devcontainer, permissionMode }: { devcontainer: { cwd: string; enabled: boolean; unset: readonly string[] }; permissionMode: string },
 ): { file: string; prefixArgs: string[]; spawnEnv: PtySpawnEnv; note: string | null } {
   // `resume` is non-null exactly when this is a continuation (the caller passes it only for a
   // resumable transcript), which is the same signal effectiveChoice takes as `resuming`.
@@ -311,12 +317,13 @@ function sessionProgram(
   const inner: { file: string; prefixArgs: string[] } = launch ?? { file: claudeBin, prefixArgs: [] };
   if (devcontainer.enabled) {
     // No preflight here either: the claude that runs is the container's, not the host's.
-    // A resume was decided against the HOST's transcripts; the container may not have them, and
-    // then falls back to a new conversation under the same id (config/devcontainer-resume.ts).
+    // The container may not have the transcript a resume names, and then falls back to a new
+    // conversation under the same id; and what this session ran there before is ended first
+    // (config/devcontainer-resume.ts).
     const command = [inner.file, ...inner.prefixArgs];
     return {
       file: "devcontainer",
-      prefixArgs: ["exec", "--workspace-folder", devcontainer.cwd, ...(resume ? resumeOrNewPrefix(command, resume, sessionId) : command)],
+      prefixArgs: ["exec", "--workspace-folder", devcontainer.cwd, ...resumeOrNewPrefix(command, resume, sessionId, devcontainer.unset)],
       spawnEnv: env,
       note,
     };
@@ -387,16 +394,12 @@ export function createClaudeSpawner(deps: SpawnDeps) {
     // fullGuiMcp picks the MCP mode (see buildClaudeArgs, and its own doc for who earns it): our
     // broker on one all-tools url; a project-directory cell gets none of ours and loads the GUI
     // tools its own directory registered. Either way the user's own MCP servers load.
-    // Only --resume when the session has an on-disk transcript — claude doesn't write
-    // a session's .jsonl until its first prompt, so a started-but-unused session can't
-    // be resumed; we restart fresh (reusing the id via --session-id) instead.
-    const canResume = resume !== null && sessionExistsOnDisk(resume, cwd);
-
-    const { dir, resolved } = resolveSessionBackend({ cwd, sessionId, launch, canResume });
+    const { dir, resolved, canResume } = resolveSessionBackend({ cwd, sessionId, launch, resume });
     const addDirs = sessionAddDirs(sessionId, dir.addDirs);
     const credential = sessionCredentialFor(deps, sessionId, resolved, customAgentId, canResume);
 
-    const hookSettings = sessionHookSettings(deps.hookSettingsJson, sessionId, credential.env, dir.devcontainer === true);
+    const settingsEnv = sessionEnv(credential.env, dir.devcontainer === true);
+    const hookSettings = sessionHookSettings(deps.hookSettingsJson, sessionId, settingsEnv, dir.devcontainer === true);
     const handedJson = handedGroupsJson(sessionId, restrictedTo, directoryMcpGroups, alwaysOnOnly);
     const { mcpConfig, directoryGroupsJson } = sessionMcpConfig(deps.mcpConfigJson(sessionId, "127.0.0.1"), sessionId, fullGuiMcp, handedJson);
     const args = buildClaudeArgs({
@@ -404,9 +407,9 @@ export function createClaudeSpawner(deps: SpawnDeps) {
       sessionId,
       resume,
       canResume,
-      // A provider session's settings carry its token, as a rotated one's do, so they go to a 0600
-      // file instead of argv — see session-settings.ts.
-      settings: settingsArgument(sessionId, hookSettings, Object.keys(credential.env).length > 0),
+      // A provider session's settings carry its token, as a rotated or devcontainer one's do, so they
+      // go to a 0600 file instead of argv — see session-settings.ts.
+      settings: settingsArgument(sessionId, hookSettings, Object.keys(settingsEnv).length > 0),
       permissionMode,
       attachGuiMcp: fullGuiMcp || directoryGroupsJson !== null,
       mcpConfig,
@@ -453,7 +456,10 @@ export function createClaudeSpawner(deps: SpawnDeps) {
       if (!reattaching) rememberTokenSession(sessionId, credential.tokenId);
       if (!reattaching) printMovedNotice(sessionId, ws, credential.tokenId);
       return spawnWithFullGuiClaim({ sessionId, attachGuiMcp, cwd, wouldReattach: reattaching, agent: "claude", restricted: restrictedTo !== null }, () => {
-        const where = { devcontainer: { cwd, enabled: dir.devcontainer === true }, permissionMode };
+        // Cleared inside the container only for a token rotation chose: with none, what the container
+        // was given may be the only login it has.
+        const containerUnset = credential.tokenId !== null && Object.keys(credential.env).length > 0 ? credential.unset : [];
+        const where = { devcontainer: { cwd, enabled: dir.devcontainer === true, unset: containerUnset }, permissionMode };
         const program = sessionProgram(deps.claudeBin, sessionId, customAgentId, canResume ? resume : null, credential.unset, where);
         const spawnEnv = { ...program.spawnEnv, env: { ...program.spawnEnv.env, ...claudeRendererEnv(sessionId, cwd) } };
         // "claude" whatever wrapper started it — see sessionProgram.
