@@ -24,6 +24,15 @@ export interface SwitchTokenRouteDeps {
  *  cell's reconnect makes. `ended` is the post-condition, as POST /api/session/:id/terminate's is: the
  *  caller reconnects on it, and an unended session would hand the old process back. */
 export function mountSwitchTokenRoutes(app: Express, deps: SwitchTokenRouteDeps): void {
+  // Fork-only: what a session here may be moved to, for a cell drawn by another machine, which has only
+  // its own config. Names alone: where a token is kept stays on this machine.
+  app.get("/api/session/:id/switch-token", (req, res) => {
+    const id = req.params.id;
+    if (!deps.isValidSessionId(id)) return res.status(400).json({ error: "invalid session id" });
+    const { enabled, includeDefaultLogin, tokens } = deps.rotation();
+    return res.json({ enabled, includeDefaultLogin, tokens: tokens.map(({ id: tokenId, label, email }) => ({ id: tokenId, label, email })) });
+  });
+
   app.post("/api/session/:id/switch-token", (req, res) => {
     if (!requestOriginAllowed(req, deps.isAllowedOrigin)) return res.status(403).json({ error: "forbidden origin" });
     const id = req.params.id;

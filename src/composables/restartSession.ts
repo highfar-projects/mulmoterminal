@@ -72,13 +72,15 @@ export async function reapSessionOnServer(sessionId: string, host: string | null
  *  next spawn and ends the session exactly as the close button does. Resolves to the same answer
  *  `reapSessionOnServer` gives — whether nothing of the session is running any more — so it drops into
  *  `restartSession` as the reap step, and an unconfirmed switch reconnects nothing. */
-export async function switchTokenOnServer(sessionId: string, tokenId: string): Promise<boolean> {
+export async function switchTokenOnServer(sessionId: string, tokenId: string, host: string | null = null): Promise<boolean> {
   try {
-    const res = await fetchWithTimeout(`/api/session/${encodeURIComponent(sessionId)}/switch-token`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tokenId }),
-    });
+    // DIVERGES FROM UPSTREAM (deliberate): the cell's own host, and reapSessionOnServer's deadline,
+    // since this ends the same pty and tmux session.
+    const res = await fetchWithTimeout(
+      sessionWritePath(host, sessionId, "switch-token"),
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tokenId }) },
+      SLOW_COMMAND_TIMEOUT_MS,
+    );
     if (!res.ok) {
       console.warn(`[restart] switch-token ${sessionId} answered HTTP ${res.status}`);
       return false;

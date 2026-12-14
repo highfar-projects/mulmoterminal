@@ -83,7 +83,7 @@ export const repoWritePath = (host: string | null | undefined, route: string, cw
   isRemoteHost(host) ? `${remotePath(host, route)}?cwd=${encodeURIComponent(cwd)}` : route;
 
 /** A write to one session: this server's route, or the gateway's for a remote cell. */
-export const sessionWritePath = (host: string | null | undefined, sessionId: string, action: "memo" | "terminate" | "drop"): string =>
+export const sessionWritePath = (host: string | null | undefined, sessionId: string, action: "memo" | "terminate" | "drop" | "switch-token"): string =>
   pathOnHost(host, `/api/session/${encodeURIComponent(sessionId)}/${action}`);
 
 /** A remote cell's session, as the remote's rows name it. */

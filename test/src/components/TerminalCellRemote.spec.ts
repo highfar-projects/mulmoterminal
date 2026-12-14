@@ -55,7 +55,7 @@ vi.mock("../../../src/components/Terminal.vue", () => ({
   default: {
     name: "TerminalView",
     props: ["sessionId", "connectKey", "cwd", "hideHeader", "launch", "customAgent", "agent", "pathMenuPicker", "remoteHost"],
-    emits: ["session", "cwd"],
+    emits: ["session", "cwd", "credential"],
     template: '<div class="stub-term"><slot v-if="!hideHeader" name="header-lead" /><slot v-if="!hideHeader" name="header-actions" /></div>',
     created(this: { remoteHost: unknown }) {
       passed.remoteHost.push(this.remoteHost);
@@ -76,7 +76,10 @@ let requested: string[] = [];
 let configuredIds: string[] | null = ["lx"];
 // Whether the directory has a devcontainer, as /api/devcontainer/status answers (fork-only).
 let devcontainerHere = false;
+// Whether the host confirms that a switched session ended.
+let switchEnds = true;
 beforeEach(() => {
+  switchEnds = true;
   devcontainerHere = false;
   requested = [];
   passed.remoteHost = [];
@@ -99,6 +102,21 @@ beforeEach(() => {
     if (String(url).includes("/worktrees/diff"))
       return { ok: true, json: async () => ({ isWorktree: true, base: "main", ahead: 1, dirty: 0, files: [], patch: "", truncated: false }) };
     if (String(url).includes("/worktrees/")) return { ok: true, json: async () => ({ ok: true, branch: "fix-x" }) };
+    if (String(url).endsWith("/switch-token"))
+      return {
+        ok: true,
+        json: async () =>
+          init?.method === "POST"
+            ? { ok: true, ended: switchEnds }
+            : {
+                enabled: true,
+                includeDefaultLogin: false,
+                tokens: [
+                  { id: "first", label: "First" },
+                  { id: "second", label: "Second" },
+                ],
+              },
+      };
     // A reap that confirms, so a restart goes on to reconnect.
     if (String(url).endsWith("/terminate")) return { ok: true, json: async () => ({ ended: true }) };
     return { ok: true, json: async () => ({ working: false, waiting: false, lastPrompt: null }) };
@@ -216,6 +234,36 @@ describe("a remote cell", () => {
     expect(requested.filter(mentionsCell)).toEqual([]);
     expect(connectKey()).toBeGreaterThan(before);
     remote.unmount();
+  });
+
+  // Fork-only: withheld, a WSL cell's mark named its subscription and could not change it.
+  it("offers its host's subscriptions on its account mark, and moves the session there", async () => {
+    const remote = mountCell("lx");
+    await flushPromises();
+    const terminal = () => remote.findComponent({ name: "TerminalView" });
+    const mark = () => remote.findComponent({ name: "AccountMark" });
+    const switchPath = `/remote/lx/api/session/${SESSION}/switch-token`;
+    expect(requested).not.toContain(switchPath);
+
+    terminal().vm.$emit("credential", { id: "first", label: "First", detail: "First" });
+    await flushPromises();
+    expect(mark().props("choices")).toMatchObject([
+      { id: "first", current: true, weekLeftPercent: null },
+      { id: "second", current: false, weekLeftPercent: null },
+    ]);
+
+    const before = terminal().props("connectKey");
+    switchEnds = false;
+    mark().vm.$emit("switch", "second");
+    await flushPromises();
+    expect(terminal().props("connectKey")).toBe(before);
+
+    switchEnds = true;
+    mark().vm.$emit("switch", "second");
+    await flushPromises();
+    expect(requested).toContain(`${switchPath} {"tokenId":"second"}`);
+    expect(requested.filter((url) => url.startsWith("/api/session/"))).toEqual([]);
+    expect(terminal().props("connectKey")).not.toBe(before);
   });
 
   it("offers no path menu, which acts on this machine; a local cell does", async () => {
