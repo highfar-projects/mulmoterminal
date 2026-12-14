@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { useRateLimits } from "../../../src/composables/useRateLimits";
+import { effectScope, nextTick, ref } from "vue";
+import { useCellRateLimits, useRateLimits } from "../../../src/composables/useRateLimits";
 
 // Every request here is one the server may answer by spending a Claude query on a probe, so a
 // leaked polling chain does not just waste a fetch — it quietly doubles the cost of the budget the
@@ -203,5 +204,53 @@ describe("useRateLimits polling lifecycle", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(fetchMock).toHaveBeenCalled();
     stop();
+  });
+});
+
+// Fork-only: a WSL peer's page is not open, so its cells here are what asks it to measure.
+describe("useCellRateLimits", () => {
+  const fetchMock = vi.fn<(url: string) => Promise<unknown>>();
+  const asked = () => fetchMock.mock.calls.map(([url]) => url);
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ claude: null, codex: null, probing: false }) });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("asks a host once for all its rotated cells, and stops with the last of them", async () => {
+    const rotated = ref(false);
+    const cells = [effectScope(), effectScope()];
+    const isRotated = () => rotated.value;
+    for (const cell of cells) cell.run(() => useCellRateLimits("lx", isRotated));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked()).toEqual([]);
+
+    rotated.value = true;
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked()).toEqual(["/remote/lx/api/rate-limits/refresh"]);
+
+    cells[0]?.stop();
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(asked()).toHaveLength(2);
+
+    cells[1]?.stop();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(asked()).toHaveLength(2);
+  });
+
+  it("never asks this machine for a local cell, which only reads the gauge's", async () => {
+    const cell = effectScope();
+    expect(cell.run(() => useCellRateLimits(null, () => true))).toBe(useRateLimits().snapshot);
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(asked()).toEqual([]);
+    cell.stop();
   });
 });

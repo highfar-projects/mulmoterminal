@@ -104,6 +104,9 @@ export const REMOTE_ROUTES = {
   // host that holds its tokens. It ends and resumes one session, as `terminate` and a reconnect do.
   switchTokenChoices: { method: "GET", path: "/api/session/:sid/switch-token", key: "session", access: "read", query: [] },
   switchToken: { method: "POST", path: "/api/session/:sid/switch-token", key: "session", access: "write", query: [] },
+  // Asking the host to measure its subscriptions: what its rotation chooses by, and what moves a
+  // session off one that is nearly out. The host measures no more often than its own setting says.
+  usageRefresh: { method: "POST", path: "/api/rate-limits/refresh", key: "none", access: "write", query: [] },
   drop: {
     method: "POST",
     path: "/api/session/:sid/drop",
