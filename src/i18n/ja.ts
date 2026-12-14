@@ -1,3 +1,4 @@
+import { launchMcpGroupsJa } from "./launchMcpGroups/ja";
 import type { Messages } from "./messages";
 import { usageViewJa } from "./usageView/ja";
 import { blueprintsJa } from "./blueprints/ja";
@@ -24,6 +25,7 @@ import { headerChipsJa } from "./headerChips/ja";
 import { headerButtonsJa } from "./headerButtons/ja";
 import { settingsControlsJa } from "./settingsControls/ja";
 import { settingsHelpJa } from "./settingsHelp/ja";
+import { dataSourcesJa } from "./dataSources/ja";
 import { settingsTabLabelsJa } from "./settingsTabLabels/ja";
 import { shortcutsJa } from "./shortcuts/ja";
 import { filesTreeJa } from "./filesTree/ja";
@@ -149,6 +151,7 @@ export const ja: Messages = {
     },
 
     ...settingsHelpJa,
+    ...dataSourcesJa,
 
     push: {
       intro:
@@ -501,6 +504,7 @@ export const ja: Messages = {
       blocked: "入力待ち",
       done: "完了",
       idle: "待機",
+      background: "裏で作業中",
     },
     work: {
       planning: "計画中",
@@ -511,6 +515,7 @@ export const ja: Messages = {
       done: "完了 — 確認",
       working: "実行中…",
       idle: "待機",
+      background: "裏で作業中…",
     },
     cellMissedNotify: "{label}（通知音を鳴らせなかったため見逃しました）",
 
@@ -545,7 +550,7 @@ export const ja: Messages = {
     resumeFilterAria: "会話を絞り込む",
     resumeFilterPlaceholder: "題名で絞り込む",
     resumeNoMatch: "一致する会話がありません",
-    mcpGroupAlwaysOn: "常時オン・チェックで presentBrep も",
+    ...launchMcpGroupsJa,
     mcpGroupsNextStart: "このフォルダで次に起動するターミナルから効きます。いま開いているセルは起動したときのツールのままなので、開き直してください。",
     agentUnavailable: {
       missing: "{agent} はこのマシンにインストールされていないため、ここでは起動できません。",

@@ -63,7 +63,9 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
   ],
   "It acts on this machine's screen, OS or accounts, or on this server's own links.": [
     "DELETE /api/bot-tokens/:tokenId",
+    "DELETE /api/data-source-keys/:id",
     "GET /api/bot-tokens",
+    "GET /api/data-source-keys",
     "GET /api/feature-list",
     "GET /api/google/status",
     "GET /api/remote-host/status",
@@ -77,6 +79,8 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
     "GET /api/whats-new/version/:version",
     "GET /api/whats-new/versions",
     "POST /api/bot-tokens",
+    "POST /api/data-source-keys/:id",
+    "POST /api/plugin/importData",
     "POST /api/files/open",
     "POST /api/files/reveal",
     "POST /api/google/authorize",
@@ -141,6 +145,7 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
   ],
   "Fork-only: it restarts this server, or lists the launch configs of this machine.": ["GET /api/launch-configs", "POST /api/restart"],
   "Fork-only: it deletes one of this machine's conversations from the resume list.": ["DELETE /api/session/:param"],
+  "Only the path menu asks it, and a remote cell's path is a plain Files button with no menu.": ["POST /api/forge-counts"],
 };
 
 // Not decided yet, so not forwarded. This list only shrinks: each phase 3 PR moves the routes it

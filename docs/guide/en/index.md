@@ -8,8 +8,8 @@ description: A browser-terminal cockpit for running several AI coding agents in 
 
 # MulmoTerminal Guide (English)
 
-> **15.26.1 is out.** A document on the canvas shows the agent's edit again, even after the notice of your own
-> save was lost on the way. [Setup guide](v15.26.1.html)
+> **15.31.0 is out.** The launch form's GUI tool switches say what each one lets the agent do and which folders
+> want it. [Setup guide](v15.31.0.html) · 15.30.0: more data sources, and open issue / PR counts beside the path ([guide](v15.30.0.html))
 
 ## What is MulmoTerminal? {#what-is}
 

@@ -5,7 +5,7 @@ layout: default
 parent: Essentials
 grand_parent: English
 nav_order: 7
-as_of: 15.26.1
+as_of: 15.31.0
 description: "What MulmoTerminal can do today, briefly, grouped by area."
 ---
 
@@ -25,7 +25,7 @@ More: [Basics](basics.html) · [Cell order](ordering.html)
 
 ### Seeing and arranging
 - Agents and shells sit side by side as cells (terminals) on one screen; 9 cells a page, then the next page
-- Each cell's state shows as a colour: waiting for input (amber), done (green), working (blue, planning and implementing told apart), idle. The toolbar counts them across all pages, and the browser tab's icon shows the state too
+- Each cell's state shows as a colour: waiting for input (amber), done (green), working (blue, planning and implementing told apart), idle. Work an agent left running in the background keeps the cell working, with a still dot. The toolbar counts them across all pages, and the browser tab's icon shows the state too
 - Order cells by "Attention first", "Manual" or "Project priority", or by orders of your own (`gridOrders`: by state, by when a cell reached it, by project rank), listed in the same menu and kept across a restart; a project's rank also orders the launcher's chips, and Settings → Sort order reorders the ranks with up/down arrows, group by group, without renumbering
 - Click a cell's header to enlarge it; the others line up as a list (the roster) or a strip of thumbnails. The divider moves by dragging or with keys, and keeps its width after a reload
 - The roster summarises every session in a line or more; it can show headers only (Settings, Waiting rows), or fold into a thin strip of status dots
@@ -52,7 +52,7 @@ More: [Basics](basics.html) · [Cell order](ordering.html)
 - An AI summary and explanation of a command's output, copyable as a prompt
 - In tmux copy mode, a "Viewing history" banner with a way back to input; at the top of the history (or scrolled back inside a full-screen agent) a button opens the conversation pane to read further back
 - Terminals keep running while you switch views, and reconnect with their history when you come back
-- The header's path is a menu: open the folder, view files, new terminal, this directory's settings, and the repository, issues, PRs and Actions on GitHub or GitLab
+- The header's path is a menu: open the folder, view files, new terminal, this directory's settings, and the repository, issues, PRs and Actions on GitHub or GitLab; beside it, the repository's open issue and PR counts
 - Each cell has its own side pane; panes stack, and closing one shows the one below
 - A Claude cell shows the name other Claude Code sessions use for it, copyable with a click
 - A Claude cell can show its session as a chat over the terminal: send, stop a turn and answer its questions there, and go back to the terminal with one button, scroll up for the earlier turns; a permission prompt or other screen the chat cannot draw opens in a framed window over it
@@ -79,7 +79,7 @@ More: [Which coding agent](agents.html) · [Several $200 plans](token-rotation.h
 
 ### GUI tools
 - A workspace cell gets the whole set of GUI tools (canvas, sheets, charts, …) however it was started
-- Your claude.ai connectors and your own MCP servers work in workspace cells; a project cell (Muse included) gets the tools enabled for its directory, and a Claude or Codex cell always has the Canvas (render) tools
+- Your claude.ai connectors and your own MCP servers work in workspace cells; a project cell (Muse included) gets the tools enabled for its directory — the launch form names each tool group with a line on what it lets the agent do and which folders want it — and a Claude or Codex cell always has the Canvas (render) tools
 - An agent can start a session with only some of the tools
 - Install gui-chat-protocol plugins from npm, a GitHub release (by `github:owner/repo` or the address the browser shows; a private one with `GITHUB_TOKEN`) or a local `.tgz` — `mulmoterminal plugin add`, or Settings → Installed plugins (check first, then install) — into the workspace ledger MulmoClaude reads too; the agent calls their tools and their results are drawn on the Canvas. A change is picked up without a restart: new cells, an open page and a running Claude Code all follow it
 - **Make a plugin** in Settings → Installed plugins starts an agent that asks what the tool should do, builds it from the template, installs it and tries it with you, and on request hands it to other people as a GitHub release or on npm
@@ -159,7 +159,7 @@ More: [Feature reference](features.html)
 - A file the browser cannot show opens in the OS's default app
 
 ### Finding and opening
-- Click a path printed in a terminal to open it, at the line for `path:line`; right-click to choose how it opens
+- Click a path printed in a terminal to open it, at the line for `path:line`; right-click to choose how it opens, or to show it in the OS file manager (Finder, Explorer)
 - Fuzzy search by file name, and regular-expression search inside files
 - Several files in tabs, and recently opened files to open again
 - The tree follows the file in front and colours files by git status
@@ -265,6 +265,8 @@ More: [From a collection](from-collection.html) · [MulmoCast videos](mulmocast.
 - A sheet with formulas that recalculates as you edit and saves to Excel; it can hold your own functions; it opens Excel and CSV files as sheets, and has find and replace, undo, sheet tabs you add and reorder, merged cells, styles and conditional formats, and pivot tables
 - Charts drawn from a sheet's range redraw when the sheet changes; maps, box plots, word clouds, 3D and more
 - A bundled skill turns CSV or Excel into summary statistics, tables and charts, and answers questions about the data
+- The agent brings in outside data with its source credited: Japanese government statistics from e-Stat, a Japanese company's annual securities report from EDINET, its public record from gBizINFO and its registered facts from the corporate-number service, Bank of Japan and FRED time series, and a US-listed company's annual figures from SEC EDGAR; it searches, you pick the table or report, and it opens as a sheet; the API keys (and SEC EDGAR's contact address) are entered in Settings and kept in a file of their own
+- A bundled guide skill for someone new to analysis turns a worry into a question the data can answer, and explains the result with a check for over-claiming
 
 ### 3D and sound
 - Build ShapeScript 3D models and export them (USDZ, GLB, STL); publish to a public gallery
@@ -320,7 +322,7 @@ More: [Feature reference](features.html)
 
 More: [Getting started](getting-started.html)
 
-- MulmoOffice: a mode that uses the app without the terminals, switched by the name at the top left of the toolbar; its places are Documents and Collections, with a Chats menu (new chat, earlier chats) that shows one chat with the agent, and it is entered at Documents every time from that name, while the `/office` address starts from Documents, Collections or the chat by what there is. Documents holds what the agent made, kept with its versions, opened into the conversation about it that is still open (resumed when it is off screen) or, once that has closed after a long pause or grown large, a new one that starts from the note the last one left, gone back to at any version kept, or taken off the list; the conversation under a collection is a chat there too; `--office` or the `/office` address opens straight into it
+- MulmoOffice: a mode that uses the app without the terminals, switched by the name at the top left of the toolbar; its places are Documents and Collections, with a Chats menu (new chat, earlier chats) that shows one chat with the agent, and it is entered at Documents every time from that name, while the `/office` address starts from Documents, Collections or the chat by what there is. Both places offer examples of work to start from (minutes, an estimate, a customer list and so on), which put a request in the chat's message box to change and send: cards in an empty place, one row that can be put away otherwise. Documents holds what the agent made, kept with its versions, opened into the conversation about it that is still open (resumed when it is off screen) or, once that has closed after a long pause or grown large, a new one that starts from the note the last one left, gone back to at any version kept, or taken off the list; the conversation under a collection is a chat there too; `--office` or the `/office` address opens straight into it
 - Start with `npx mulmoterminal` (it reads the `.env` where you run it); `init` checks the setup and prepares config.json, an old Node stops with how to update, and a broken npx cache is spotted with the command to clear it
 - With tmux, terminals survive a server crash or restart (psmux on Windows)
 - A crashed server is brought back by the launcher and the browser reconnects

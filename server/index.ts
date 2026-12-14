@@ -293,7 +293,7 @@ const lifecycle = createSessionLifecycle({
   forgetPaneMode: (id) => paneModeWatch.forget(id),
   onWidthHoldEnded: (id) => releaseHeldWidth(id),
 });
-const { cancelReap, reap, armReapForDetached, publishActivity, setWorking, setWaiting, raiseDialog, noteHookEventMoved } = lifecycle;
+const { cancelReap, reap, armReapForDetached, publishActivity, setWorking, setWaiting, raiseDialog, setBackground, noteHookEventMoved } = lifecycle;
 
 // AI-title bookkeeping (session/list/session-title.ts). publishActivity stays here — it
 // publishes the whole session row, of which the title is one field.
@@ -342,6 +342,7 @@ const spawnDeps: SpawnDeps = {
   setWorking: (id, working, event) => setWorking(id, working, event),
   setWaiting: (id, waiting, event) => setWaiting(id, waiting, event),
   raiseDialog: (id) => raiseDialog(id),
+  setBackground: (id, count, event) => setBackground(id, count, event),
   uiPort: String(process.env.CLIENT_PORT || PORT),
   publishSessionCreated: (sessionId) => pubsub?.publish(SESSIONS_CHANNEL, { id: sessionId, working: false, event: "created" }),
   publishActivity: (sessionId) => publishActivity(sessionId),
@@ -482,6 +483,7 @@ mountAppRoutes(app, {
   setWorking,
   setWaiting,
   raiseDialog,
+  setBackground,
   noteHookEventMoved,
   publishActivity,
 });

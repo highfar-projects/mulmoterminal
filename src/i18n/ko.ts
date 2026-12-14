@@ -1,3 +1,4 @@
+import { launchMcpGroupsKo } from "./launchMcpGroups/ko";
 import type { Messages } from "./messages";
 import { usageViewKo } from "./usageView/ko";
 import { blueprintsKo } from "./blueprints/ko";
@@ -24,6 +25,7 @@ import { headerChipsKo } from "./headerChips/ko";
 import { headerButtonsKo } from "./headerButtons/ko";
 import { settingsControlsKo } from "./settingsControls/ko";
 import { settingsHelpKo } from "./settingsHelp/ko";
+import { dataSourcesKo } from "./dataSources/ko";
 import { settingsTabLabelsKo } from "./settingsTabLabels/ko";
 import { shortcutsKo } from "./shortcuts/ko";
 import { filesTreeKo } from "./filesTree/ko";
@@ -147,6 +149,7 @@ export const ko: Messages = {
     },
 
     ...settingsHelpKo,
+    ...dataSourcesKo,
 
     push: {
       intro:
@@ -498,6 +501,7 @@ export const ko: Messages = {
       blocked: "입력 대기",
       done: "완료",
       idle: "대기",
+      background: "백그라운드 실행 중",
     },
     work: {
       planning: "계획 중",
@@ -508,6 +512,7 @@ export const ko: Messages = {
       done: "완료 — 확인",
       working: "실행 중…",
       idle: "대기",
+      background: "백그라운드에서 실행 중…",
     },
     cellMissedNotify: "{label} (알림음을 재생할 수 없어 놓쳤습니다)",
 
@@ -542,7 +547,7 @@ export const ko: Messages = {
     resumeFilterAria: "대화 걸러내기",
     resumeFilterPlaceholder: "제목으로 걸러내기",
     resumeNoMatch: "일치하는 대화가 없습니다",
-    mcpGroupAlwaysOn: "항상 켜짐 · 체크하면 presentBrep 추가",
+    ...launchMcpGroupsKo,
     mcpGroupsNextStart: "이 폴더에서 다음에 시작하는 터미널부터 적용됩니다. 이미 열려 있는 셀은 시작할 때의 도구를 그대로 쓰므로 다시 시작하세요.",
     agentUnavailable: {
       missing: "이 컴퓨터에 {agent}이(가) 설치되어 있지 않아 여기서 시작할 수 없습니다.",

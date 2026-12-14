@@ -1,3 +1,4 @@
+import { launchMcpGroupsZhCN } from "./launchMcpGroups/zh-CN";
 import type { Messages } from "./messages";
 import { usageViewZhCN } from "./usageView/zh-CN";
 import { blueprintsZhCN } from "./blueprints/zh-CN";
@@ -24,6 +25,7 @@ import { headerChipsZhCN } from "./headerChips/zh-CN";
 import { headerButtonsZhCN } from "./headerButtons/zh-CN";
 import { settingsControlsZhCN } from "./settingsControls/zh-CN";
 import { settingsHelpZhCN } from "./settingsHelp/zh-CN";
+import { dataSourcesZhCN } from "./dataSources/zh-CN";
 import { settingsTabLabelsZhCN } from "./settingsTabLabels/zh-CN";
 import { shortcutsZhCN } from "./shortcuts/zh-CN";
 import { filesTreeZhCN } from "./filesTree/zh-CN";
@@ -144,6 +146,7 @@ export const zhCN: Messages = {
     },
 
     ...settingsHelpZhCN,
+    ...dataSourcesZhCN,
 
     push: {
       intro: "后台任务完成时，向你注册过的设备发送推送。需要 {remoteHost} 连接 —— 通知的鉴权来自它的登录，所以只在连接着的时候才会发出。",
@@ -485,6 +488,7 @@ export const zhCN: Messages = {
       blocked: "等待输入",
       done: "完成",
       idle: "空闲",
+      background: "后台运行中",
     },
     work: {
       planning: "规划中",
@@ -495,6 +499,7 @@ export const zhCN: Messages = {
       done: "完成 — 待查看",
       working: "运行中…",
       idle: "空闲",
+      background: "正在后台运行…",
     },
     cellMissedNotify: "{label}（提示音未能播放，可能已错过）",
 
@@ -527,7 +532,7 @@ export const zhCN: Messages = {
     resumeFilterAria: "筛选对话",
     resumeFilterPlaceholder: "按标题筛选",
     resumeNoMatch: "没有匹配的对话",
-    mcpGroupAlwaysOn: "始终开启 · 勾选以加入 presentBrep",
+    ...launchMcpGroupsZhCN,
     mcpGroupsNextStart: "从此目录下次启动的终端开始生效。已打开的单元仍使用启动时的工具，请重新启动它。",
     agentUnavailable: {
       missing: "此计算机上未安装 {agent}，因此无法在此启动。",

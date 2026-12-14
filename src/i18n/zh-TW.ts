@@ -1,3 +1,4 @@
+import { launchMcpGroupsZhTW } from "./launchMcpGroups/zh-TW";
 import type { Messages } from "./messages";
 import { usageViewZhTW } from "./usageView/zh-TW";
 import { blueprintsZhTW } from "./blueprints/zh-TW";
@@ -24,6 +25,7 @@ import { headerChipsZhTW } from "./headerChips/zh-TW";
 import { headerButtonsZhTW } from "./headerButtons/zh-TW";
 import { settingsControlsZhTW } from "./settingsControls/zh-TW";
 import { settingsHelpZhTW } from "./settingsHelp/zh-TW";
+import { dataSourcesZhTW } from "./dataSources/zh-TW";
 import { settingsTabLabelsZhTW } from "./settingsTabLabels/zh-TW";
 import { shortcutsZhTW } from "./shortcuts/zh-TW";
 import { filesTreeZhTW } from "./filesTree/zh-TW";
@@ -147,6 +149,7 @@ export const zhTW: Messages = {
     },
 
     ...settingsHelpZhTW,
+    ...dataSourcesZhTW,
 
     push: {
       intro: "背景作業完成時，向你註冊過的裝置推播。需要 {remoteHost} 連線 —— 通知的驗證來自它的登入，所以只有在連線時才會送出。",
@@ -490,6 +493,7 @@ export const zhTW: Messages = {
       blocked: "等待輸入",
       done: "完成",
       idle: "閒置",
+      background: "背景執行中",
     },
     work: {
       planning: "規劃中",
@@ -500,6 +504,7 @@ export const zhTW: Messages = {
       done: "完成 — 待檢視",
       working: "執行中…",
       idle: "閒置",
+      background: "正在背景執行…",
     },
     cellMissedNotify: "{label}（提示音未能播放，可能已錯過）",
 
@@ -532,7 +537,7 @@ export const zhTW: Messages = {
     resumeFilterAria: "篩選對話",
     resumeFilterPlaceholder: "依標題篩選",
     resumeNoMatch: "沒有符合的對話",
-    mcpGroupAlwaysOn: "始終開啟 · 勾選以加入 presentBrep",
+    ...launchMcpGroupsZhTW,
     mcpGroupsNextStart: "從此目錄下次啟動的終端機開始生效。已開啟的儲存格仍使用啟動時的工具，請重新啟動它。",
     agentUnavailable: {
       missing: "此電腦上未安裝 {agent}，因此無法在此啟動。",

@@ -8,6 +8,113 @@ This file records **what changed and why**. For **how to actually use** a new fe
 
 Entries here are folded into the next release's heading when it ships.
 
+## mulmoterminal@15.31.0 — 2026-12-13
+
+> **Setup guide:** [15.31.0 — The launch form says which GUI tools to turn on, and when](https://receptron.github.io/mulmoterminal/guide/en/v15.31.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.31.0.html))
+
+### Improvements
+
+- [#4012](https://github.com/receptron/mulmoterminal/pull/4012) — the launch form's per-folder GUI tool switches explain themselves. The section has a heading, and each row a translated title plus one line on what the group lets the agent do, its cost or outside reach, and which folders want it; the group id and tool list stay in the hover. For claude and codex, where `render` is always on, the row reads "always on" and its switch is labelled as what ticking it still adds — presentBrep, with the warning that it runs agent-written JavaScript unsandboxed in the server; on other agents the plain render switch says it turns presentBrep on too. Each switch's `aria-describedby` points at its row's text, since its `aria-label` (the server id) replaces the label as its name. All five locales; the strings live in `src/i18n/launchMcpGroups/`, and `TOOL_GROUP_HEADINGS` (English-only) is gone. What each switch registers is unchanged.
+
+### Documentation
+
+- The guide's launch-form section (`basics`, en/ja) uses the new switch names.
+
+## mulmoterminal@15.30.0 — 2026-12-13
+
+> **Setup guide:** [15.30.0 — More data sources, and open issue / PR counts beside the path](https://receptron.github.io/mulmoterminal/guide/en/v15.30.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.30.0.html))
+
+### Features
+
+- [#3997](https://github.com/receptron/mulmoterminal/pull/3997) — `importData` gains the Bank of Japan's Time-Series Data Search API (`boj`), which needs no key. `search` lists databases, or the series of one database whose names hold every word; `fetch` takes up to 20 codes of one database, follows paging, and saves a long table (code, name, unit, period, value) with the Bank's credit line. Every request to the Bank, and now every request to EDINET, takes its turn from one shared pacer a second apart. Long ids are cut to a file-name-safe stem ending in a digest.
+- [#4001](https://github.com/receptron/mulmoterminal/pull/4001) — `importData` gains gBizINFO (`gbiz`), METI's database of Japanese companies. The token is saved in Settings or comes from `GBIZINFO_API_TOKEN` and travels in a header. `fetch` saves an overview plus one table per part that holds anything (finance, shareholders, subsidies, procurement, patents, certifications, commendations); a failed part is named without sinking the fetch.
+- [#4003](https://github.com/receptron/mulmoterminal/pull/4003) — `importData` gains FRED (`fred`). `search` lists series by popularity; `fetch` takes up to ten series ids into one long table, with the notice FRED's terms require and any copyrighted series named. A failure of any series fails the fetch, so a mistyped id is never dropped quietly. Key in Settings or `FRED_API_KEY`.
+- [#4005](https://github.com/receptron/mulmoterminal/pull/4005) — `importData` gains SEC EDGAR (`sec`). `search` matches a ticker, name or CIK; `fetch` keeps whole-year values from annual reports (the last filed wins, so a restatement does) and saves key figures by fiscal year plus every annual item. SEC asks clients to name a contact, so Settings stores the user's own email address (`credential: "contact"`, or `SEC_EDGAR_CONTACT`) and requests go out as `MulmoTerminal <email>`.
+- [#4007](https://github.com/receptron/mulmoterminal/pull/4007) — `importData` gains the National Tax Agency's corporate-number Web-API (`houjin`). `search` looks a valid number up directly, or a name with partial and fuzzy match; `fetch` takes up to ten check-digit-validated numbers and saves every published record, current and past, with codes written as names. Application ID in Settings or `HOUJIN_BANGOU_APP_ID`.
+- [#4009](https://github.com/receptron/mulmoterminal/pull/4009) — a cell's path is followed by the repository's open issue and open pull request counts (merge requests on GitLab), each opening its list on the forge. The page keeps one poll per repository, shared by every cell showing it, and asks again once an answer is five minutes old while the tab is visible; the server (`POST /api/forge-counts`) caches each answer for a minute. Counts come from one GraphQL query through `gh` / `glab`, so nothing appears without a logged-in CLI, and a failed lookup hides them until a later poll succeeds.
+
+### Documentation
+
+- [#4000](https://github.com/receptron/mulmoterminal/pull/4000) — screenshots for the 15.29.0 setup guide.
+
+## mulmoterminal@15.29.0 — 2026-12-12
+
+> **Setup guide:** [15.29.0 — Bring in public statistics and annual reports, and start from an example](https://receptron.github.io/mulmoterminal/guide/en/v15.29.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.29.0.html))
+
+### Features
+
+- [#3987](https://github.com/receptron/mulmoterminal/pull/3987) — **Settings > Integrations > Data sources**: API keys for outside data an agent brings in for an analysis, the groundwork for #3984. A key is saved in `~/.mulmoterminal/data-source-keys.json`, apart from `config.json`, mode `0600` (not enforceable on Windows, which the screen and the guide say), written through a temporary file and serialised. No response carries a key: `GET /api/data-source-keys` answers only where each key comes from (`env` / `settings` / `none`). An environment variable of the same name wins over the saved value, so an existing `.env` keeps working and the screen says when it is in effect. `POST` / `DELETE /api/data-source-keys/:id` check the origin and are never forwarded to a remote host. The rules live in `common/dataSourceKeys.ts` as pure functions. Closes #3985.
+- [#3989](https://github.com/receptron/mulmoterminal/pull/3989) — the `importData` host tool (group `external`) and e-Stat. `search` lists e-Stat tables; `fetch` saves the chosen one as a long-format CSV under `artifacts/data/estat/` and answers its path, columns, symbol notes and the credit e-Stat requires. With no key it says where to set one and makes no request. Every failure is returned rather than thrown, through one redaction that removes the app ID as typed, as the query writes it and percent-encoded. A cell starting with `=`, `+`, `-` or `@` is written behind an apostrophe so outside data is never read as a formula. One answer is capped at e-Stat's 100,000 rows and a larger table is reported as truncated. New bundled skill `mulmoterminal-data-import` (search, the user picks, fetch, a workbook with **Data** and **Source** sheets, then analysis through `mulmoterminal-data-analysis`; when nothing fits, a data-source request filed only on the user's yes), a **Find data** button in Data sources, and a `data_source_request` issue template. `POST /api/plugin/importData` is never forwarded. Closes #3986.
+- [#3990](https://github.com/receptron/mulmoterminal/pull/3990) — bundled skill `mulmoterminal-analysis-guide`, for someone new to data analysis: it asks what decision the answer is for, narrows a worry into a question the data can settle and fixes what counts as an answer before looking, brings public data in through `mulmoterminal-data-import` when there is none, hands the computing to `mulmoterminal-data-analysis`, and explains the result against seven ways a newcomer over-claims (a cause from a correlation, too few cases, an average hiding the spread, who is missing, a change of definition, unlike comparisons, one surprise among many looks). It writes no setting, so it has no Settings button. Closes #3988.
+- [#3992](https://github.com/receptron/mulmoterminal/pull/3992) — `importData` gains EDINET: `search` finds a filer by name, stock code or EDINET code and walks back day by day from the filing deadline (one second between requests) to that year's annual securities report; `fetch` downloads the report's CSV ZIP and saves the key figures (one row per item and scope, one column per year, latest first) and every item beside it under `artifacts/data/edinet/`, both carrying EDINET's PDL 1.0 credit and an edited-table note. The key is `EDINET_API_KEY`, set in Data sources; the button is renamed **Find data** in five languages. The e-Stat path is split into a source adapter plus shared pieces (`fetchBounded`, `keyRedaction`, `tableCsv`, `parsed`) with its behaviour unchanged. `fflate` is added to read the ZIPs, and unzipping stops past 256 MB. The success path is tested against fixtures built from EDINET's specification, not yet against the live API. Closes #3991.
+- [#3993](https://github.com/receptron/mulmoterminal/pull/3993) — **MulmoOffice: examples to start from, in Documents and Collections.** Someone new to the office had to know what to ask the chat for; an empty Documents said only that things asked for in the chat would be listed. Both places now offer pieces of work to start from (`OfficeGuide.vue`): minutes, a report, an estimate, a summary table and a presentation in Documents; customers, tasks, expenses and inquiries in Collections. Choosing one goes to the chat with the request written in the message box, where it can be changed before it is sent; nothing is sent by itself. It goes into the conversation on screen when nothing has been said in it, it is about no document and its box is empty, and into a new conversation otherwise (a full grid says so and starts nothing). The examples are sized by who is reading: cards with a line each in a place that has nothing in it, one row of names in a place that has things in it, and that row can be put away to a single "Show examples" button, which this browser remembers per place (`office_guide_hidden_v1`). Outside the office the Collections screen is unchanged.
+
+### Maintenance
+
+- [#3994](https://github.com/receptron/mulmoterminal/pull/3994) — `@gui-chat-plugin/jinglescript` and `jinglescript` ^1.8.0, which adds the `electricpiano` instrument (a modelled tine electric piano). `mulmocast` now resolves to the same copy, so one JingleScript is installed rather than two.
+- [#3996](https://github.com/receptron/mulmoterminal/pull/3996) — `mulmocast` ^2.27.1 and `@mulmocast/types` ^2.27.0, with a deduplicated `yarn.lock`. No change in behaviour.
+
+## mulmoterminal@15.28.1 — 2026-12-11
+
+> **Setup guide:** [15.28.1 — The header keeps your prompt after a background agent reports](https://receptron.github.io/mulmoterminal/guide/en/v15.28.1.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.28.1.html))
+
+### Fixes
+
+- [#3981](https://github.com/receptron/mulmoterminal/pull/3981) — a background agent's report is no longer taken for the prompt the user typed. Claude Code hands it back as a `UserPromptSubmit` whose prompt starts `<agent-message from="…">`, and writes it to the transcript behind the lead-in `Another Claude session sent a message:`. The hook's shape joins `isInjectedPrompt` (next to `<task-notification>`, #1384), so the cell header and the AI title keep the typed prompt. The transcript's shape still opens a turn of its own, as #3546 decided for a message from another session, so the conversation view, the last turn, the work phase and the prompt-history fallback are unchanged. Only the latest-prompt trail (the header seeded after a restart, the summary's `lastPrompt`) skips it, through `isPeerMessage`. Both checks end the tag name at whitespace or `>`. Closes #3980.
+
+## mulmoterminal@15.28.0 — 2026-12-11
+
+> **Setup guide:** [15.28.0 — Background work keeps a cell working](https://receptron.github.io/mulmoterminal/guide/en/v15.28.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.28.0.html))
+
+### Features
+
+- [#3979](https://github.com/receptron/mulmoterminal/pull/3979) — work Claude Code leaves running in the background keeps the cell **working**. Its `Stop` hook carries `background_tasks`; the server records how many are running as `background` on the activity record, session row, seed, detail and remote-host relay. Such a cell keeps the working colour with a still dot, and the dot's tooltip and the roster badge say "working in the background" (5 locales). A `Stop` that leaves work running raises no `waiting`, sound or Web Push; the `Stop` with an empty list marks done. Hooks carrying `agent_id` (a subagent's tool calls) no longer set the main turn working, and a detached session with background work is not reaped. The field was observed on Claude Code 2.1.345; a `Stop` without it behaves as before. Closes #3977.
+- [#3982](https://github.com/receptron/mulmoterminal/pull/3982) — collections take `@mulmoclaude/core` 7.10.0: a recurring record can repeat on a weekday of the month (`spawn.every.weekOfMonth`, e.g. the first and third Friday, or the last Friday) instead of drifting under "every two weeks" ([receptron/mulmoclaude#3819](https://github.com/receptron/mulmoclaude/issues/3819)).
+
+### Maintenance
+
+- [#3982](https://github.com/receptron/mulmoterminal/pull/3982) — `@mulmoclaude/core` ^7.10.0; the lockfile deduplicates `js-yaml` onto 5.6.0.
+
+## mulmoterminal@15.27.0 — 2026-12-11
+
+> **Setup guide:** [15.27.0 — Show a printed path in Finder](https://receptron.github.io/mulmoterminal/guide/en/v15.27.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.27.0.html))
+
+### Features
+
+- [#3973](https://github.com/receptron/mulmoterminal/pull/3973) — **Show in folder** on the right-click menu of a path printed in the terminal: the OS file manager (Finder, Explorer) opens with the file selected, or the folder itself. Handing a file the agent wrote to an upload form or a chat no longer means opening it in the Files view and finding its row in the tree, and it works for a file outside the cell's working directory, which has no row there. `/api/files/reveal` now expands a leading `~`, since an agent prints `~/…` and the browser has no home directory to expand it with; the other path routes still want an absolute path. Offered only for a cell on this machine. Closes #3970.
+
+### Fixes
+
+- [#3974](https://github.com/receptron/mulmoterminal/pull/3974) — in a dark theme, a `.md` on the Files pane's Canvas drew its paragraphs, list items and table cells in black on the dark surface. A plugin that follows the app's appearance now gets the theme's text colour (`var(--text)`) on its mount in `PluginFrame`, decided in `src/utils/pluginSurface.ts`, so every host is covered rather than the Files Canvas alone. Light-card plugins are unchanged. Closes #3968.
+
+### Docs
+
+- [#3972](https://github.com/receptron/mulmoterminal/pull/3972) — the README (English and Japanese) said a finished, unreviewed cell is blue; it has been green since #1307. Closes #3971.
+
+### Maintenance
+
+- [#3960](https://github.com/receptron/mulmoterminal/pull/3960) — dependency update: `@codemirror/view` ^6.44.3, `vue-i18n` ^11.4.28 and `ws` ^8.23.2, with `@types/node`, `jsdom` and `knip` among the dev tools, and a deduplicated `yarn.lock`. `typescript` stays on ^6.0.3. The `yarn audit` advisories left (`katex` under `@marp-team/marp-core`, `minimatch` and `glob` under `js-beautify` and `archiver`) wait on those packages widening their ranges. No change in behaviour.
+
+### CI and tests
+
+- [#3962](https://github.com/receptron/mulmoterminal/pull/3962) — a route spec sees one `finish` per response, a turn after `end`, as from a real server. `light-my-request` emits its own `finish` inside `end` on top of Node's, so a route that records on `finish` recorded twice under test; 7.0.2 made that deterministic and #3960 held the package at 7.0.0. `test/helpers/appRequest.ts` now drops the extra emit, and `light-my-request` is back on ^7.0.2. Closes #3961.
+
+### Refactoring
+
+- [#3965](https://github.com/receptron/mulmoterminal/pull/3965), [#3966](https://github.com/receptron/mulmoterminal/pull/3966), [#3967](https://github.com/receptron/mulmoterminal/pull/3967) — the duplicates jscpd reported to code scanning are each written once (#3964).
+  - The "session is required" guard of the remote-host reconnect and remote-phone-link routes is `requireBodySession`.
+  - The editVideo routes that read `?videoPath=` go through `requireQueryVideo`. How a job that threw ended (cancelled or failed) is `jobEnd`, and the output and render jobs share their run, status and cancel.
+  - The card's publish-text and thumbnail sections share their props and job setup (`useRenderOutput`), and whether a render is captioned is one rule (`isCaptionedRender`), used by the caption editor too.
+  - Each was run beside the code it replaced over generated inputs, with no difference found. No change in behaviour.
+
+## mulmoterminal@15.26.2 — 2026-12-11
+
+> **Setup guide:** [15.26.2 — Tests for the document card's save tracking](https://receptron.github.io/mulmoterminal/guide/en/v15.26.2.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.26.2.html))
+
+### Maintenance
+
+- [#3959](https://github.com/receptron/mulmoterminal/pull/3959) — `@mulmoclaude/markdown-plugin` ^8.0.2: the rules that tie a presentDocument card's own saves and reads to the document they started on move into a module of their own, with tests ([receptron/mulmoclaude#3816](https://github.com/receptron/mulmoclaude/pull/3816)). No change in behaviour.
+
 ## mulmoterminal@15.26.1 — 2026-12-10
 
 > **Setup guide:** [15.26.1 — A document on the canvas shows the agent's edit again](https://receptron.github.io/mulmoterminal/guide/en/v15.26.1.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v15.26.1.html))
