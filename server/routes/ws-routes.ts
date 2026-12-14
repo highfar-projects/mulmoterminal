@@ -57,6 +57,7 @@ import { closeWithError } from "../session/ws-frames.js";
 import { settleCredential } from "../session/credentials/credential-announce.js";
 import { canStartLauncher, isContinuingSession, resolveReattachableId } from "../session/list/session-resolve.js";
 import { resolveClaudeSession } from "../session/resolve-claude-session.js";
+import { devcontainerTranscripts } from "../session/devcontainer-transcripts.js";
 import type { PtyEntry } from "../session/types.js";
 import type {
   SpawnClaudePty,
@@ -528,7 +529,8 @@ export async function handleClaudeConnection(deps: WsRouteDeps, ws: WebSocket, r
   // The account, before resolving too: resolving asks whether the transcript exists, and a session
   // started on a second login has it in THAT home. A requested session runs wherever its transcript
   // already is; only a newly minted one takes the picked account.
-  const { resume, sessionId } = await resolveClaudeWithAccount(requested, url.searchParams, cwd, () => resolveClaudeSession(requested, cwd));
+  const inContainer = await devcontainerTranscripts(requested, cwd);
+  const { resume, sessionId } = await resolveClaudeWithAccount(requested, url.searchParams, cwd, () => resolveClaudeSession(requested, cwd, inContainer));
   // Everything from the `live` read to the wiring runs in this id's own turn (#1533): the awaits
   // below are the window in which a competing connect used to double-spawn, and the reap timer
   // used to kill the entry this handler was still holding.

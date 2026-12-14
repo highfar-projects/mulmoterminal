@@ -8,9 +8,11 @@ import type { TokenAssignment } from "../../../../server/agents/token/token-assi
 
 let reattach = false;
 let probes = 0;
+let spawnedArgs: string[] = [];
 let spawnedOptions: { unset?: readonly string[]; env?: Record<string, string> } = {};
 vi.mock("../../../../server/session/pty/pty-spawn.js", () => ({
-  ptySpawn: (_id: string, _file: string, _args: string[], _cwd: string, _persistent: boolean, options: typeof spawnedOptions = {}) => {
+  ptySpawn: (_id: string, _file: string, args: string[], _cwd: string, _persistent: boolean, options: typeof spawnedOptions = {}) => {
+    spawnedArgs = args;
     spawnedOptions = options;
     return { term: { pid: 1, onData: vi.fn(), onExit: vi.fn(), write: vi.fn(), kill: vi.fn(), resize: vi.fn() }, tmux: true, reattached: reattach };
   },
@@ -34,6 +36,13 @@ vi.mock("../../../../server/session/registry.js", () => ({
   claimFullGuiMcp: () => true,
 }));
 vi.mock("../../../../server/session/session-reads.js", () => ({ sessionExistsOnDisk: () => false }));
+
+let devcontainer = false;
+vi.mock("../../../../server/config/devcontainer-flag.js", () => ({ isDevcontainerRunning: () => true }));
+vi.mock("../../../../server/config/dir/dir-config.js", async (original) => {
+  const actual = await original<typeof import("../../../../server/config/dir/dir-config.js")>();
+  return { ...actual, loadDirConfig: (dir: string) => ({ ...actual.loadDirConfig(dir), devcontainer }) };
+});
 
 const recorded = new Map<string, string | null>();
 vi.mock("../../../../server/session/credentials/token-sessions.js", () => ({
@@ -99,6 +108,8 @@ const spawn = (id: string, options: Record<string, unknown> = {}) =>
 
 beforeEach(() => {
   reattach = false;
+  devcontainer = false;
+  vi.unstubAllEnvs();
   rotationEnabled = true;
   probes = 0;
   spawnedOptions = {};
@@ -143,5 +154,36 @@ describe("spawnClaudePty with token rotation (#2919)", () => {
     expect(assignToken).not.toHaveBeenCalled();
     expect(probes).toBe(1);
     expect(recorded.get(id)).toBeNull();
+  });
+
+  describe("in a devcontainer (fork-only)", () => {
+    beforeEach(() => {
+      devcontainer = true;
+      vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "server-token");
+    });
+
+    it("runs on the chosen token, not the server's own, and clears what outranks it inside", () => {
+      const id = freshId();
+      spawn(id);
+      expect(settingsEnv.at(-1)).toEqual(fresh.env);
+      expect(spawnedArgs.join(" ")).toContain("env -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN sh -c");
+      expect(recorded.get(id)).toBe("b");
+    });
+
+    it("resumes a conversation only the container has", () => {
+      const id = freshId();
+      createClaudeSpawner(deps).spawnClaudePty(id, id, null, { cwd: process.cwd(), attachGuiMcp: false });
+      expect(spawnedArgs).toContain("--resume");
+      expect(spawnedArgs).not.toContain("--session-id");
+    });
+
+    it("with rotation off, hands over the server's token in a file and leaves the container's environment alone", () => {
+      rotationEnabled = false;
+      const id = freshId();
+      spawn(id);
+      expect(settingsEnv.at(-1)).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: "server-token" });
+      expect(spawnedArgs[spawnedArgs.indexOf("--settings") + 1]).toMatch(new RegExp(`${id}\\.json$`));
+      expect(spawnedArgs).not.toContain("env");
+    });
   });
 });
