@@ -102,6 +102,7 @@ import { mountRevealRoute } from "../files/reveal.js";
 import { mountOpenFileRoute } from "../files/open-file.js";
 import { mountGitRemoteRoute } from "../git/gitRemote.js";
 import { mountForgeCountsRoute } from "../git/forge-counts.js";
+import { mountNpmPackageRoute } from "../npm/npm-package.js";
 import { mountWorktreeRoutes } from "../git/worktree-routes.js";
 import { mountDevcontainerRoutes } from "../config/devcontainer-routes.js";
 import { mountPickFileRoute } from "../files/pick-file.js";
@@ -679,6 +680,17 @@ function mountWorkingTreeRoutes(app: Express, isAllowedOrigin: AppRouteDeps["isA
   mountDevcontainerRoutes(app, { isAllowedOrigin });
 }
 
+// What a cell's path menu asks about its directory.
+function mountCellPathRoutes(app: Express, isAllowedOrigin: AppRouteDeps["isAllowedOrigin"]): void {
+  // GRID-ONLY (dev_tool): POST /api/git-remote reports a cell dir's GitHub repository
+  // URL (null if it isn't a GitHub repo), so the header can offer an "open on GitHub" link.
+  mountGitRemoteRoute(app, { isAllowedOrigin });
+  // POST /api/forge-counts — the open issue / pull request counts beside a cell's path.
+  mountForgeCountsRoute(app, { isAllowedOrigin });
+  // POST /api/npm-package — the published npm package a cell's directory belongs to, linked beside its path.
+  mountNpmPackageRoute(app, { isAllowedOrigin });
+}
+
 function mountSessionFacingRoutes(app: Express, deps: AppRouteDeps): void {
   mountHookRoute(app, {
     setWorking: deps.setWorking,
@@ -751,11 +763,7 @@ function mountSessionFacingRoutes(app: Express, deps: AppRouteDeps): void {
   // can only download (#2038). Same local-only guard as the two routes above.
   mountOpenFileRoute(app, { isAllowedOrigin: deps.isAllowedOrigin });
 
-  // GRID-ONLY (dev_tool): POST /api/git-remote reports a cell dir's GitHub repository
-  // URL (null if it isn't a GitHub repo), so the header can offer an "open on GitHub" link.
-  mountGitRemoteRoute(app, { isAllowedOrigin: deps.isAllowedOrigin });
-  // POST /api/forge-counts — the open issue / pull request counts beside a cell's path.
-  mountForgeCountsRoute(app, { isAllowedOrigin: deps.isAllowedOrigin });
+  mountCellPathRoutes(app, deps.isAllowedOrigin);
 
   mountWorkingTreeRoutes(app, deps.isAllowedOrigin);
   mountRoomRoutes(app, { isAllowedOrigin: deps.isAllowedOrigin });
