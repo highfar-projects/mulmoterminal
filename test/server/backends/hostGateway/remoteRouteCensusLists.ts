@@ -144,7 +144,7 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
   ],
   "Fork-only: it restarts this server, or lists the launch configs of this machine.": ["GET /api/launch-configs", "POST /api/restart"],
   "Fork-only: it deletes one of this machine's conversations from the resume list.": ["DELETE /api/session/:param"],
-  "Only the path menu asks it, and a remote cell's path is a plain Files button with no menu.": ["POST /api/forge-counts"],
+  "Only the path menu asks it, and a remote cell's path is a plain Files button with no menu.": ["POST /api/forge-counts", "POST /api/npm-package"],
 };
 
 // Not decided yet, so not forwarded. This list only shrinks: each phase 3 PR moves the routes it

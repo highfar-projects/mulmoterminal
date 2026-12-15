@@ -6,8 +6,10 @@
 import { randomUUID } from "node:crypto";
 import { createScheduledSessionRegistry, scheduledSessionInUse, scheduledSessionsDir } from "./scheduled-sessions.js";
 import { spawnScheduledWorker } from "./scheduled-chat.js";
+import { scheduledTurnEndSource, spawnScheduledAgent } from "./scheduled-spawn-options.js";
 import { ptys } from "../registry.js";
 import type { SpawnClaudePty } from "../spawn/agents/spawn-claude.js";
+import type { SpawnCodexPty } from "../spawn/spawners.js";
 import { tmuxAttachedClientCount, tmuxHasSession, tmuxKillSession } from "../../infra/process/tmux.js";
 import { CLAUDE_CWD, MULMOTERMINAL_HOME, SESSION_ID_RE } from "../../config/env.js";
 import type { ScheduledChatSpawn } from "../../backends/scheduler/scheduled-run.js";
@@ -25,6 +27,7 @@ const sessionInUse = (id: string): boolean => {
 export interface ScheduledSessionsDeps {
   reap: (id: string) => void;
   spawnClaudePty: SpawnClaudePty;
+  spawnCodexPty: SpawnCodexPty;
 }
 
 export interface ScheduledSessions {
@@ -40,7 +43,7 @@ export interface ScheduledSessions {
 }
 
 /** Builds the registry, sweeps it now, and arms the repeat. */
-export function startScheduledSessions({ reap, spawnClaudePty }: ScheduledSessionsDeps): ScheduledSessions {
+export function startScheduledSessions({ reap, spawnClaudePty, spawnCodexPty }: ScheduledSessionsDeps): ScheduledSessions {
   const scheduledSessions = createScheduledSessionRegistry({
     dir: scheduledSessionsDir(CLAUDE_CWD, MULMOTERMINAL_HOME),
     isValidId: (id) => SESSION_ID_RE.test(id),
@@ -54,12 +57,13 @@ export function startScheduledSessions({ reap, spawnClaudePty }: ScheduledSessio
 
   return {
     register: (sessionId) => scheduledSessions.register(sessionId),
-    spawnScheduledChat: (message, onComplete) => {
+    spawnScheduledChat: (message, onComplete, options) => {
       const sessionId = randomUUID();
       spawnScheduledWorker(sessionId, {
-        spawn: (id) => spawnClaudePty(id, null, null, { initialPrompt: message }),
+        spawn: (id) => spawnScheduledAgent(id, message, options, { spawnClaudePty, spawnCodexPty, defaultCwd: CLAUDE_CWD }),
         retain: (id) => scheduledSessions.register(id),
         onComplete,
+        turnEndSource: scheduledTurnEndSource(options),
       });
       return sessionId;
     },
