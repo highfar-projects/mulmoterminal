@@ -15,6 +15,8 @@ export interface RemoteUpgradeDeps {
   isAllowedOrigin: (origin: string | undefined, remoteAddress: string | undefined) => boolean;
   /** Read per upgrade, so an edit to config.json applies to the next cell without a restart. */
   remoteHosts: () => readonly RemoteHost[];
+  /** Fork-only: told of each terminal forwarded, with its host and path (openCell's remote rows). */
+  onForward?: (host: RemoteHost, path: string) => void;
 }
 
 export type RemoteUpgradeDecision = { kind: "not-remote" } | { kind: "refuse"; reason: string } | { kind: "forward"; host: RemoteHost; path: string };
@@ -91,6 +93,7 @@ export function createRemoteUpgradeHandler(deps: RemoteUpgradeDeps) {
       socket.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n");
       return true;
     }
+    deps.onForward?.(decision.host, decision.path);
     pipeUpgrade(req, socket, head, decision.host, decision.path);
     return true;
   };

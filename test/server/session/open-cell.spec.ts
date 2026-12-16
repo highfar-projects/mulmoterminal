@@ -4,13 +4,23 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { cellDirPath, OPEN_CELL_KINDS, OPEN_CELL_PROMPT_MAX, openCellMessage, parseOpenCell, resolveCellDir } from "../../../server/session/open-cell.js";
+import {
+  cellDirPath,
+  OPEN_CELL_KINDS,
+  OPEN_CELL_PROMPT_MAX,
+  openCellMessage,
+  parseOpenCell,
+  resolveCellDir,
+  routeCellRequest,
+  wslUncPath,
+  type OpenCellRequest,
+} from "../../../server/session/open-cell.js";
 import { OPEN_CELL } from "../../../server/infra/tools/open-cell-tool.js";
 
 describe("parseOpenCell", () => {
   it("defaults to an idle claude cell in the caller's directory", () => {
-    expect(parseOpenCell({})).toEqual({ ok: true, request: { kind: "claude", dir: null, prompt: null } });
-    expect(parseOpenCell(null)).toEqual({ ok: true, request: { kind: "claude", dir: null, prompt: null } });
+    expect(parseOpenCell({})).toEqual({ ok: true, request: { kind: "claude", dir: null, prompt: null, host: null } });
+    expect(parseOpenCell(null)).toEqual({ ok: true, request: { kind: "claude", dir: null, prompt: null, host: null } });
   });
 
   it("accepts every agent and shell", () => {
@@ -26,9 +36,12 @@ describe("parseOpenCell", () => {
   });
 
   it("trims dir and prompt, and reads blank ones as absent", () => {
-    expect(parseOpenCell({ dir: "  ~/repo ", prompt: "  fix it " })).toEqual({ ok: true, request: { kind: "claude", dir: "~/repo", prompt: "fix it" } });
-    expect(parseOpenCell({ dir: "   ", prompt: "" })).toEqual({ ok: true, request: { kind: "claude", dir: null, prompt: null } });
-    expect(parseOpenCell({ dir: 3, prompt: false })).toEqual({ ok: true, request: { kind: "claude", dir: null, prompt: null } });
+    expect(parseOpenCell({ dir: "  ~/repo ", prompt: "  fix it " })).toEqual({
+      ok: true,
+      request: { kind: "claude", dir: "~/repo", prompt: "fix it", host: null },
+    });
+    expect(parseOpenCell({ dir: "   ", prompt: "" })).toEqual({ ok: true, request: { kind: "claude", dir: null, prompt: null, host: null } });
+    expect(parseOpenCell({ dir: 3, prompt: false })).toEqual({ ok: true, request: { kind: "claude", dir: null, prompt: null, host: null } });
   });
 
   it("refuses a prompt for a shell and an over-long prompt", () => {
@@ -83,5 +96,48 @@ describe("the openCell tool definition", () => {
   it("offers exactly the kinds the parser accepts", () => {
     const props = OPEN_CELL.parameters?.properties as Record<string, { enum?: string[] }>;
     expect(props.agent?.enum).toEqual([...OPEN_CELL_KINDS]);
+  });
+});
+
+describe("routeCellRequest", () => {
+  const ask = (dir: string | null, host: string | null = null): OpenCellRequest => ({ kind: "shell", dir, prompt: null, host });
+  const wsl = ["wsl"];
+
+  it("keeps a named host that is configured, and refuses one that is not", () => {
+    expect(routeCellRequest(ask("~/x", "wsl"), "win32", wsl)).toEqual({ ok: true, request: ask("~/x", "wsl") });
+    expect(routeCellRequest(ask(null, "mac"), "win32", wsl).ok).toBe(false);
+    expect(routeCellRequest(ask(null, "wsl"), "win32", []).ok).toBe(false);
+  });
+
+  it("reads a WSL UNC path as the Linux path on the wsl host, with either slash", () => {
+    expect(routeCellRequest(ask("\\\\wsl$\\Ubuntu\\home\\me\\repo"), "win32", wsl)).toEqual({ ok: true, request: ask("/home/me/repo", "wsl") });
+    expect(routeCellRequest(ask("//wsl.localhost/Ubuntu-24.04/home/me"), "win32", wsl)).toEqual({ ok: true, request: ask("/home/me", "wsl") });
+    expect(routeCellRequest(ask("\\\\wsl$\\Ubuntu"), "win32", wsl)).toEqual({ ok: true, request: ask("/", "wsl") });
+  });
+
+  it("sends a POSIX absolute path to wsl only from a Windows server", () => {
+    expect(routeCellRequest(ask("/home/me"), "win32", wsl)).toEqual({ ok: true, request: ask("/home/me", "wsl") });
+    expect(routeCellRequest(ask("/home/me"), "linux", wsl)).toEqual({ ok: true, request: ask("/home/me") });
+  });
+
+  it("leaves everything else on this machine", () => {
+    for (const dir of [null, "C:\\repo", "~/repo", "repo", "//server/share"])
+      expect(routeCellRequest(ask(dir), "win32", wsl)).toEqual({ ok: true, request: ask(dir) });
+    expect(routeCellRequest(ask("/home/me"), "win32", [])).toEqual({ ok: true, request: ask("/home/me") });
+  });
+
+  it("parses host, refusing what cannot be a host id", () => {
+    const parsed = parseOpenCell({ host: "wsl" });
+    expect(parsed.ok && parsed.request.host).toBe("wsl");
+    expect(parseOpenCell({ host: "../x" }).ok).toBe(false);
+  });
+});
+
+describe("wslUncPath", () => {
+  it("is null for a UNC path with no distro, and for other shares", () => {
+    expect(wslUncPath("\\\\wsl$\\")).toBeNull();
+    expect(wslUncPath("\\\\wsl$\\\\home")).toBeNull();
+    expect(wslUncPath("\\\\server\\share")).toBeNull();
+    expect(wslUncPath("\\\\WSL.LOCALHOST\\Ubuntu\\home")).toBe("/home");
   });
 });

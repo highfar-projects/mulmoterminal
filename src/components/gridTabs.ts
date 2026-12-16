@@ -1,4 +1,5 @@
 import { isRemoteHostId } from "../../common/remoteHosts";
+import { unplacedRowHost } from "../../common/remoteUnplaced";
 import { isUuid, newCellId, storedCellIds } from "./cellIds";
 import type { RunCommand } from "./runCommand";
 import type { Translate } from "../i18n/translate";
@@ -44,8 +45,21 @@ export const sessionCell = (session: string, cwd: string | null, agent: Terminal
 // (server/backends/botJobs): it reattaches as a Shell cell, on the launcher endpoint — read as an
 // agent it would fall to Claude and start Claude in its place. Anything else is an agent, and an
 // unknown value is Claude, as asTerminalAgent decides everywhere.
-export const unplacedCell = (session: string, cwd: string | null, kind: unknown): NewCell =>
-  kind === "shell" ? { session, cwd, launcher: shellLauncher() } : sessionCell(session, cwd, asTerminalAgent(kind));
+// `host` (fork-only) is a remote host's id for a session openCell started there (common/remoteUnplaced.ts):
+// the cell is then that host's, and reattaches through the gateway.
+export const unplacedCell = (session: string, cwd: string | null, kind: unknown, host: string | null = null): NewCell => {
+  const cell = kind === "shell" ? { session, cwd, launcher: shellLauncher() } : sessionCell(session, cwd, asTerminalAgent(kind));
+  return host === null ? cell : { ...cell, remoteHost: host };
+};
+
+/** A row of /api/sessions/unplaced as the cell that adopts it, or null for a row with no session. A remote
+ *  row's directory is on that host, so this machine's default directory is no fallback for it. */
+export function unplacedRowCell(row: unknown, defaultCwd: string | null): NewCell | null {
+  if (!isRecord(row) || typeof row.id !== "string" || !row.id) return null;
+  const host = unplacedRowHost(row);
+  const fallback = host === null ? defaultCwd : null;
+  return unplacedCell(row.id, typeof row.cwd === "string" ? row.cwd : fallback, row.agent, host);
+}
 
 export interface Cell {
   uid: number;

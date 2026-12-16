@@ -27,6 +27,7 @@ vi.mock("../../../server/agents/cursor/cursor-mcp.js", () => ({ syncCursorDirect
 
 const { mountPluginRoutes } = await import("../../../server/routes/plugin-routes.js");
 const { unplacedSessionRows } = await import("../../../server/session/registry.js");
+const { remoteUnplacedRows } = await import("../../../server/session/remote-unplaced.js");
 
 interface Call {
   kind: string;
@@ -40,6 +41,11 @@ const record =
     return {};
   };
 
+const WSL = { id: "wsl", label: "WSL", origin: "http://127.0.0.1:1" };
+const REMOTE_ID = "11111111-2222-4333-8444-555555555555";
+const remoteCalls: { host: string; request: unknown }[] = [];
+const published: { channel: string; data: unknown }[] = [];
+
 const app = express();
 app.use(express.json());
 mountPluginRoutes(app, {
@@ -52,6 +58,12 @@ mountPluginRoutes(app, {
   spawnCursorPty: record("cursor") as never,
   spawnShellCellPty: record("shell") as never,
   registerBackgroundSession: () => {},
+  remoteHosts: () => [WSL],
+  openCellOnRemote: async (host, request) => {
+    remoteCalls.push({ host: host.id, request });
+    return { ok: true, message: "opened there", chatId: REMOTE_ID, cwd: "/home/me/repo" };
+  },
+  publish: (channel, data) => published.push({ channel, data }),
 });
 const call = routeCall(app);
 
@@ -83,6 +95,8 @@ function nth(i: number): Call {
 
 beforeEach(() => {
   calls.length = 0;
+  remoteCalls.length = 0;
+  published.length = 0;
 });
 
 describe("openCell", () => {
@@ -126,11 +140,34 @@ describe("openCell", () => {
       spawnCursorPty: boom as never,
       spawnShellCellPty: boom as never,
       registerBackgroundSession: () => {},
+      remoteHosts: () => [],
     });
     const before = unplacedSessionRows().length;
     const res = await routeCall(failing)("/api/plugin/openCell", jsonPost({ agent: "shell", dir }));
     const reply = res.body as unknown as Reply;
     expect(reply.message).toContain("no shell");
     expect(unplacedSessionRows()).toHaveLength(before);
+  });
+});
+
+describe("openCell on WSL", () => {
+  it("hands a host:wsl request to the WSL server and keeps a row for the grid to adopt as a WSL cell", async () => {
+    const reply = await open({ agent: "codex", host: "wsl", dir: "~/repo", prompt: "go" });
+    expect(calls).toEqual([]);
+    expect(remoteCalls).toEqual([{ host: "wsl", request: { kind: "codex", dir: "~/repo", prompt: "go", host: "wsl" } }]);
+    expect(reply.jsonData).toEqual({ chatId: REMOTE_ID, agent: "codex", cwd: "/home/me/repo", host: "wsl" });
+    expect(remoteUnplacedRows()).toContainEqual({ id: REMOTE_ID, host: "wsl", agent: "codex", cwd: "/home/me/repo" });
+    expect(published.map((p) => p.channel)).toEqual(["remote-unplaced"]);
+  });
+
+  it("sends a WSL UNC path to WSL as the Linux path", async () => {
+    await open({ agent: "shell", dir: "\\\\wsl.localhost\\Ubuntu\\home\\me" });
+    expect(remoteCalls[0]?.request).toMatchObject({ host: "wsl", dir: "/home/me" });
+  });
+
+  it("refuses a host that is not configured", async () => {
+    expect((await open({ host: "mac" })).message).toContain("no remote host named mac");
+    expect(remoteCalls).toEqual([]);
+    expect(calls).toEqual([]);
   });
 });

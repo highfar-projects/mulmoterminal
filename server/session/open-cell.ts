@@ -10,6 +10,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isRecord } from "../../common/isRecord.js";
+import { isRemoteHostId } from "../../common/remoteHosts.js";
 import { isTerminalAgent, TERMINAL_AGENTS, type TerminalAgent } from "../../common/sessionAgent.js";
 
 export const OPEN_CELL_KINDS = [...TERMINAL_AGENTS, "shell"] as const;
@@ -24,9 +25,52 @@ export interface OpenCellRequest {
   dir: string | null;
   /** The agent's first turn, or null to open it idle. Always null for a shell. */
   prompt: string | null;
+  /** The remote host (`remoteHosts` in config.json) the cell runs on, or null for this machine. */
+  host: string | null;
 }
 
 const optionalString = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
+
+/** The remote host id this machine calls WSL — what the Windows launcher's `both` mode configures. */
+export const WSL_HOST_ID = "wsl";
+
+const WSL_UNC_PREFIXES = ["//wsl$/", "//wsl.localhost/"];
+
+/** The Linux path a `\\wsl$\<distro>\home\me` or `\\wsl.localhost\<distro>\home\me` names (either slash),
+ *  or null for anything else. The distro is dropped: the WSL host is ONE server, in its default distro. */
+export function wslUncPath(dir: string): string | null {
+  const slashed = dir.replace(/\\/g, "/");
+  const prefix = WSL_UNC_PREFIXES.find((candidate) => slashed.toLowerCase().startsWith(candidate));
+  if (prefix === undefined) return null;
+  const rest = slashed.slice(prefix.length);
+  const slash = rest.indexOf("/");
+  if (rest === "" || slash === 0) return null;
+  return slash < 0 ? "/" : rest.slice(slash);
+}
+
+/**
+ * Where the cell runs: the host the caller named, or — on a Windows server with a `wsl` host
+ * configured — the WSL host when `dir` can only be a WSL path: a `\\wsl$\…` / `\\wsl.localhost\…` UNC
+ * path, or a POSIX absolute path (`/home/me/repo`), which on Windows would resolve to a folder on the
+ * current drive that is almost never what was meant. `dir` comes back as the path on that host.
+ */
+export function routeCellRequest(
+  request: OpenCellRequest,
+  platform: NodeJS.Platform,
+  hostIds: readonly string[],
+): { ok: true; request: OpenCellRequest } | { ok: false; message: string } {
+  if (request.host !== null) {
+    if (hostIds.includes(request.host)) return { ok: true, request };
+    const known = hostIds.length > 0 ? `one of ${hostIds.join(", ")}` : "none are configured in remoteHosts";
+    return { ok: false, message: `openCell: no remote host named ${request.host} (${known}).` };
+  }
+  const { dir } = request;
+  if (dir === null || !hostIds.includes(WSL_HOST_ID)) return { ok: true, request };
+  const unc = wslUncPath(dir);
+  if (unc !== null) return { ok: true, request: { ...request, host: WSL_HOST_ID, dir: unc } };
+  if (platform === "win32" && dir.startsWith("/") && !dir.startsWith("//")) return { ok: true, request: { ...request, host: WSL_HOST_ID } };
+  return { ok: true, request };
+}
 
 export function parseOpenCell(body: unknown): { ok: true; request: OpenCellRequest } | { ok: false; message: string } {
   const record: Record<string, unknown> = isRecord(body) ? body : {};
@@ -36,7 +80,9 @@ export function parseOpenCell(body: unknown): { ok: true; request: OpenCellReque
   if (prompt !== null && agent === "shell") return { ok: false, message: "openCell: a shell cell takes no `prompt`; open it without one." };
   if (prompt !== null && prompt.length > OPEN_CELL_PROMPT_MAX)
     return { ok: false, message: `openCell: \`prompt\` is longer than ${OPEN_CELL_PROMPT_MAX} characters.` };
-  return { ok: true, request: { kind: agent, dir: optionalString(record.dir), prompt } };
+  const host = optionalString(record.host);
+  if (host !== null && !isRemoteHostId(host)) return { ok: false, message: "openCell: `host` must be a remote host id from remoteHosts." };
+  return { ok: true, request: { kind: agent, dir: optionalString(record.dir), prompt, host } };
 }
 
 /** The absolute directory `dir` names: `~` is the home directory, a relative path is taken from
