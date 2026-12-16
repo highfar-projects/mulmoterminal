@@ -117,6 +117,13 @@ const GROUP_BY_TOOL = new Map<string, ToolGroup>([
   ["editVideo", "render"],
   ["showInPane", "render"],
   ["requestCheck", "render"],
+  // openCell (this fork's own) adds a cell to the user's grid. It starts a session, which is the
+  // reason spawnBackgroundChat stays out of every group (see above) — but openCell puts the cell IN
+  // FRONT of the user rather than behind them, which is render's line, and render is the group a
+  // claude or codex project cell is handed without a per-folder switch (#3858): a project cell is
+  // where the user asks for "open a codex cell in ~/other-repo". Auto-allowed, as it already was
+  // in the workspace; the session it opens runs under its own agent's permission prompts.
+  ["openCell", "render"],
 
   // presentCollection RENDERS, but it renders collection data and only makes sense next to
   // manageCollection — a cell offered the view without the store gets a tool it cannot fill.
@@ -297,6 +304,7 @@ export const AUTO_ALLOWED_TOOLS: readonly string[] = [
   "drawVector",
   "animateVector",
   "editVideo",
+  "openCell",
 ];
 
 /** Tools that must keep the agent's permission prompt on EVERY claude session, including the
