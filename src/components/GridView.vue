@@ -5,7 +5,6 @@ import AppSettingsModal from "./AppSettingsModal.vue";
 import LaunchPanel from "./LaunchPanel.vue";
 import { loadGridState, saveGridState } from "../composables/gridLayoutMirror";
 import { cellForAgent, cellForPanelResume, cellForPanelStart, cellForRemoteResume, cellForRemoteStart, type PanelResume, type PanelStart } from "./launchCell";
-import type { RemoteResume, RemoteStart } from "./remoteLaunch";
 import AppToolbar from "./AppToolbar.vue";
 import GuideLinks from "./GuideLinks.vue";
 import { startCollectionChat } from "../composables/useChatLauncher";
@@ -611,8 +610,9 @@ const onPanelStart = (start: PanelStart) => placeFromPanel(cellForPanelStart(sta
 const onPanelResume = (resume: PanelResume) => placeFromPanel(cellForPanelResume(resume));
 const onPanelRun = (command: RunCommand) => placeFromPanel({ session: null, cwd: null, command });
 const onPanelLaunch = (pick: LaunchPick) => placeFromPanel({ session: null, cwd: pick.cwd, launcher: pick.launcher });
-const onPanelRemoteStart = (start: RemoteStart) => placeFromPanel(cellForRemoteStart(start));
-const onPanelRemoteResume = (resume: RemoteResume) => placeFromPanel(cellForRemoteResume(resume));
+// Fork-only: a cell's own form started on a remote host. The remote cell goes beside the form's tile,
+// which then closes — filling the tile in place cannot work, for placeFromPanel's autoStart reason.
+const placeInPlaceOf = (uid: number, cell: NewCell | null) => cell && placeCell(uid, cell) && (state.value = closeCell(state.value, uid));
 useCaptureKeydown(onShortcutKey);
 
 // Launch a Settings skill in a new auto-running session and show it as a GRID CELL. The button was
@@ -910,6 +910,7 @@ onBeforeUnmount(detachSpawnedChat);
       @run="onRun"
       @run-spare="onRunSpare"
       @launch="onLaunch"
+      @place-remote="placeInPlaceOf"
       @move="onMove"
       @move-before="onMoveBefore"
       @status="onStatus"
@@ -935,8 +936,8 @@ onBeforeUnmount(detachSpawnedChat);
       @resume="onPanelResume"
       @run="onPanelRun"
       @launch="onPanelLaunch"
-      @start-remote="onPanelRemoteStart"
-      @resume-remote="onPanelRemoteResume"
+      @start-remote="(value) => placeFromPanel(cellForRemoteStart(value))"
+      @resume-remote="(value) => placeFromPanel(cellForRemoteResume(value))"
       @remove-preset="removePreset"
       @retry-config="loadConfig"
       @close="closeLaunchPanel"

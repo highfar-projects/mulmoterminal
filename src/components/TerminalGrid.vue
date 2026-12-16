@@ -13,7 +13,7 @@ import { cockpitLines } from "../composables/cockpitLines";
 import { cockpitCompact } from "../composables/cockpitCompact";
 import { dragSplitter } from "../composables/dragSplitter";
 import { flipKeyframes, flipPairs, onScreen, FLIP_MS, FLIP_EASING } from "./cellFlip";
-import { canDropCellBefore, canMoveCell, reorderBefore, type Cell, type GridArrangement } from "./gridTabs";
+import { canDropCellBefore, canMoveCell, reorderBefore, type Cell, type GridArrangement, type NewCell } from "./gridTabs";
 import { slotKeyOfUid, uidOfSlotKey } from "./cellSlotKey";
 import { dropBeforeUid, dropSlot, pointerInside, type RowBox } from "./rosterDrag";
 import { rosterStatusKey, type AttentionStatus } from "./attentionStatus";
@@ -26,6 +26,7 @@ import type { SessionCollection } from "../../common/sessionCollection";
 import { sanitizeTerminalLines } from "../../common/terminalLines";
 import type { CwdPreset } from "./presets";
 import type { Launcher, LaunchPick } from "./launchers";
+import { cellForRemoteResume, cellForRemoteStart } from "./launchCell";
 import type { CustomAgent } from "../../common/customAgents";
 import type { AgentAccount } from "../../common/agentAccounts";
 import { isCellSelfAction, isPaneAction, paneOfAction, type CellAction } from "../../common/headerActions";
@@ -172,6 +173,8 @@ const emit = defineEmits<{
   (e: "close" | "toggle-expand" | "focus-cell" | "new-here", uid: number): void;
   (e: "run" | "runSpare", uid: number, command: RunCommand): void;
   (e: "launch", uid: number, pick: LaunchPick): void;
+  // Fork-only: a cell's own launch form started on a remote host; null when the remote refused the directory.
+  (e: "place-remote", uid: number, cell: NewCell | null): void;
   (e: "move", uid: number, dir: -1 | 1): void;
   // A cell action only the whole grid can carry out (the launch panel, a new cell, closing, unread).
   (e: "cell-shortcut", uid: number, action: CellAction): void;
@@ -2442,6 +2445,8 @@ function onRosterDragLeave(event: DragEvent) {
           @run="(cmd) => emit('run', cell.uid, cmd)"
           @run-spare="(cmd) => emit('runSpare', cell.uid, cmd)"
           @launch="(pick) => emit('launch', cell.uid, pick)"
+          @start-remote="(value) => emit('place-remote', cell.uid, cellForRemoteStart(value))"
+          @resume-remote="(value) => emit('place-remote', cell.uid, cellForRemoteResume(value))"
         />
       </Teleport>
     </div>
