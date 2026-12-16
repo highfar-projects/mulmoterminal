@@ -19,7 +19,8 @@ import type { RemoteHostSummary } from "../../common/remoteHosts";
 const { t } = useI18n();
 
 // `initialDir` (fork-only): the directory of the remote cell the panel was opened from.
-const props = defineProps<{ host: RemoteHostSummary; initialDir?: string | null | undefined }>();
+// `cancellable` (fork-only): false in a cell's own form, which has no panel to close.
+const props = defineProps<{ host: RemoteHostSummary; initialDir?: string | null | undefined; cancellable?: boolean | undefined }>();
 const emit = defineEmits<{ (e: "start", value: RemoteStart): void; (e: "resume", value: RemoteResume): void; (e: "close"): void }>();
 
 const AGENTS = AGENT_PICKER_OPTIONS.flatMap((option) => (isLaunchAgent(option.agent) ? [{ agent: option.agent, label: option.label }] : []));
@@ -84,6 +85,7 @@ function resume(session: ResumableSession): void {
 <template>
   <form data-testid="remote-launch" class="flex flex-col items-center gap-3 p-4" @submit.prevent="start">
     <button
+      v-if="cancellable !== false"
       type="button"
       data-testid="cell-launch-cancel"
       class="absolute right-1.5 top-1.5 inline-flex h-[26px] w-7 cursor-pointer items-center justify-center rounded-md border-none bg-transparent text-[16px] leading-none text-secondary hover:bg-[var(--err-hover-bg)] hover:text-err-text"

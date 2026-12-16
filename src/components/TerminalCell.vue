@@ -42,6 +42,8 @@ import {
 } from "../composables/useDevcontainerOffer";
 import { clipboardAvailable } from "./codeBlockCopy";
 import CellLaunchForm from "./CellLaunchForm.vue";
+import CellLaunchHost from "./CellLaunchHost.vue";
+import type { RemoteResume, RemoteStart } from "./remoteLaunch";
 import GitBranchChip from "./GitBranchChip.vue";
 import WorkItemChip from "./WorkItemChip.vue";
 import WorktreeEnvChip from "./WorktreeEnvChip.vue";
@@ -225,6 +227,9 @@ const emit = defineEmits<
     (e: "run" | "runSpare", value: RunCommand): void;
     // The user picked a configured launcher (shell/codex/…) to run in this empty cell.
     (e: "launch", value: LaunchPick): void;
+    // Fork-only: the form's host picker chose a remote host; the grid places that cell in this one's place.
+    (e: "start-remote", value: RemoteStart): void;
+    (e: "resume-remote", value: RemoteResume): void;
     // The agent chosen for this fresh launch, so the grid persists it.
     (e: "agent", value: AgentReport): void;
     // Set this cell aside, or bring it back. The grid owns the flag; this only asks.
@@ -2831,32 +2836,33 @@ onUnmounted(() => document.removeEventListener("keydown", onDiffKey));
           </div>
         </div>
       </template>
-      <CellLaunchForm
-        v-else
-        :dir="dirInput"
-        :agent="pickedAgent"
-        :choice="launchChoice"
-        :default-cwd="defaultCwd"
-        :presets="presets"
-        :config-unavailable="configUnavailable === true"
-        :launchers="launchers"
-        :custom-agents="customAgents ?? []"
-        :accounts="accounts ?? []"
-        :account="accountId"
-        :open-session-ids="openSessionIds"
-        :open-cwds="openCwds"
-        @update:dir="onLaunchDir"
-        @update:agent="choosePickedAgent"
-        @update:choice="(value) => (launchChoice = value)"
-        @update:account="(value) => (accountId = value)"
-        @start="startPickedAgent"
-        @resume="resumeSession"
-        @run="(cmd) => emit('run', cmd)"
-        @launch="(pick) => emit('launch', pick)"
-        @remove-preset="(path) => emit('remove-preset', path)"
-        @retry-config="emit('retry-config')"
-        @close="emit('close')"
-      />
+      <CellLaunchHost v-else @start-remote="(value) => emit('start-remote', value)" @resume-remote="(value) => emit('resume-remote', value)">
+        <CellLaunchForm
+          :dir="dirInput"
+          :agent="pickedAgent"
+          :choice="launchChoice"
+          :default-cwd="defaultCwd"
+          :presets="presets"
+          :config-unavailable="configUnavailable === true"
+          :launchers="launchers"
+          :custom-agents="customAgents ?? []"
+          :accounts="accounts ?? []"
+          :account="accountId"
+          :open-session-ids="openSessionIds"
+          :open-cwds="openCwds"
+          @update:dir="onLaunchDir"
+          @update:agent="choosePickedAgent"
+          @update:choice="(value) => (launchChoice = value)"
+          @update:account="(value) => (accountId = value)"
+          @start="startPickedAgent"
+          @resume="resumeSession"
+          @run="(cmd) => emit('run', cmd)"
+          @launch="(pick) => emit('launch', pick)"
+          @remove-preset="(path) => emit('remove-preset', path)"
+          @retry-config="emit('retry-config')"
+          @close="emit('close')"
+        />
+      </CellLaunchHost>
     </div>
   </div>
 </template>
