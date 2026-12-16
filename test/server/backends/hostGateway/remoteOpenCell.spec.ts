@@ -29,7 +29,7 @@ describe("openCellOnRemote", () => {
       seen.push({ url, init });
       return { json: async () => ({ message: "ok", jsonData: { chatId: ID, agent: "shell", cwd: "/" } }) };
     };
-    const got = await openCellOnRemote(WSL, { kind: "shell", dir: "/", prompt: null, host: "wsl" }, fetchImpl);
+    const got = await openCellOnRemote(WSL, { kind: "shell", dir: "/", prompt: null, host: "wsl", account: null }, fetchImpl);
     expect(got.ok).toBe(true);
     expect(seen[0]?.url).toBe("http://127.0.0.1:34567/api/plugin/openCell");
     expect(JSON.parse(String(seen[0]?.init.body))).toEqual({ agent: "shell", dir: "/" });
@@ -37,7 +37,7 @@ describe("openCellOnRemote", () => {
   });
 
   it("says the host could not be reached", async () => {
-    const got = await openCellOnRemote(WSL, { kind: "shell", dir: null, prompt: null, host: "wsl" }, async () => {
+    const got = await openCellOnRemote(WSL, { kind: "shell", dir: null, prompt: null, host: "wsl", account: null }, async () => {
       throw new Error("ECONNREFUSED");
     });
     expect(got).toEqual({ ok: false, message: "openCell: could not reach WSL (ECONNREFUSED)." });

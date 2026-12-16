@@ -16,8 +16,8 @@ export type RemoteOpenCellResult = { ok: true; message: string; chatId: string; 
 type FetchLike = (url: string, init: RequestInit) => Promise<{ json: () => Promise<unknown> }>;
 
 export async function openCellOnRemote(host: RemoteHost, request: OpenCellRequest, fetchImpl: FetchLike = fetch): Promise<RemoteOpenCellResult> {
-  const { kind, dir, prompt } = request;
-  const body = { agent: kind, ...(dir === null ? {} : { dir }), ...(prompt === null ? {} : { prompt }) };
+  const { kind, dir, prompt, account } = request;
+  const body = { agent: kind, ...(dir === null ? {} : { dir }), ...(prompt === null ? {} : { prompt }), ...(account === null ? {} : { account }) };
   let answer: unknown;
   try {
     const res = await fetchImpl(`${host.origin}/api/plugin/openCell`, {

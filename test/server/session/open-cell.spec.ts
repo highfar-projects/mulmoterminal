@@ -19,8 +19,8 @@ import { OPEN_CELL } from "../../../server/infra/tools/open-cell-tool.js";
 
 describe("parseOpenCell", () => {
   it("defaults to an idle claude cell in the caller's directory", () => {
-    expect(parseOpenCell({})).toEqual({ ok: true, request: { kind: "claude", dir: null, prompt: null, host: null } });
-    expect(parseOpenCell(null)).toEqual({ ok: true, request: { kind: "claude", dir: null, prompt: null, host: null } });
+    expect(parseOpenCell({})).toEqual({ ok: true, request: { kind: "claude", dir: null, prompt: null, host: null, account: null } });
+    expect(parseOpenCell(null)).toEqual({ ok: true, request: { kind: "claude", dir: null, prompt: null, host: null, account: null } });
   });
 
   it("accepts every agent and shell", () => {
@@ -38,10 +38,10 @@ describe("parseOpenCell", () => {
   it("trims dir and prompt, and reads blank ones as absent", () => {
     expect(parseOpenCell({ dir: "  ~/repo ", prompt: "  fix it " })).toEqual({
       ok: true,
-      request: { kind: "claude", dir: "~/repo", prompt: "fix it", host: null },
+      request: { kind: "claude", dir: "~/repo", prompt: "fix it", host: null, account: null },
     });
-    expect(parseOpenCell({ dir: "   ", prompt: "" })).toEqual({ ok: true, request: { kind: "claude", dir: null, prompt: null, host: null } });
-    expect(parseOpenCell({ dir: 3, prompt: false })).toEqual({ ok: true, request: { kind: "claude", dir: null, prompt: null, host: null } });
+    expect(parseOpenCell({ dir: "   ", prompt: "" })).toEqual({ ok: true, request: { kind: "claude", dir: null, prompt: null, host: null, account: null } });
+    expect(parseOpenCell({ dir: 3, prompt: false })).toEqual({ ok: true, request: { kind: "claude", dir: null, prompt: null, host: null, account: null } });
   });
 
   it("refuses a prompt for a shell and an over-long prompt", () => {
@@ -100,7 +100,7 @@ describe("the openCell tool definition", () => {
 });
 
 describe("routeCellRequest", () => {
-  const ask = (dir: string | null, host: string | null = null): OpenCellRequest => ({ kind: "shell", dir, prompt: null, host });
+  const ask = (dir: string | null, host: string | null = null): OpenCellRequest => ({ kind: "shell", dir, prompt: null, host, account: null });
   const wsl = ["wsl"];
 
   it("keeps a named host that is configured, and refuses one that is not", () => {

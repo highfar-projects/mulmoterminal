@@ -23,11 +23,24 @@ vi.mock("node:fs", async (importOriginal) => {
   return { ...actual, promises, default: { ...actual, promises } };
 });
 vi.mock("../../../server/infra/process/gui-mcp-registration.js", () => ({ registeredGuiMcpGroups: vi.fn(async () => ["render"]) }));
+// Rotation as a user with two subscriptions has it; the rest of the config module is the real one.
+vi.mock("../../../server/config/config-routes.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../server/config/config-routes.js")>()),
+  getTokenRotation: () => ({
+    enabled: true,
+    includeDefaultLogin: true,
+    tokens: [
+      { id: "work", label: "Work", file: "~/work.token" },
+      { id: "home", label: "Home", file: "~/home.token" },
+    ],
+  }),
+}));
 vi.mock("../../../server/agents/cursor/cursor-mcp.js", () => ({ syncCursorDirectoryMcp: vi.fn(async () => undefined) }));
 
 const { mountPluginRoutes } = await import("../../../server/routes/plugin-routes.js");
 const { unplacedSessionRows } = await import("../../../server/session/registry.js");
 const { remoteUnplacedRows } = await import("../../../server/session/remote-unplaced.js");
+const { takeSwitchedToken } = await import("../../../server/session/credentials/token-switch-pins.js");
 
 interface Call {
   kind: string;
@@ -154,7 +167,7 @@ describe("openCell on WSL", () => {
   it("hands a host:wsl request to the WSL server and keeps a row for the grid to adopt as a WSL cell", async () => {
     const reply = await open({ agent: "codex", host: "wsl", dir: "~/repo", prompt: "go" });
     expect(calls).toEqual([]);
-    expect(remoteCalls).toEqual([{ host: "wsl", request: { kind: "codex", dir: "~/repo", prompt: "go", host: "wsl" } }]);
+    expect(remoteCalls).toEqual([{ host: "wsl", request: { kind: "codex", dir: "~/repo", prompt: "go", host: "wsl", account: null } }]);
     expect(reply.jsonData).toEqual({ chatId: REMOTE_ID, agent: "codex", cwd: "/home/me/repo", host: "wsl" });
     expect(remoteUnplacedRows()).toContainEqual({ id: REMOTE_ID, host: "wsl", agent: "codex", cwd: "/home/me/repo" });
     expect(published.map((p) => p.channel)).toEqual(["remote-unplaced"]);
@@ -169,5 +182,25 @@ describe("openCell on WSL", () => {
     expect((await open({ host: "mac" })).message).toContain("no remote host named mac");
     expect(remoteCalls).toEqual([]);
     expect(calls).toEqual([]);
+  });
+});
+
+describe("openCell with an account", () => {
+  it("starts a claude cell on the named subscription, as a pick the spawn takes", async () => {
+    const reply = await open({ agent: "claude", dir, account: "Home" });
+    expect(calls.map((c) => c.kind)).toEqual(["claude"]);
+    expect(reply.message).toContain("It starts on Home.");
+    expect(takeSwitchedToken(reply.jsonData?.chatId ?? "")).toBe("home");
+  });
+
+  it("refuses an unknown account, and an account for another agent, before spawning", async () => {
+    expect((await open({ agent: "claude", dir, account: "nobody" })).message).toContain("no account named nobody");
+    expect((await open({ agent: "codex", dir, account: "home" })).message).toContain("claude cell only");
+    expect(calls).toEqual([]);
+  });
+
+  it("hands the account to the remote host, which reads it against its own rotation", async () => {
+    await open({ agent: "claude", host: "wsl", account: "work" });
+    expect(remoteCalls[0]?.request).toMatchObject({ host: "wsl", account: "work" });
   });
 });

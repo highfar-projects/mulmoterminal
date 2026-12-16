@@ -27,6 +27,8 @@ export interface OpenCellRequest {
   prompt: string | null;
   /** The remote host (`remoteHosts` in config.json) the cell runs on, or null for this machine. */
   host: string | null;
+  /** The Claude subscription to start on, as the caller named it (open-cell-account.ts), or null for rotation's choice. */
+  account: string | null;
 }
 
 const optionalString = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
@@ -82,7 +84,10 @@ export function parseOpenCell(body: unknown): { ok: true; request: OpenCellReque
     return { ok: false, message: `openCell: \`prompt\` is longer than ${OPEN_CELL_PROMPT_MAX} characters.` };
   const host = optionalString(record.host);
   if (host !== null && !isRemoteHostId(host)) return { ok: false, message: "openCell: `host` must be a remote host id from remoteHosts." };
-  return { ok: true, request: { kind: agent, dir: optionalString(record.dir), prompt, host } };
+  const account = optionalString(record.account);
+  if (account !== null && agent !== "claude")
+    return { ok: false, message: "openCell: `account` is for a claude cell only: token rotation chooses claude subscriptions." };
+  return { ok: true, request: { kind: agent, dir: optionalString(record.dir), prompt, host, account } };
 }
 
 /** The absolute directory `dir` names: `~` is the home directory, a relative path is taken from
