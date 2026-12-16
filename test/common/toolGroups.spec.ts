@@ -137,6 +137,7 @@ describe("tool groups", () => {
       "drawVector",
       "animateVector",
       "editVideo",
+      "openCell",
     ]);
     expect(AUTO_ALLOWED_TOOLS).not.toContain("presentDocument");
   });

@@ -1,6 +1,6 @@
 // openCell: an agent adds a terminal cell to the user's grid — an agent or a plain shell, in a
-// directory it names (routes/plugin-routes.ts). Host tool, in no tool group, beside
-// spawnBackgroundChat, which it differs from in two ways: the directory is the caller's choice rather
+// directory it names (routes/plugin-routes.ts). Host tool in the render group, so a project cell
+// reaches it too (common/toolGroups.ts says why). It differs from spawnBackgroundChat in two ways: the directory is the caller's choice rather
 // than always the caller's project, and a first prompt is optional, so the cell can simply be OPENED
 // for the user. This fork's own; MulmoClaude has no counterpart.
 import type { ToolDefinition } from "gui-chat-protocol";
