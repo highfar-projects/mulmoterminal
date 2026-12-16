@@ -25,6 +25,9 @@ import { SESSION_HEADER, sessionIdFromHeader } from "../backends/files/presentPa
 import { cwdForSession, cwdForSessionHydrated } from "../session/session-cwd.js";
 import { openCellMessage, parseOpenCell, resolveCellDir, routeCellRequest, type OpenCellKind, type OpenCellRequest } from "../session/open-cell.js";
 import { markRemoteUnplaced } from "../session/remote-unplaced.js";
+import { resolveCellAccount } from "../session/open-cell-account.js";
+import { clearSwitchedToken, pinSwitchedToken } from "../session/credentials/token-switch-pins.js";
+import { getTokenRotation } from "../config/config-routes.js";
 import { REMOTE_UNPLACED_CHANNEL } from "../../common/remoteUnplaced.js";
 import { openCellOnRemote } from "../backends/hostGateway/remoteOpenCell.js";
 import { loadRemoteHosts } from "../backends/hostGateway/remoteHostsRoutes.js";
@@ -503,10 +506,15 @@ type OpenCellReply = { message: string; jsonData?: { chatId: string; agent: Open
  *  every open tab, with no browser having asked. */
 async function openLocalCell(deps: PluginRouteDeps, request: OpenCellRequest, caller: string | null): Promise<OpenCellReply> {
   const { kind, dir, prompt } = request;
+  const account = resolveCellAccount(request.account, getTokenRotation());
+  if (!account.ok) return { message: account.message };
   const resolved = await resolveCellDir(dir, await cwdForSessionHydrated(caller));
   if (!resolved.ok) return { message: resolved.message };
   const { cwd } = resolved;
   const sessionId = randomUUID();
+  // The spawn reads it as a pick from the cell's account mark (#2950): it starts there, and rotation
+  // still moves it at the end of a turn once that subscription nears its limit.
+  if (account.tokenId !== null) pinSwitchedToken(sessionId, account.tokenId);
   try {
     // Everything awaited comes BEFORE the mark: between the mark and the spawn, a grid sweeping on
     // some other session's announcement would adopt this id with no process behind it yet.
@@ -521,10 +529,12 @@ async function openLocalCell(deps: PluginRouteDeps, request: OpenCellRequest, ca
   } catch (err) {
     // A mark for a session that never started would be adopted as a dead cell.
     markSessionPlaced(sessionId);
+    clearSwitchedToken(sessionId);
     console.error(`[openCell] failed for ${sessionId}: ${messageOf(err)}`);
     return { message: `openCell: failed to start the cell: ${messageOf(err)}` };
   }
-  return { message: openCellMessage(kind, cwd, sessionId, prompt !== null), jsonData: { chatId: sessionId, agent: kind, cwd } };
+  const message = openCellMessage(kind, cwd, sessionId, prompt !== null) + (account.label === null ? "" : ` It starts on ${account.label}.`);
+  return { message, jsonData: { chatId: sessionId, agent: kind, cwd } };
 }
 
 /** openCell on a remote host (WSL beside Windows): spawned there by its own openCell, then kept here
