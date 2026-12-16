@@ -21,5 +21,6 @@ export type SpawnMusePty = ReturnType<typeof createMuseSpawner>["spawnMusePty"];
 export type SpawnCopilotPty = ReturnType<typeof createCopilotSpawner>["spawnCopilotPty"];
 export type SpawnCursorPty = ReturnType<typeof createCursorSpawner>["spawnCursorPty"];
 export type SpawnCommandPty = ReturnType<typeof createShellSpawners>["spawnCommandPty"];
+export type SpawnShellCellPty = ReturnType<typeof createShellSpawners>["spawnShellCellPty"];
 export type SpawnLauncherPty = ReturnType<typeof createShellSpawners>["spawnLauncherPty"];
 export type ResolveLauncher = ReturnType<typeof createShellSpawners>["resolveLauncher"];

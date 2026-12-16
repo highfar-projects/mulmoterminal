@@ -10,7 +10,7 @@ import type { Express } from "express";
 import { CLAUDE_CWD, PORT } from "../config/env.js";
 import { messageOf } from "../errors.js";
 import { isRecord } from "../../common/isRecord.js";
-import { backgroundMarkers, markFailedWorker, markUnplacedSession, rememberSessionCollection } from "../session/registry.js";
+import { backgroundMarkers, markFailedWorker, markSessionPlaced, markUnplacedSession, rememberSessionCollection } from "../session/registry.js";
 import { runWithHiddenMarker } from "../session/transcript/hiddenMarker.js";
 import { registerClaudeCompletionHook } from "../session/activity/completion-hooks.js";
 import { agentCarriesFullGuiMcp } from "../../common/guiMcpAgents.js";
@@ -22,7 +22,8 @@ import { resolveSpawnCollection } from "../session/spawn/spawn-collection.js";
 import { TOOL_GROUPS, type ToolGroup } from "../../common/toolGroups.js";
 import { codexifySkillSeed } from "../agents/codex/codex-skills.js";
 import { SESSION_HEADER, sessionIdFromHeader } from "../backends/files/presentPathRoot.js";
-import { cwdForSession } from "../session/session-cwd.js";
+import { cwdForSession, cwdForSessionHydrated } from "../session/session-cwd.js";
+import { openCellMessage, parseOpenCell, resolveCellDir } from "../session/open-cell.js";
 import { projectScopeForCwd, rootForProjectId } from "../infra/fs/project-root.js";
 import { manageCollectionHandlerFor } from "../infra/tools/collection-tool.js";
 import { runRenderShapeScript } from "../infra/tools/shapescript-render-tool.js";
@@ -42,6 +43,7 @@ import type {
   SpawnMusePty,
   SpawnCopilotPty,
   SpawnCursorPty,
+  SpawnShellCellPty,
 } from "../session/spawn/spawners.js";
 
 export interface PluginRouteDeps {
@@ -52,6 +54,7 @@ export interface PluginRouteDeps {
   spawnMusePty: SpawnMusePty;
   spawnCopilotPty: SpawnCopilotPty;
   spawnCursorPty: SpawnCursorPty;
+  spawnShellCellPty: SpawnShellCellPty;
   /** Put a hidden spawn on the scheduled-session retention (#541). Nobody watches a
    *  background worker and the chat list keeps it behind a filter, so the hook-driven reap
    *  is the only thing that would ever end it — and a worker blocked on a permission prompt
@@ -108,6 +111,24 @@ function spawnSeededSession(
   // The page that asked keeps the text, in the chat's message box: nothing is typed here.
   else if (mode === "claude-chat-draft") deps.spawnClaudePty(sessionId, null, null, { cwd, guiGroups: limit });
   else deps.spawnClaudePty(sessionId, null, null, { initialPrompt: message, cwd, guiGroups: limit });
+}
+
+/** An agent cell openCell starts: idle when there is no prompt, otherwise running it as the first
+ *  turn — the same per-agent calls spawnSeededSession makes for a run, with the GUI MCP the same way
+ *  (full per spawn for claude, codex and copilot; the directory's groups for the rest). */
+function spawnOpenedAgent(
+  deps: PluginRouteDeps,
+  agent: TerminalAgent,
+  { sessionId, cwd, mcpGroups, prompt }: { sessionId: string; cwd: string; mcpGroups: readonly ToolGroup[]; prompt: string | null },
+): void {
+  const initialPrompt = prompt === null ? null : codexifySkillSeed(prompt);
+  if (agent === "codex") deps.spawnCodexPty(sessionId, null, null, cwd, true, { initialPrompt });
+  else if (agent === "antigravity") deps.spawnAntigravityPty(sessionId, null, null, cwd, { mcpGroups, initialPrompt });
+  else if (agent === "grok") deps.spawnGrokPty(sessionId, null, null, cwd, { mcpGroups, initialPrompt });
+  else if (agent === "muse") deps.spawnMusePty(sessionId, null, null, cwd, { mcpGroups, initialPrompt });
+  else if (agent === "copilot") deps.spawnCopilotPty(sessionId, null, null, cwd, true, { mcpGroups, initialPrompt });
+  else if (agent === "cursor") deps.spawnCursorPty(sessionId, null, null, cwd, { mcpGroups, initialPrompt });
+  else deps.spawnClaudePty(sessionId, null, null, { cwd, ...(prompt === null ? {} : { initialPrompt: prompt }) });
 }
 
 /** Where a seeded chat runs: the project it was started from, or the workspace when it named
@@ -243,6 +264,8 @@ export function mountPluginRoutes(app: Express, deps: PluginRouteDeps): void {
     // a host that does not know the field types the draft as before, and both would be two copies.
     return res.json({ message: backgroundChatMessage(agent, draft, sessionId, draftInChat), jsonData: { chatId: sessionId, agent, draftInChat } });
   });
+
+  mountOpenCellRoute(app, deps);
 
   // Host tool: manageAccounting. The accounting package exposes no gui-chat-protocol
   // `.` core (just the Vue View + the /api/accounting router), so — like MulmoClaude's
@@ -456,5 +479,39 @@ function mountUseSharedAppRoute(app: Express): void {
       console.error(`[useSharedApp] dispatch failed: ${messageOf(err)}`);
       return res.json({ message: `useSharedApp failed: ${messageOf(err)}` });
     }
+  });
+}
+
+function mountOpenCellRoute(app: Express, deps: PluginRouteDeps): void {
+  // Host tool: openCell (open-cell-tool.ts). The cell is VISIBLE by definition, so the session is
+  // marked unplaced before the spawn announces it: the grid's sweep on that announcement is what
+  // gives it a cell, in every open tab, with no browser having asked.
+  app.post("/api/plugin/openCell", async (req, res) => {
+    const parsed = parseOpenCell(req.body);
+    if (!parsed.ok) return res.json({ message: parsed.message });
+    const { kind, dir, prompt } = parsed.request;
+    const caller = sessionIdFromHeader(req.get(SESSION_HEADER));
+    const resolved = await resolveCellDir(dir, await cwdForSessionHydrated(caller));
+    if (!resolved.ok) return res.json({ message: resolved.message });
+    const { cwd } = resolved;
+    const sessionId = randomUUID();
+    try {
+      // Everything awaited comes BEFORE the mark: between the mark and the spawn, a grid sweeping on
+      // some other session's announcement would adopt this id with no process behind it yet.
+      const mcpGroups = kind === "shell" ? [] : await groupsForSpawn(kind, cwd);
+      if (kind === "cursor") await syncCursorDirectoryMcp(cwd, mcpGroups);
+      markUnplacedSession(sessionId, kind);
+      if (kind === "shell") deps.spawnShellCellPty(sessionId, cwd);
+      else {
+        spawnOpenedAgent(deps, kind, { sessionId, cwd, mcpGroups, prompt });
+        if (caller) spawnedSessions.recordSpawn(sessionId, caller);
+      }
+    } catch (err) {
+      // A mark for a session that never started would be adopted as a dead cell.
+      markSessionPlaced(sessionId);
+      console.error(`[openCell] failed for ${sessionId}: ${messageOf(err)}`);
+      return res.json({ message: `openCell: failed to start the cell: ${messageOf(err)}` });
+    }
+    return res.json({ message: openCellMessage(kind, cwd, sessionId, prompt !== null), jsonData: { chatId: sessionId, agent: kind, cwd } });
   });
 }

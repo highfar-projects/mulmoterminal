@@ -73,6 +73,7 @@ mountPluginRoutes(app, {
   spawnMusePty: record("muse", lastOption) as never,
   spawnCopilotPty: record("copilot", lastOption) as never,
   spawnCursorPty: record("cursor", lastOption) as never,
+  spawnShellCellPty: (() => ({})) as never,
   registerBackgroundSession: () => {},
 });
 const call = routeCall(app);
