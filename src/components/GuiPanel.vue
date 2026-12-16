@@ -282,6 +282,7 @@ const TOOL_HINTS = new Map<string, string>([
   ["presentBrep", "a solid part for manufacturing, built from a replicad script and checked — with STEP, STL and drawings to download"],
   ["showInPane", "a file opened in the Files pane beside your terminal, in the view and at the line asked for"],
   ["requestCheck", "a checklist for you to mark OK or NG, sent back to the agent when you finish"],
+  ["openCell", "a new terminal cell in your grid, running an agent or a shell in the folder asked for"],
   [
     "importData",
     "public statistics (e-Stat), a company's annual report (EDINET) or public record (gBizINFO), a corporation's registered facts (corporate numbers), a Bank of Japan or FRED time series, or a US-listed company's annual figures (SEC EDGAR) found and saved as a CSV, ready for a spreadsheet",
