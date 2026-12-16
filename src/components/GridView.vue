@@ -27,7 +27,7 @@ import {
   shellCell,
   isOccupied,
   sessionCell,
-  unplacedCell,
+  unplacedRowCell,
   launchInCell,
   setSortMode,
   setArrangement,
@@ -90,6 +90,7 @@ import { isDrawnResult } from "../utils/drawnResult";
 import { fetchWithTimeout, SLOW_COMMAND_TIMEOUT_MS } from "../utils/fetchWithTimeout";
 import { isFilesPaneAction } from "./filesPaneActions";
 import { actionAllowedOn, drawChannelOf, isRemoteHost, sessionDetailPath } from "./remoteCell";
+import { REMOTE_UNPLACED_CHANNEL } from "../../common/remoteUnplaced";
 
 // The multi-terminal grid view, shown at /terminals. Leaving the grid is just a
 // route push from the shared toolbar (Chat / Collections / a favorite), so there's
@@ -703,12 +704,13 @@ async function adoptUnplacedSessions(): Promise<void> {
     const body: unknown = await res.json();
     const rows = isRecord(body) && Array.isArray(body.sessions) ? body.sessions : [];
     for (const row of rows) {
-      if (!isRecord(row) || typeof row.id !== "string" || !row.id) continue;
+      const cell = unplacedRowCell(row, defaultCwd.value);
+      if (cell === null) continue;
       // Already here: the server clears the mark when a cell attaches, but this tab may still be
       // holding a cell whose attach has not landed yet — and adopting twice would give one session
       // two cells fighting over the same socket.
-      if (state.value.cells.some((cell) => cell.session === row.id)) continue;
-      const placed = insertCellAfter(state.value, NO_ORIGIN_UID, unplacedCell(row.id, typeof row.cwd === "string" ? row.cwd : defaultCwd.value, row.agent));
+      if (state.value.cells.some((c) => c.session === cell.session)) continue;
+      const placed = insertCellAfter(state.value, NO_ORIGIN_UID, cell);
       // A full grid drops the cell and hands the state straight back. Nothing to fall back to
       // here — this session has been waiting, and it can keep waiting: the mark is only cleared
       // by an attach, so the next load with room adopts it.
@@ -752,6 +754,11 @@ watch(
 // extra — the watcher adopts it on the way back.
 const isSessionCreated = (data: unknown): boolean => isRecord(data) && data.event === "created";
 const { subscribe: subscribeSessions, onReconnect } = usePubSub();
+// Fork-only: openCell started a session on a remote host (WSL). Its own `created` goes out on that host's
+// server, so this server announces the row it now keeps for it.
+const unsubscribeRemoteUnplaced = subscribeSessions(REMOTE_UNPLACED_CHANNEL, () => {
+  if (onTerminalsRoute()) void adoptUnplacedSessions();
+});
 const unsubscribeSessions = subscribeSessions("sessions", (data) => {
   if (isSessionCreated(data) && onTerminalsRoute()) void adoptUnplacedSessions();
 });
@@ -762,6 +769,7 @@ const offReconnect = onReconnect(() => {
 });
 onBeforeUnmount(() => {
   unsubscribeSessions();
+  unsubscribeRemoteUnplaced();
   offReconnect();
 });
 

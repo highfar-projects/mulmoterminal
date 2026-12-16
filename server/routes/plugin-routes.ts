@@ -23,7 +23,13 @@ import { TOOL_GROUPS, type ToolGroup } from "../../common/toolGroups.js";
 import { codexifySkillSeed } from "../agents/codex/codex-skills.js";
 import { SESSION_HEADER, sessionIdFromHeader } from "../backends/files/presentPathRoot.js";
 import { cwdForSession, cwdForSessionHydrated } from "../session/session-cwd.js";
-import { openCellMessage, parseOpenCell, resolveCellDir } from "../session/open-cell.js";
+import { openCellMessage, parseOpenCell, resolveCellDir, routeCellRequest, type OpenCellKind, type OpenCellRequest } from "../session/open-cell.js";
+import { markRemoteUnplaced } from "../session/remote-unplaced.js";
+import { REMOTE_UNPLACED_CHANNEL } from "../../common/remoteUnplaced.js";
+import { openCellOnRemote } from "../backends/hostGateway/remoteOpenCell.js";
+import { loadRemoteHosts } from "../backends/hostGateway/remoteHostsRoutes.js";
+import type { RemoteHost } from "../backends/hostGateway/remoteHostsConfig.js";
+import { APP_CONFIG_FILE } from "../config/config-routes.js";
 import { projectScopeForCwd, rootForProjectId } from "../infra/fs/project-root.js";
 import { manageCollectionHandlerFor } from "../infra/tools/collection-tool.js";
 import { runRenderShapeScript } from "../infra/tools/shapescript-render-tool.js";
@@ -60,7 +66,15 @@ export interface PluginRouteDeps {
    *  is the only thing that would ever end it — and a worker blocked on a permission prompt
    *  never fires the hook that starts it. */
   registerBackgroundSession: (id: string) => void;
+  /** The configured remote hosts (openCell on WSL); config.json's, read per call, when absent. */
+  remoteHosts?: () => readonly RemoteHost[];
+  /** The remote host's own openCell; a spec hands in its own. */
+  openCellOnRemote?: typeof openCellOnRemote;
+  /** This server's pub/sub, to tell an open grid a remote cell is waiting. */
+  publish?: (channel: string, data: unknown) => void;
 }
+
+const configuredRemoteHosts = (): readonly RemoteHost[] => loadRemoteHosts(APP_CONFIG_FILE).hosts;
 
 // Which agent to start, and how the seed reaches it — one switch over SpawnMode, so an agent added
 // to TERMINAL_AGENTS reaches this as a mode with no case rather than as a silent claude spawn.
@@ -482,36 +496,61 @@ function mountUseSharedAppRoute(app: Express): void {
   });
 }
 
+type OpenCellReply = { message: string; jsonData?: { chatId: string; agent: OpenCellKind; cwd: string | null; host?: string } };
+
+/** openCell on this machine. The cell is VISIBLE by definition, so the session is marked unplaced
+ *  before the spawn announces it: the grid's sweep on that announcement is what gives it a cell, in
+ *  every open tab, with no browser having asked. */
+async function openLocalCell(deps: PluginRouteDeps, request: OpenCellRequest, caller: string | null): Promise<OpenCellReply> {
+  const { kind, dir, prompt } = request;
+  const resolved = await resolveCellDir(dir, await cwdForSessionHydrated(caller));
+  if (!resolved.ok) return { message: resolved.message };
+  const { cwd } = resolved;
+  const sessionId = randomUUID();
+  try {
+    // Everything awaited comes BEFORE the mark: between the mark and the spawn, a grid sweeping on
+    // some other session's announcement would adopt this id with no process behind it yet.
+    const mcpGroups = kind === "shell" ? [] : await groupsForSpawn(kind, cwd);
+    if (kind === "cursor") await syncCursorDirectoryMcp(cwd, mcpGroups);
+    markUnplacedSession(sessionId, kind);
+    if (kind === "shell") deps.spawnShellCellPty(sessionId, cwd);
+    else {
+      spawnOpenedAgent(deps, kind, { sessionId, cwd, mcpGroups, prompt });
+      if (caller) spawnedSessions.recordSpawn(sessionId, caller);
+    }
+  } catch (err) {
+    // A mark for a session that never started would be adopted as a dead cell.
+    markSessionPlaced(sessionId);
+    console.error(`[openCell] failed for ${sessionId}: ${messageOf(err)}`);
+    return { message: `openCell: failed to start the cell: ${messageOf(err)}` };
+  }
+  return { message: openCellMessage(kind, cwd, sessionId, prompt !== null), jsonData: { chatId: sessionId, agent: kind, cwd } };
+}
+
+/** openCell on a remote host (WSL beside Windows): spawned there by its own openCell, then kept here
+ *  as a remote row so this machine's grid adopts it as a remote cell (session/remote-unplaced.ts). */
+async function openRemoteCell(deps: PluginRouteDeps, host: RemoteHost, request: OpenCellRequest): Promise<OpenCellReply> {
+  const result = await (deps.openCellOnRemote ?? openCellOnRemote)(host, request);
+  if (!result.ok) return { message: result.message };
+  markRemoteUnplaced({ id: result.chatId, host: host.id, agent: request.kind, cwd: result.cwd });
+  deps.publish?.(REMOTE_UNPLACED_CHANNEL, { host: host.id, id: result.chatId });
+  return { message: result.message, jsonData: { chatId: result.chatId, agent: request.kind, cwd: result.cwd, host: host.id } };
+}
+
+// Host tool: openCell (open-cell-tool.ts), on this machine or on a remote host.
 function mountOpenCellRoute(app: Express, deps: PluginRouteDeps): void {
-  // Host tool: openCell (open-cell-tool.ts). The cell is VISIBLE by definition, so the session is
-  // marked unplaced before the spawn announces it: the grid's sweep on that announcement is what
-  // gives it a cell, in every open tab, with no browser having asked.
   app.post("/api/plugin/openCell", async (req, res) => {
     const parsed = parseOpenCell(req.body);
     if (!parsed.ok) return res.json({ message: parsed.message });
-    const { kind, dir, prompt } = parsed.request;
-    const caller = sessionIdFromHeader(req.get(SESSION_HEADER));
-    const resolved = await resolveCellDir(dir, await cwdForSessionHydrated(caller));
-    if (!resolved.ok) return res.json({ message: resolved.message });
-    const { cwd } = resolved;
-    const sessionId = randomUUID();
-    try {
-      // Everything awaited comes BEFORE the mark: between the mark and the spawn, a grid sweeping on
-      // some other session's announcement would adopt this id with no process behind it yet.
-      const mcpGroups = kind === "shell" ? [] : await groupsForSpawn(kind, cwd);
-      if (kind === "cursor") await syncCursorDirectoryMcp(cwd, mcpGroups);
-      markUnplacedSession(sessionId, kind);
-      if (kind === "shell") deps.spawnShellCellPty(sessionId, cwd);
-      else {
-        spawnOpenedAgent(deps, kind, { sessionId, cwd, mcpGroups, prompt });
-        if (caller) spawnedSessions.recordSpawn(sessionId, caller);
-      }
-    } catch (err) {
-      // A mark for a session that never started would be adopted as a dead cell.
-      markSessionPlaced(sessionId);
-      console.error(`[openCell] failed for ${sessionId}: ${messageOf(err)}`);
-      return res.json({ message: `openCell: failed to start the cell: ${messageOf(err)}` });
-    }
-    return res.json({ message: openCellMessage(kind, cwd, sessionId, prompt !== null), jsonData: { chatId: sessionId, agent: kind, cwd } });
+    const hosts = (deps.remoteHosts ?? configuredRemoteHosts)();
+    const routed = routeCellRequest(
+      parsed.request,
+      process.platform,
+      hosts.map((host) => host.id),
+    );
+    if (!routed.ok) return res.json({ message: routed.message });
+    const host = hosts.find((candidate) => candidate.id === routed.request.host);
+    if (host) return res.json(await openRemoteCell(deps, host, routed.request));
+    return res.json(await openLocalCell(deps, routed.request, sessionIdFromHeader(req.get(SESSION_HEADER))));
   });
 }

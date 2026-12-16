@@ -49,6 +49,7 @@ import {
   type SessionSummary,
 } from "../session/session-reads.js";
 import { formatHandoff, formatRelay, type HandoffShape } from "../session/transcript/handoff-text.js";
+import { remoteUnplacedRows } from "../session/remote-unplaced.js";
 import { DEFAULT_RELAY_LIMITS, isRelayMark } from "../session/transcript/relay-range.js";
 import { readRelay } from "../session/transcript/relay-read.js";
 import { isRelayDest, type RelayMarkKey } from "../session/transcript/relay-marks.js";
@@ -754,7 +755,8 @@ export function mountSessionRoutes(app: Express, deps: SessionRouteDeps): void {
       // still wins when there is one — it is the process actually running.
       return { id, agent: entry?.agent ?? agent, cwd: entry?.cwd ?? null };
     });
-    res.json({ sessions });
+    // Fork-only: openCell's sessions on a remote host (WSL), which the grid adopts as remote cells.
+    res.json({ sessions: [...sessions, ...remoteUnplacedRows()] });
   });
   // Which of these sessions still has something running. The collection pane asks after a dropped
   // pub/sub connection: the `closed` push that retires a chat's tab is not replayed when the socket

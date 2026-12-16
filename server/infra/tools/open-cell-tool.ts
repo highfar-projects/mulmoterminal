@@ -13,8 +13,9 @@ export const OPEN_CELL: ToolDefinition = {
     "Add a new terminal cell to the user's MulmoTerminal grid: an agent session (claude, codex, ...) or a plain shell, started in a directory you name. Without a prompt the agent simply waits for the user; with one it starts working on it at once. Returns at once with the new session's chatId. The cell appears in the grid of every open MulmoTerminal tab.",
   prompt:
     'Use `openCell` when the user asks for a new cell, terminal or session — "open a codex cell in ~/repo", "add a shell here". ' +
+    "For a cell in WSL (or another connected machine), pass `host` (e.g. `wsl`) with a path on that machine; do not open it here with a Windows path. " +
     "Leave `dir` out to use your own working directory. Pass `prompt` only when the user asked for the new session to start on something; it shares none of your context, so make it self-contained. " +
-    "An agent cell you open can be talked to with sendToSession and waitForSessionReply; a shell cell cannot.",
+    "An agent cell you open on this machine can be talked to with sendToSession and waitForSessionReply; a shell cell, or one on another machine, cannot.",
   parameters: {
     type: "object",
     properties: {
@@ -26,6 +27,11 @@ export const OPEN_CELL: ToolDefinition = {
         type: "string",
         enum: [...OPEN_CELL_KINDS],
         description: "What runs in the cell: an agent CLI, or `shell` for the OS default shell (default claude).",
+      },
+      host: {
+        type: "string",
+        description:
+          "Run the cell on another machine this MulmoTerminal is connected to, by its id in remoteHosts — `wsl` is WSL beside Windows. `dir` is then a path there (absolute or `~/...`; default its workspace). A `\\\\wsl$\\...` / `\\\\wsl.localhost\\...` path or, on Windows, a `/...` path picks `wsl` without it.",
       },
       prompt: {
         type: "string",
