@@ -90,6 +90,7 @@ import { mountChatSendRoute } from "./chat-send-route.js";
 import type { SendOptions } from "../backends/remoteHost/terminalInput.js";
 import type { ReviewSettings } from "../../common/reviewSettings.js";
 import type { SpawnIssueSession } from "../session/spawn/issue-session-spawn.js";
+import type { SpawnShellCellPty } from "../session/spawn/spawners.js";
 import { mountDirRoutes } from "../routes/dir-routes.js";
 import { mountPlayfulMediaRoutes } from "../routes/playful-media-routes.js";
 import { mountDirConfigWriteRoute } from "../routes/dir-config-write-route.js";
@@ -228,6 +229,8 @@ export interface AppRouteDeps extends SessionActivityDeps {
   spawnMusePty: ReturnType<typeof createMuseSpawner>["spawnMusePty"];
   spawnCopilotPty: ReturnType<typeof createCopilotSpawner>["spawnCopilotPty"];
   spawnCursorPty: ReturnType<typeof createCursorSpawner>["spawnCursorPty"];
+  /** A host-started Shell cell (openCell). */
+  spawnShellCellPty: SpawnShellCellPty;
   spawnIssueSession: SpawnIssueSession;
   translateViaHiddenChat: ReturnType<typeof createTranslationWorker>["translateViaHiddenChat"];
   freshenRosterTitle: ReturnType<typeof createTitleManager>["freshenRosterTitle"];
@@ -415,16 +418,7 @@ export function mountAppRoutes(app: Express, deps: AppRouteDeps): void {
   // The GUI-plugin tool routes this server answers itself: spawnBackgroundChat,
   // manageAccounting, manageCollection (routes/plugin-routes.ts). ALL of them must precede
   // mountAllRoutes' /api/plugin/:toolName catch-all below, which would otherwise take them.
-  mountPluginRoutes(app, {
-    spawnClaudePty: deps.spawnClaudePty,
-    spawnCodexPty: deps.spawnCodexPty,
-    spawnAntigravityPty: deps.spawnAntigravityPty,
-    spawnGrokPty: deps.spawnGrokPty,
-    spawnMusePty: deps.spawnMusePty,
-    spawnCopilotPty: deps.spawnCopilotPty,
-    spawnCursorPty: deps.spawnCursorPty,
-    registerBackgroundSession: deps.registerBackgroundSession,
-  });
+  mountPluginRoutes(app, deps);
 
   // sendToSession / waitForSessionReply / reviewSettings / requestReview / endReview (#3404, #3407, #3409):
   // host tools, before the catch-all.

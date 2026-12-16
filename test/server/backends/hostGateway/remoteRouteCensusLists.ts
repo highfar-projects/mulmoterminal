@@ -139,6 +139,7 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
     "GET /api/external/sessions/:param/asks/:param",
     "POST /api/external/sessions/:param/asks",
   ],
+  "Fork-only: an agent's openCell call opens a cell on this machine; its caller is never a browser.": ["POST /api/plugin/openCell"],
   "Fork-only: the usage history is what THIS machine's meters recorded of its own logins; /usage is not offered for a remote host.": [
     "GET /api/rate-limits/history",
   ],

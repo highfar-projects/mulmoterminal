@@ -19,6 +19,7 @@ import { REVIEW_SETTINGS } from "./review-settings-tool.js";
 import { END_REVIEW, REQUEST_REVIEW } from "./review-loop-tools.js";
 import { CLOSE_ISSUE_SESSION, START_ISSUE_SESSION } from "./issue-session-tool.js";
 import { IMPORT_DATA } from "./import-data-tool.js";
+import { OPEN_CELL } from "./open-cell-tool.js";
 import { TERMINAL_AGENTS } from "../../../common/sessionAgent.js";
 
 // Mirrors MulmoClaude's spawnBackgroundChat signature (message/role/hidden) so the
@@ -107,4 +108,5 @@ export const HOST_TOOL_DEFINITIONS: ToolDefinition[] = [
   START_ISSUE_SESSION,
   CLOSE_ISSUE_SESSION,
   IMPORT_DATA,
+  OPEN_CELL,
 ];

@@ -1,0 +1,37 @@
+// openCell: an agent adds a terminal cell to the user's grid — an agent or a plain shell, in a
+// directory it names (routes/plugin-routes.ts). Host tool, in no tool group, beside
+// spawnBackgroundChat, which it differs from in two ways: the directory is the caller's choice rather
+// than always the caller's project, and a first prompt is optional, so the cell can simply be OPENED
+// for the user. This fork's own; MulmoClaude has no counterpart.
+import type { ToolDefinition } from "gui-chat-protocol";
+import { OPEN_CELL_KINDS } from "../../session/open-cell.js";
+
+export const OPEN_CELL: ToolDefinition = {
+  type: "function",
+  name: "openCell",
+  description:
+    "Add a new terminal cell to the user's MulmoTerminal grid: an agent session (claude, codex, ...) or a plain shell, started in a directory you name. Without a prompt the agent simply waits for the user; with one it starts working on it at once. Returns at once with the new session's chatId. The cell appears in the grid of every open MulmoTerminal tab.",
+  prompt:
+    'Use `openCell` when the user asks for a new cell, terminal or session — "open a codex cell in ~/repo", "add a shell here". ' +
+    "Leave `dir` out to use your own working directory. Pass `prompt` only when the user asked for the new session to start on something; it shares none of your context, so make it self-contained. " +
+    "An agent cell you open can be talked to with sendToSession and waitForSessionReply; a shell cell cannot.",
+  parameters: {
+    type: "object",
+    properties: {
+      dir: {
+        type: "string",
+        description: "The directory the cell runs in: absolute, `~/...`, or relative to your working directory. Must exist. Default: your working directory.",
+      },
+      agent: {
+        type: "string",
+        enum: [...OPEN_CELL_KINDS],
+        description: "What runs in the cell: an agent CLI, or `shell` for the OS default shell (default claude).",
+      },
+      prompt: {
+        type: "string",
+        description: "Optional first message for the agent, run at once. Not allowed with `shell`.",
+      },
+    },
+    required: [],
+  },
+};

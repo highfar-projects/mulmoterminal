@@ -1,0 +1,66 @@
+// What an openCell request asks for (server/infra/tools/open-cell-tool.ts), and where it runs. Split
+// from the route so the policy — which kinds, which directory, when a prompt is refused — is tested
+// without spawning anything.
+//
+// The body is whatever a model produced, so every field is treated as absent unless it is exactly
+// what is accepted. Unlike spawnBackgroundChat, an agent this host does not run is REFUSED rather
+// than read as claude: this tool exists to open the cell the user named, and a claude cell in place
+// of the one they asked for is the wrong cell, not a close guess.
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { isRecord } from "../../common/isRecord.js";
+import { isTerminalAgent, TERMINAL_AGENTS, type TerminalAgent } from "../../common/sessionAgent.js";
+
+export const OPEN_CELL_KINDS = [...TERMINAL_AGENTS, "shell"] as const;
+export type OpenCellKind = TerminalAgent | "shell";
+
+/** A prompt longer than this is refused: it is typed into a fresh agent as its first turn. */
+export const OPEN_CELL_PROMPT_MAX = 20_000;
+
+export interface OpenCellRequest {
+  kind: OpenCellKind;
+  /** As the caller wrote it, or null for the caller's own directory. */
+  dir: string | null;
+  /** The agent's first turn, or null to open it idle. Always null for a shell. */
+  prompt: string | null;
+}
+
+const optionalString = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
+
+export function parseOpenCell(body: unknown): { ok: true; request: OpenCellRequest } | { ok: false; message: string } {
+  const record: Record<string, unknown> = isRecord(body) ? body : {};
+  const agent = optionalString(record.agent) ?? "claude";
+  if (agent !== "shell" && !isTerminalAgent(agent)) return { ok: false, message: `openCell: \`agent\` must be one of ${OPEN_CELL_KINDS.join(", ")}.` };
+  const prompt = optionalString(record.prompt);
+  if (prompt !== null && agent === "shell") return { ok: false, message: "openCell: a shell cell takes no `prompt`; open it without one." };
+  if (prompt !== null && prompt.length > OPEN_CELL_PROMPT_MAX)
+    return { ok: false, message: `openCell: \`prompt\` is longer than ${OPEN_CELL_PROMPT_MAX} characters.` };
+  return { ok: true, request: { kind: agent, dir: optionalString(record.dir), prompt } };
+}
+
+/** The absolute directory `dir` names: `~` is the home directory, a relative path is taken from
+ *  `base` (the caller's own directory), and no `dir` is `base` itself. */
+export function cellDirPath(dir: string | null, base: string, home: string = os.homedir()): string {
+  if (dir === null) return path.resolve(base);
+  if (dir === "~") return home;
+  if (dir.startsWith("~/") || dir.startsWith("~\\")) return path.resolve(home, dir.slice(2));
+  return path.resolve(base, dir);
+}
+
+/** The directory the cell runs in, or why there is none. An existing directory only: a cell in a
+ *  path that is not there would start, fail at its first command, and read as a broken cell. */
+export async function resolveCellDir(dir: string | null, base: string, home?: string): Promise<{ ok: true; cwd: string } | { ok: false; message: string }> {
+  const cwd = cellDirPath(dir, base, home);
+  const stat = await fs.stat(cwd).catch(() => null);
+  if (stat === null) return { ok: false, message: `openCell: ${cwd} does not exist.` };
+  if (!stat.isDirectory()) return { ok: false, message: `openCell: ${cwd} is not a directory.` };
+  return { ok: true, cwd };
+}
+
+/** What the calling agent is told it did. */
+export function openCellMessage(kind: OpenCellKind, cwd: string, sessionId: string, prompted = false): string {
+  if (kind === "shell") return `Opened a shell cell in ${cwd} (chatId ${sessionId}).`;
+  const what = prompted ? "working on the prompt" : "waiting for the user";
+  return `Opened a ${kind} cell in ${cwd} (chatId ${sessionId}), ${what}. You can talk to it with sendToSession.`;
+}

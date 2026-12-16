@@ -5,7 +5,7 @@
 import type { IPty } from "node-pty";
 import type { WebSocket } from "ws";
 import { getLaunchers } from "../../config/config-routes.js";
-import { launcherAt, launchInvocation, launchTargetLabel, shellInvocation, type LaunchTarget } from "./shell-command.js";
+import { defaultShellTarget, launcherAt, launchInvocation, launchTargetLabel, shellInvocation, type LaunchTarget } from "./shell-command.js";
 import { registerPty } from "../pty/pty-register.js";
 import { ptySpawn, spawnPty } from "../pty/pty-spawn.js";
 import { ptyExitLine, ptyStartLine } from "../pty/pty-exit-log.js";
@@ -84,5 +84,23 @@ export function createShellSpawners(deps: SpawnDeps) {
     return entry;
   }
 
-  return { spawnCommandPty, spawnLauncherPty, spawnBotJobPty, resolveLauncher };
+  // A Shell cell an agent opened with openCell: the Agent Picker's Shell cell (the OS default shell,
+  // as the launcher endpoint starts one with no launcher index), but started by the HOST with no
+  // browser asking — so, like a bot job, no socket, and the grid is told a session was created so it
+  // adopts it (the caller marks it unplaced as "shell"). Once adopted the cell reattaches through the
+  // launcher endpoint like any Shell cell, which is why the target is the one that endpoint uses.
+  function spawnShellCellPty(sessionId: string, cwd: string): PtyEntry {
+    const target = defaultShellTarget(process.platform, process.env);
+    const { shell, args } = launchInvocation(target, process.platform, process.env.SHELL);
+    const { term, tmux, reattached } = ptySpawn(sessionId, shell, args, cwd, true);
+    const spawnedAtMs = Date.now();
+    console.log(ptyStartLine({ agent: "launcher", pid: term.pid, cwd, tmux, reattached, sessionId, note: launchTargetLabel(target) }));
+    const entry: PtyEntry = { term, ws: null, buffer: "", cwd, tmux, reattached, active: false, agent: "shell" };
+    registerPty(sessionId, entry);
+    wireAgentPtyRelay(entry, sessionId, spawnedAtMs, deps, { loggedAs: "launcher" });
+    deps.publishSessionCreated(sessionId);
+    return entry;
+  }
+
+  return { spawnCommandPty, spawnLauncherPty, spawnBotJobPty, spawnShellCellPty, resolveLauncher };
 }
