@@ -27,7 +27,7 @@
 // terminals (which are NOT persisted — their process is unresumable, so their slot
 // is released on unmount like before).
 import { reactive, watch } from "vue";
-import { credentialOf, forgetCredential, type CellCredential } from "./cellCredential";
+import { announceProcessFact, forgetProcessFacts, replayProcessFacts, type ProcessFactHandlers, type ProcessFactHolder } from "./slotProcessFacts";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -104,11 +104,10 @@ const submittableFor = (c: Conn, text: string): string => (isClaudeTarget(c.targ
 // session/cwd/exit wiring (grid_v2 persistence, recent-dir recording, re-run UI)
 // keeps working unchanged. Cleared on detach; a detached slot still tracks its
 // knownSessionId internally for a later reattach.
-export interface ConnHandlers {
+// The credential and devcontainer placement handlers come from slotProcessFacts.ts.
+export interface ConnHandlers extends ProcessFactHandlers {
   onSession?: (id: string) => void;
   onCwd?: (cwd: string) => void;
-  /** Which rotation credential the session's process runs on (#2919), or null for none. */
-  onCredential?: (credential: CellCredential | null) => void;
   // `exitCode` is the command's status when the server reported one, else null (a start
   // failure, or an agent session that ended without one). A Run cell reads it to tell a
   // clean finish from a broken build. `session` is whether the session itself ended, which an
@@ -141,7 +140,8 @@ const sameFont = (a: TerminalFont, b: TerminalFont): boolean => a.size === b.siz
 
 const DEFAULT_FONT: Readonly<TerminalFont> = { size: TERMINAL_FONT_SIZE_DEFAULT, family: TERMINAL_FONT_FAMILY_DEFAULT };
 
-interface Conn extends HeldWidthSlot {
+// knownCredential / knownPlacement (ProcessFactHolder) are replayed on (re)attach like knownCwd.
+interface Conn extends HeldWidthSlot, ProcessFactHolder {
   key: string;
   term: Terminal;
   fitAddon: FitAddon;
@@ -152,7 +152,6 @@ interface Conn extends HeldWidthSlot {
   ws: WebSocket | null;
   knownSessionId: string | null;
   knownCwd: string | null; // server-resolved cwd, replayed on (re)attach
-  knownCredential: CellCredential | null; // the rotation credential, replayed on (re)attach
   target: ConnTarget;
   handlers: ConnHandlers;
   sawExit: boolean; // an intentional end (exit/superseded/error) — suppress reconnect
@@ -470,6 +469,7 @@ function ensure(key: string, target: ConnTarget, font: TerminalFont): Conn {
     knownSessionId: target.sessionId,
     knownCwd: null,
     knownCredential: null,
+    knownPlacement: null,
     target,
     handlers: {},
     sawExit: false,
@@ -657,9 +657,8 @@ function handleMessage(c: Conn, event: MessageEvent) {
     if (typeof msg.data === "string") c.term.write(msg.data);
   } else if (msg.type === "session") {
     applySessionFrame(c, msg);
-  } else if (msg.type === "credential") {
-    c.knownCredential = credentialOf(msg);
-    c.handlers.onCredential?.(c.knownCredential);
+  } else if (msg.type === "credential" || msg.type === "placement") {
+    announceProcessFact(c, msg);
   } else if (isPtyWidthFrame(msg)) {
     if (applyHeldWidth(c, msg)) fitAndSyncSize(c);
   } else if (msg.type === "paneMode" || msg.type === "heat") {
@@ -694,7 +693,7 @@ export function attach(key: string, target: ConnTarget, handlers: ConnHandlers, 
   }
   c.released = false;
   c.handlers = handlers;
-  if (inherited) forgetCredential(c);
+  if (inherited) forgetProcessFacts(c);
   c.attachedEl = el;
   // Replay server-learned session/cwd to the freshly-bound handlers. Without this,
   // a slot that learned its id/cwd WHILE DETACHED (handlers were cleared) would
@@ -703,7 +702,7 @@ export function attach(key: string, target: ConnTarget, handlers: ConnHandlers, 
   // useful update; the parent's setters are idempotent for already-known values.
   if (c.knownSessionId) handlers.onSession?.(c.knownSessionId);
   if (c.knownCwd) handlers.onCwd?.(c.knownCwd);
-  if (c.knownCredential) handlers.onCredential?.(c.knownCredential);
+  replayProcessFacts(c, handlers);
   el.appendChild(c.host);
   if (theme) {
     c.theme = theme;
@@ -752,7 +751,7 @@ export function retarget(key: string, target: ConnTarget) {
   c.target = target;
   c.knownSessionId = target.sessionId;
   c.knownCwd = null;
-  forgetCredential(c);
+  forgetProcessFacts(c);
   c.reconnectAttempts = 0;
   c.sawExit = false;
   c.released = false;

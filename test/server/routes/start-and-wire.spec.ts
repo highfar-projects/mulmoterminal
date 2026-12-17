@@ -121,6 +121,25 @@ describe("startAndWire", () => {
     expect(resizes).toEqual([]);
   });
 
+  // The cell's devcontainer badge reads where THIS process runs from this frame, not from the
+  // directory: a container can be up while a session here still runs on the host.
+  describe("the placement frame", () => {
+    const placementSent = (socket: FakeSocket) => socket.sent.map((text) => JSON.parse(text) as { type: string }).filter((frame) => frame.type === "placement");
+
+    it("says inside for an entry started in the devcontainer", () => {
+      const { socket, deps, early } = harness();
+      const inside = { ...entry, inDevcontainer: true } as PtyEntry;
+      startAndWire(deps, asWebSocket(socket), { id: "s1", tag: "claude", early, startFailureMessage: () => "nope" }, () => inside);
+      expect(placementSent(socket)).toEqual([{ type: "placement", devcontainer: true }]);
+    });
+
+    it("says the host for one that never went into one", () => {
+      const { socket, deps, early } = harness();
+      startAndWire(deps, asWebSocket(socket), { id: "s1", tag: "codex", early, startFailureMessage: () => "nope" }, () => entry);
+      expect(placementSent(socket)).toEqual([{ type: "placement", devcontainer: false }]);
+    });
+  });
+
   it("wires the close handler to the started entry", () => {
     const { socket, handleClientClose, deps, early } = harness();
     startAndWire(deps, asWebSocket(socket), { id: "s1", tag: "launch", early, startFailureMessage: () => "nope" }, () => entry);

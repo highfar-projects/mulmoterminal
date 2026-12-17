@@ -70,6 +70,10 @@ export interface PtyEntry {
   // What is running in this PTY. Recorded at spawn because nothing else can recover it
   // later, and the phone needs it to offer input that suits the session (mulmoserver#84).
   agent: SessionAgent;
+  // Whether this process runs inside the directory's devcontainer (spawn-claude.ts). Per SESSION,
+  // not per directory: a container can be up while a session started before it, or one that fell
+  // back to the host, still runs outside it. Absent for anything that never goes into one.
+  inDevcontainer?: boolean;
 }
 
 export interface KnownSession {

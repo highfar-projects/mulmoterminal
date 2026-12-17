@@ -128,6 +128,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "session" | "cwd", value: string): void;
   (e: "credential", credential: CellCredential | null): void;
+  // Whether this session's process runs inside its directory's devcontainer; null until the server says.
+  (e: "placement", inDevcontainer: boolean | null): void;
   (e: "exit", exitCode: number | null, session: SessionExit): void;
   (e: "run", command: RunCommand): void;
   // `input`: the user typed (or pasted) into this terminal. Output the server writes back never
@@ -400,6 +402,7 @@ onMounted(() => {
       onSession: (id) => emit("session", id),
       onCwd: (c) => emit("cwd", c),
       onCredential: (credential) => emit("credential", credential),
+      onPlacement: (inDevcontainer) => emit("placement", inDevcontainer),
       onExit: (exitCode, session) => emit("exit", exitCode, session),
       onInput: () => emit("input"),
       onInputDropped: (willReconnect) => void showHint(willReconnect ? INPUT_DROPPED_EN : INPUT_DROPPED_ENDED_EN, "cloud_off"),

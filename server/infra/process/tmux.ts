@@ -469,6 +469,23 @@ export function tmuxSessionAgent(id: string): string | null {
   return parseTmuxEnvironment(r.stdout).get(SESSION_AGENT_ENV) ?? null;
 }
 
+/** Where a Claude session's process was started — `1` inside the directory's devcontainer, `0` on
+ *  the host — written as the session is created. Kept on the tmux session for STARTUP_MARK_ENV's
+ *  reason: a reattach after a restart decides host-or-container afresh from the directory's config
+ *  and the container's state NOW, which is not where an already-running process was started. */
+export const SESSION_DEVCONTAINER_ENV = "MULMOTERMINAL_IN_DEVCONTAINER";
+
+/** What that record says, or null when the session carries none (created before it was recorded,
+ *  or no such session) and the caller has to fall back to its own decision. */
+export function tmuxSessionInDevcontainer(id: string): boolean | null {
+  const r = tmux(["show-environment", "-t", tmuxSessionTarget(id), SESSION_DEVCONTAINER_ENV]);
+  if (r.status !== 0) return null;
+  const value = parseTmuxEnvironment(r.stdout).get(SESSION_DEVCONTAINER_ENV);
+  if (value === "1") return true;
+  if (value === "0") return false;
+  return null;
+}
+
 /** Set in a Claude session's environment as the session is created, and unset at its agent's first
  *  hook: the record that the agent may still be at a screen no hook reports (session/agent-startup.ts).
  *  Kept on the tmux session because that is what outlives this process, and `new-session -A` applies
