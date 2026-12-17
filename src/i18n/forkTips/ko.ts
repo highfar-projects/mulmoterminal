@@ -18,6 +18,11 @@ export const forkTipsKo: Tree<typeof forkTipsEn> = {
     copied: "복사됨",
     runningNamed: "이 디렉터리의 devcontainer({name})에서 실행 중 — 클릭하여 복사",
     running: "이 디렉터리의 devcontainer에서 실행 중",
+    insideNamed: "이 세션은 devcontainer({name}) 안에서 실행 중 — 클릭하여 이름 복사",
+    inside: "이 세션은 devcontainer 안에서 실행 중",
+    hostWhileUpNamed:
+      "이 세션은 호스트에서 실행 중 — devcontainer({name})는 실행 중이지만 이 세션은 그 밖에서 시작되었습니다. 닫고 다시 열면 안으로 들어갑니다. 클릭하여 이름 복사",
+    hostWhileDown: "이 세션은 호스트에서 실행 중 — devcontainer가 실행되고 있지 않습니다",
     available: "이 디렉터리에 devcontainer가 있습니다 — 클릭하여 빌드하고 시작",
     rebuild: "이 디렉터리의 devcontainer 다시 빌드",
     stop: "이 디렉터리의 devcontainer 중지",

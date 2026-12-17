@@ -18,6 +18,11 @@ export const forkTipsJa: Tree<typeof forkTipsEn> = {
     copied: "コピーしました",
     runningNamed: "このディレクトリの devcontainer（{name}）で実行中 — クリックでコピー",
     running: "このディレクトリの devcontainer で実行中",
+    insideNamed: "このセッションは devcontainer（{name}）の中で実行中 — クリックで名前をコピー",
+    inside: "このセッションは devcontainer の中で実行中",
+    hostWhileUpNamed:
+      "このセッションはホストで実行中 — devcontainer（{name}）は起動していますが、このセッションはその外で始まりました。閉じて再開すると中に入ります。クリックで名前をコピー",
+    hostWhileDown: "このセッションはホストで実行中 — devcontainer は起動していません",
     available: "このディレクトリには devcontainer があります — クリックでビルドして起動",
     rebuild: "このディレクトリの devcontainer を再ビルド",
     stop: "このディレクトリの devcontainer を停止",

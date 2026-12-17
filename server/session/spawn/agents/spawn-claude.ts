@@ -5,6 +5,7 @@ import type { WebSocket } from "ws";
 import { CLAUDE_CWD, PORT } from "../../../config/env.js";
 import { hookSocketPath } from "../../../infra/hook-socket.js";
 import { devcontainerAuthEnv } from "../../../infra/claude-credentials.js";
+import { SESSION_DEVCONTAINER_ENV, tmuxSessionInDevcontainer } from "../../../infra/process/tmux.js";
 import { isDevcontainerRunning } from "../../../config/devcontainer-flag.js";
 import { resumeOrNewPrefix } from "../../../config/devcontainer-resume.js";
 import { guiMcpEnv, carriesFullGuiMcp, directoryGroupsMcpConfigJson, fullGuiAllowedTools, restrictedAllowedTools } from "../setup/mcp-config.js";
@@ -26,7 +27,7 @@ import { appendedSystemPrompt } from "../../../agents/appended-prompt.js";
 import { customAgentSessions, hookedSessions, knownSessions, launchChoices, rememberCustomAgentSession, resetSessionToolGroups } from "../../registry.js";
 import { ptyWouldReattach, type PtySpawnEnv } from "../../pty/pty-spawn.js";
 import { ptyExitLine } from "../../pty/pty-exit-log.js";
-import { startAgentPty, type StartedAgentPty } from "../../pty/agent-pty-start.js";
+import { startAgentPty, type AgentPtyStart, type StartedAgentPty } from "../../pty/agent-pty-start.js";
 import { sessionGuiRestriction } from "./session-gui-restriction.js";
 import { sessionPermissionMode } from "./session-permission-mode.js";
 import { spawnWithFullGuiClaim } from "../spawn-with-full-gui-claim.js";
@@ -382,6 +383,22 @@ function handedGroupsJson(
   return directoryGroupsMcpConfigJson({ sessionId, port: PORT, groups, alwaysOnOnly: restrictedTo === null ? alwaysOnOnly : [] });
 }
 
+/** Starts the claude pty ("claude" whatever wrapper started it — see sessionProgram) and puts on
+ *  its entry where the process actually runs, for the cell's badge (ws-routes.ts's `placement`
+ *  frame). Its own function for the reason resolveSessionBackend states: the spawn body is at its
+ *  line budget.
+ *
+ *  The decision is also written into the session's own tmux environment, for a host session too,
+ *  so a session with NO record is known to predate it — see SESSION_DEVCONTAINER_ENV for why a
+ *  REATTACHED process reads that record rather than this spawn's decision, which only stands in for
+ *  it when the session carries none. */
+function startPlacedClaudePty(start: Omit<AgentPtyStart, "agent">, inDevcontainer: boolean): StartedAgentPty {
+  const env = { ...start.spawnEnv.env, [SESSION_DEVCONTAINER_ENV]: inDevcontainer ? "1" : "0" };
+  const started = startAgentPty({ ...start, agent: "claude", spawnEnv: { ...start.spawnEnv, env } });
+  started.entry.inDevcontainer = started.reattached ? (tmuxSessionInDevcontainer(start.sessionId) ?? inDevcontainer) : inDevcontainer;
+  return started;
+}
+
 export function createClaudeSpawner(deps: SpawnDeps) {
   // Spawn a fresh claude PTY for this session, register it, and wire its output /
   // exit back to the browser socket. `ws` may be null for a session spawned without
@@ -462,8 +479,8 @@ export function createClaudeSpawner(deps: SpawnDeps) {
         const where = { devcontainer: { cwd, enabled: dir.devcontainer === true, unset: containerUnset }, permissionMode };
         const program = sessionProgram(deps.claudeBin, sessionId, customAgentId, canResume ? resume : null, credential.unset, where);
         const spawnEnv = { ...program.spawnEnv, env: { ...program.spawnEnv.env, ...claudeRendererEnv(sessionId, cwd) } };
-        // "claude" whatever wrapper started it — see sessionProgram.
-        return startAgentPty({ sessionId, ws, cwd, agent: "claude", file: program.file, args: [...program.prefixArgs, ...args], spawnEnv, note: program.note });
+        const start = { sessionId, ws, cwd, file: program.file, args: [...program.prefixArgs, ...args], spawnEnv, note: program.note };
+        return startPlacedClaudePty(start, where.devcontainer.enabled);
       });
     }
     // Every claude spawn above carries `--settings` with the Pre/PostToolUse hooks, so from here

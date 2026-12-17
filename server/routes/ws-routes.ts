@@ -53,7 +53,7 @@ import { registeredGuiMcpGroups } from "../infra/process/gui-mcp-registration.js
 import { TOOL_GROUPS } from "../../common/toolGroups.js";
 import type { TerminalSize } from "../../common/terminalSize.js";
 import { handleCommandFrame } from "../session/pty/pty-connection.js";
-import { closeWithError } from "../session/ws-frames.js";
+import { closeWithError, sendFrame } from "../session/ws-frames.js";
 import { settleCredential } from "../session/credentials/credential-announce.js";
 import { canStartLauncher, isContinuingSession, resolveReattachableId } from "../session/list/session-resolve.js";
 import { resolveClaudeSession } from "../session/resolve-claude-session.js";
@@ -610,6 +610,10 @@ export function startAndWire(
     return closeWithError(ws, session.startFailureMessage(err));
   }
   applyClientSize(entry.term, session.size ?? null, session.tag, session.id);
+  // Where THIS session's process runs, for the cell's devcontainer badge — the directory's status
+  // alone cannot say it, since a container can be up while a session here still runs on the host.
+  // Sent on every connect, spawn and reattach alike: a reloaded page has no other way to learn it.
+  sendFrame(ws, { type: "placement", devcontainer: entry.inDevcontainer === true });
   const deliver = (raw: { toString(): string }) => deps.handleClientFrame(entry, ws, raw, session.id);
   ws.on("message", deliver);
   ws.on("close", () => deps.handleClientClose(entry, ws, session.id));

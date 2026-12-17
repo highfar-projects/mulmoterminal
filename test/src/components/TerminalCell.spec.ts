@@ -40,7 +40,7 @@ vi.mock("../../../src/components/Terminal.vue", () => ({
   default: {
     name: "TerminalView",
     props: ["sessionId", "connectKey", "cwd", "hideHeader", "launch", "customAgent", "agent", "pathMenuPicker"],
-    emits: ["session", "cwd"],
+    emits: ["session", "cwd", "placement"],
     // Render both of the header's slots so the cell's path menu (header-lead) and its icon
     // buttons (header-actions) are present in the test DOM — but only when the header is
     // shown, mirroring Terminal.vue's `v-if="!hideHeader"`.
@@ -3644,6 +3644,68 @@ describe("the devcontainer badge — building a devcontainer a session was start
     // The badge enables — this SESSION did not just move into the container underneath it, so the
     // alert has to say restart rather than implying the running terminal is already inside it.
     expect(window.alert).toHaveBeenCalledWith(expect.stringContaining("restart"));
+  });
+
+  // The directory being enabled says nothing about THIS session: one started before the container
+  // came up, or one that fell back to the host while it was down, still runs outside it. Only the
+  // server's placement frame says which, and the badge must read differently for the two.
+  describe("where this session runs, once the server has said", () => {
+    const placeAt = async (w: ReturnType<typeof mountCell>, inDevcontainer: boolean | null) => {
+      w.findComponent({ name: "TerminalView" }).vm.$emit("placement", inDevcontainer);
+      await flushPromises();
+    };
+
+    it("reads as inside, in green, with the container's name", async () => {
+      mockDevcontainerFetch([{ hasConfig: true, enabled: true, containerName: "angry_rubin" }]);
+      const w = mountCell(SESSION_ID, { initialCwd: "/home/me/proj" });
+      await flushPromises();
+      await placeAt(w, true);
+      expect(badge(w).text()).toBe("inventory_2");
+      expect(badge(w).classes()).toContain("text-ok");
+      expect(badge(w).attributes("data-tip")).toBe("This session runs inside the devcontainer (angry_rubin) — click to copy the name");
+    });
+
+    it("reads as on the host, in amber, while the directory's container is up beside it", async () => {
+      mockDevcontainerFetch([{ hasConfig: true, enabled: true, containerName: "angry_rubin" }]);
+      const w = mountCell(SESSION_ID, { initialCwd: "/home/me/proj" });
+      await flushPromises();
+      await placeAt(w, false);
+      expect(badge(w).text()).toBe("computer");
+      expect(badge(w).classes()).toContain("text-warn");
+      expect(badge(w).attributes("data-tip")).toContain("This session runs on the host");
+      expect(badge(w).attributes("data-tip")).toContain("angry_rubin");
+    });
+
+    it("says the container is down when a host session's directory has none running", async () => {
+      mockDevcontainerFetch([{ hasConfig: true, enabled: true, containerName: null }]);
+      const w = mountCell(SESSION_ID, { initialCwd: "/home/me/proj" });
+      await flushPromises();
+      await placeAt(w, false);
+      expect(badge(w).text()).toBe("computer");
+      expect(badge(w).attributes("data-tip")).toBe("This session runs on the host — the devcontainer is not running");
+    });
+
+    it("keeps the directory-level reading until the server says, and when it forgets", async () => {
+      mockDevcontainerFetch([{ hasConfig: true, enabled: true, containerName: "angry_rubin" }]);
+      const w = mountCell(SESSION_ID, { initialCwd: "/home/me/proj" });
+      await flushPromises();
+      expect(badge(w).text()).toBe("inventory_2");
+      expect(badge(w).classes()).toContain("text-dim");
+      expect(badge(w).attributes("data-tip")).toContain("Running in this directory's devcontainer");
+      await placeAt(w, false);
+      await placeAt(w, null);
+      expect(badge(w).text()).toBe("inventory_2");
+      expect(badge(w).classes()).toContain("text-dim");
+    });
+
+    it("leaves a directory that is not enabled offering the build, whatever the session reports", async () => {
+      mockDevcontainerFetch([{ hasConfig: true, enabled: false, containerName: null }]);
+      const w = mountCell(SESSION_ID, { initialCwd: "/home/me/proj" });
+      await flushPromises();
+      await placeAt(w, false);
+      expect(badge(w).text()).toBe("play_arrow");
+      expect(badge(w).attributes("data-tip")).toContain("click to build");
+    });
   });
 
   it("alerts with the build log and leaves the badge clickable again on failure", async () => {

@@ -18,6 +18,11 @@ export const forkTipsEn = {
     copied: "Copied",
     runningNamed: "Running in this directory's devcontainer ({name}) — click to copy",
     running: "Running in this directory's devcontainer",
+    insideNamed: "This session runs inside the devcontainer ({name}) — click to copy the name",
+    inside: "This session runs inside the devcontainer",
+    hostWhileUpNamed:
+      "This session runs on the host — the devcontainer ({name}) is up, but this session started outside it. Close and resume it to move it in. Click to copy the name",
+    hostWhileDown: "This session runs on the host — the devcontainer is not running",
     available: "Devcontainer available for this directory — click to build and start it",
     rebuild: "Rebuild this directory's devcontainer",
     stop: "Stop this directory's devcontainer",

@@ -343,10 +343,32 @@ const devcontainerStopping = ref(false);
 // devcontainer.json a rebuild reads and can touch the same running container a stop/rebuild would.
 const devcontainerFixingPersistence = ref(false);
 const devcontainerBusy = computed(() => devcontainerBuilding.value || devcontainerStopping.value || devcontainerFixingPersistence.value);
+// Where THIS session's process runs, as the server reported it on connect (ws-routes.ts's
+// `placement` frame) — null until it does, and for an older server that never will. The directory's
+// status above cannot say it: a container can be up while a session started before it, or one that
+// fell back to the host while it was down, still runs outside it — which looked exactly like the
+// inside case and left `pwd` as the only way to tell.
+const sessionInDevcontainer = ref<boolean | null>(null);
+// "In the devcontainer" or "on the host", once enabled and the server has said which; null keeps the
+// directory-level reading for a cell the server has not told.
+const devcontainerPlacement = computed<"inside" | "host" | null>(() => {
+  if (!devcontainerInfo.value?.enabled || sessionInDevcontainer.value === null) return null;
+  return sessionInDevcontainer.value ? "inside" : "host";
+});
 const devcontainerBadgeIcon = computed(() => {
   if (devcontainerBusy.value) return "progress_activity";
-  if (devcontainerInfo.value?.enabled) return devcontainerNameCopied.value ? "check" : "inventory_2";
+  if (devcontainerNameCopied.value) return "check";
+  if (devcontainerPlacement.value === "host") return "computer";
+  if (devcontainerInfo.value?.enabled) return "inventory_2";
   return "play_arrow"; // same glyph the launch form's own Start button uses: click to build+start
+});
+// Coloured only once the server has said where the session runs, so "inside" and "on the host
+// beside a container" read apart at a glance rather than from the tooltip.
+const devcontainerBadgeTone = computed(() => {
+  if (devcontainerBusy.value) return "text-dim";
+  if (devcontainerPlacement.value === "inside") return "text-ok";
+  if (devcontainerPlacement.value === "host") return "text-warn";
+  return "text-dim";
 });
 // Clickable exactly when the click would DO something: copy a name that exists, or start a build
 // that isn't already running.
@@ -359,6 +381,9 @@ const devcontainerBadgeTitle = computed(() => {
   if (devcontainerStopping.value) return t("forkTips.devcontainer.stopping");
   if (devcontainerFixingPersistence.value) return t("forkTips.devcontainer.fixing");
   if (devcontainerNameCopied.value) return t("forkTips.devcontainer.copied");
+  const name = devcontainerName.value;
+  if (devcontainerPlacement.value === "inside") return name ? t("forkTips.devcontainer.insideNamed", { name }) : t("forkTips.devcontainer.inside");
+  if (devcontainerPlacement.value === "host") return name ? t("forkTips.devcontainer.hostWhileUpNamed", { name }) : t("forkTips.devcontainer.hostWhileDown");
   if (devcontainerInfo.value?.enabled) {
     return devcontainerName.value ? t("forkTips.devcontainer.runningNamed", { name: devcontainerName.value }) : t("forkTips.devcontainer.running");
   }
@@ -2181,10 +2206,11 @@ onUnmounted(() => document.removeEventListener("keydown", onDiffKey));
             <!-- Whether THIS session runs inside the directory's devcontainer rather than on the
                  host (server/config/devcontainer-flag.ts) — a fact with no other way to tell from
                  the terminal output alone, and one whose absence is exactly what let a stale
-                 container go unnoticed for two hours (see hook-socket.ts's fix). Reads straight
-                 off dirConfig rather than the pty's own spawn decision: the two can only drift
-                 while a session outlives a later toggle, which is rare, and the status dot beside
-                 it already accepts that same staleness for its own directory-level facts. When a
+                 container go unnoticed for two hours (see hook-socket.ts's fix). Read from the
+                 pty's own placement (sessionInDevcontainer) once the server has sent it, not from
+                 the directory: the two drift whenever a session started before the container came
+                 up, or fell back to the host while it was down — common enough that `pwd` had
+                 become the way to check. Green inside, amber on the host beside an enabled one. When a
                  devcontainer exists here but isn't running yet (never built, or built without
                  this session — see buildDevcontainerNow above), the same badge doubles as the way
                  back: click to build it now instead of retyping the directory into an empty cell. -->
@@ -2192,8 +2218,12 @@ onUnmounted(() => document.removeEventListener("keydown", onDiffKey));
               v-if="devcontainerInfo?.hasConfig"
               type="button"
               data-testid="cell-devcontainer-badge"
-              class="material-symbols-outlined flex-none border-none bg-transparent p-0 text-[13px] leading-none text-dim"
-              :class="[devcontainerBadgeClickable ? 'cursor-pointer hover:text-fg' : 'cursor-default', devcontainerBusy ? 'animate-spin' : '']"
+              class="material-symbols-outlined flex-none border-none bg-transparent p-0 text-[13px] leading-none"
+              :class="[
+                devcontainerBadgeTone,
+                devcontainerBadgeClickable ? 'cursor-pointer hover:text-fg' : 'cursor-default',
+                devcontainerBusy ? 'animate-spin' : '',
+              ]"
               :disabled="devcontainerBusy"
               :data-tip="devcontainerBadgeTitle"
               @click.stop="onDevcontainerBadgeClick"
@@ -2566,6 +2596,7 @@ onUnmounted(() => document.removeEventListener("keydown", onDiffKey));
             @input="onTerminalInput"
             @cwd="onServerCwd"
             @credential="(credential) => (cellCredential = credential)"
+            @placement="(inDevcontainer) => (sessionInDevcontainer = inDevcontainer)"
             @run="(cmd) => emit('runSpare', cmd)"
             @canvas="emit('canvas')"
             @open-conversation="emit('open-transcript')"
