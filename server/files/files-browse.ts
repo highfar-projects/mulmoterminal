@@ -203,7 +203,9 @@ const changeBase = (req: Request, defaultCwd: string): string | null =>
 
 /** `containedFor` for the backup store, which keeps a copy and touches neither file a `~` spelling
  *  could mean: an edit that can no longer be saved must still be banked (#4078). */
-const containedForBackup = (req: Request, res: Response, defaultCwd: string): string | null => containedUnder(readBase(req, defaultCwd), req, res, null, true);
+// Not link-following, unlike a read: a backup is stored under the path the CHANGE side resolves
+// (containedForBackupChange), and listing it must resolve the same path or it finds nothing.
+const containedForBackup = (req: Request, res: Response, defaultCwd: string): string | null => containedUnder(readBase(req, defaultCwd), req, res, null);
 const containedForBackupChange = (req: Request, res: Response, defaultCwd: string): string | null =>
   containedUnder(changeBase(req, defaultCwd), req, res, null);
 
