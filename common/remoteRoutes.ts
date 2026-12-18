@@ -231,7 +231,8 @@ const rendered = (route: string): RemoteRoute => ({
  *  or media, which the remote serves unsandboxed because a browser cannot open them sandboxed
  *  (server/backends/files). */
 export const REMOTE_BYTE_ROUTES = {
-  filesRaw: { method: "GET", path: "/api/files/raw", key: "cwd", access: "read", query: ["cwd", "path"], within: ["path"] },
+  // `download` asks the remote for the file as a save (common/rawDownload.ts, fork-only).
+  filesRaw: { method: "GET", path: "/api/files/raw", key: "cwd", access: "read", query: ["cwd", "path", "download"], within: ["path"] },
   filesMd: rendered("md"),
   filesTable: rendered("table"),
   filesJson: rendered("json"),

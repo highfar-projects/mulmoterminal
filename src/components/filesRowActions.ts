@@ -59,7 +59,7 @@ export type FilesRowAction =
     })
   | (RowActionChrome & {
       /** The file's SHA-256, worked out by the server that has it (fork-only). Relative, like a read. */
-      id: "sha256";
+      id: "sha256" | "download";
       pathRel: string;
     })
   | (RowActionChrome & {
@@ -241,6 +241,9 @@ function viewActions(target: FilesRowTarget): FilesRowAction[] {
     });
   // Files only: a folder has no single content to fingerprint. Needs no terminal, like the reveal.
   if (!isDir) actions.push({ id: "sha256", labelKey: "filesRowMenu.sha256", icon: "fingerprint", pathRel });
+  // The way a file reaches THIS device when it lives on another machine — a remote host, a
+  // devcontainer, the desktop seen from a phone — where "Show in folder" has nothing to show (fork-only).
+  if (!isDir) actions.push({ id: "download", labelKey: "filesRowMenu.download", icon: "download", pathRel });
   if (terminal === null) return actions;
   // Only when a relative path means the same thing at the other end. The pane keeps the cell it
   // is on when a re-root could not be saved out of, so the tree and the terminal on screen can

@@ -18,6 +18,7 @@ import PreviewCodeBlockDialog from "./PreviewCodeBlockDialog.vue";
 import PreviewCopiedNotice from "./PreviewCopiedNotice.vue";
 import FilesHashDialog from "./FilesHashDialog.vue";
 import { useFileHash } from "../composables/useFileHash";
+import { downloadFile, downloadName, fileDownloadUrl } from "./filesDownload";
 import type { FilesPaneState } from "./filesPaneState";
 import { tabStripView, useFilesTabs } from "../composables/useFilesTabs";
 import { useCarriedView } from "../composables/useSessionViewMode";
@@ -317,6 +318,12 @@ async function openWithApp(appName: string, args: Record<string, unknown>): Prom
 /** What picking one does — the other end that belongs to this pane, because it emits. */
 const fileHash = useFileHash();
 
+/** Download (fork-only): from the server the directory is on, a remote host included, to this device. */
+async function download(pathRel: string): Promise<void> {
+  const outcome = await downloadFile(fileDownloadUrl(props.cwd, pathRel, host()), downloadName(pathRel));
+  if (!outcome.ok) fileError.value = t("filesRowMenu.downloadFailed", { path: pathRel, error: outcome.error });
+}
+
 function runRowAction(action: FilesRowAction): void {
   if (action.id === "open-canvas") void canvasMode.open(action.pathRel);
   else if (action.id === "open-spreadsheet") void openAsSpreadsheet(action.pathRel);
@@ -329,6 +336,7 @@ function runRowAction(action: FilesRowAction): void {
   else if (action.id === "insert-relative" || action.id === "insert-absolute") emit("insert-text", action.text);
   // Asked of the server the directory is on, a remote host included: the hash is of ITS file.
   else if (action.id === "sha256") void fileHash.open(props.cwd, action.pathRel, host());
+  else if (action.id === "download") void download(action.pathRel);
   else if (isTreeOpAction(action)) void fileOps.run(action);
 }
 
@@ -628,6 +636,13 @@ defineExpose({
         :label="t('tips.panes.previewTab')"
         test-id="files-preview-tab"
         @click="openPreviewTab"
+      />
+      <FilesToolbarButton
+        v-if="pathUnderRoot"
+        icon="download"
+        :label="t('filesRowMenu.downloadTip')"
+        test-id="files-download"
+        @click="download(pathUnderRoot)"
       />
       <FilesChangesButton
         v-if="pathUnderRoot && head.hasOriginal.value && layout.editor && !unpreviewable"

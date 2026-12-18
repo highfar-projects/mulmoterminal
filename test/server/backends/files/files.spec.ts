@@ -221,3 +221,42 @@ describe("GET /api/files/raw?cwd= (session-scoped serving)", () => {
     expect((await request(url)).status).toBe(403);
   });
 });
+
+// Download (fork-only): the Files pane's way to bring a file to the device the app is open on, when
+// it lives on a remote host, in a devcontainer, or on the desktop seen from a phone.
+describe("GET /api/files/raw?download=1", () => {
+  let bigDir: string;
+  beforeAll(() => {
+    bigDir = makeTempDir("mt-files-download-");
+    // One byte over the cap a tab is held to (rawServingPlan's 25 MiB), as a kind that is capped.
+    writeFileSync(path.join(bigDir, "big.txt"), Buffer.alloc(25 * 1024 * 1024 + 1, 0x61));
+    writeFileSync(path.join(bigDir, "note.txt"), "hello");
+    const app = express();
+    mountFilesRoutes(app, { workspace: bigDir, sessionCwds: () => [] });
+    request = appRequest(app);
+  });
+
+  it("serves the file as an attachment under its own name", async () => {
+    const res = await request("/api/files/raw?path=note.txt&download=1");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-disposition")).toBe("attachment; filename=note.txt");
+    expect(await res.text()).toBe("hello");
+  });
+
+  it("stays inline without it, so the app's own rendering is unchanged", async () => {
+    const res = await request("/api/files/raw?path=note.txt");
+    expect(res.headers.get("content-disposition")).toBe("inline; filename=note.txt");
+  });
+
+  it("lifts the tab's size cap, since a download is streamed to disk rather than rendered", async () => {
+    expect((await request("/api/files/raw?path=big.txt")).status).toBe(413);
+    const res = await request("/api/files/raw?path=big.txt&download=1");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-length")).toBe(String(25 * 1024 * 1024 + 1));
+    await res.arrayBuffer();
+  });
+
+  it("still refuses a path that escapes the root", async () => {
+    expect((await request("/api/files/raw?path=../secret.txt&download=1")).status).toBe(403);
+  });
+});

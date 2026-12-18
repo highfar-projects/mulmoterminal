@@ -13,6 +13,7 @@ import { servedFileName } from "./servedFileName.js";
 import { streamFileToResponse } from "./streamFile.js";
 import { openVerifiedOr4xx } from "./openVerifiedOr4xx.js";
 import type { Recheck } from "../../files/verifiedWrite.js";
+import { RAW_DOWNLOAD_ON, RAW_DOWNLOAD_PARAM } from "../../../common/rawDownload.js";
 
 /** The served file: its size, and the descriptor to read when one was opened. */
 type ServedFile = { abs: string; rel: string; size: number; fd?: number };
@@ -40,7 +41,10 @@ export function sendRawFile(req: Request, res: Response, abs: string, rel: strin
 function sendBytes(req: Request, res: Response, file: ServedFile): boolean {
   const { abs, rel, size, fd } = file;
   const plan = rawServingPlan(abs, size);
-  if (plan.tooLarge) {
+  // A download is streamed to disk, never rendered whole, so the cap that guards a tab does not
+  // apply to it: an archive or a build output is exactly the kind of file one is asked for.
+  const download = req.query[RAW_DOWNLOAD_PARAM] === RAW_DOWNLOAD_ON;
+  if (plan.tooLarge && !download) {
     res.status(413).json({ error: `file too large (${size} bytes)` });
     return false;
   }
@@ -55,9 +59,12 @@ function sendBytes(req: Request, res: Response, file: ServedFile): boolean {
   // segment plus an extension guessed from the type, so every file saved as `raw.<ext>` (#2040).
   // BEFORE the Range branch so the 206 carries it too — a media save takes the partial response.
   // `inline`, not `attachment`: this route is how the app RENDERS images, PDFs and text, and
-  // `attachment` would turn every one of those into a download.
+  // `attachment` would turn every one of those into a download — so it is given only when asked for
+  // (`?download=1`, the Files pane's Download), and then even a nameless path gets one, so the save
+  // is never shown in place.
   const advertised = servedFileName(rel);
-  if (advertised !== null) res.setHeader("Content-Disposition", contentDisposition(advertised, { type: "inline" }));
+  if (download) res.setHeader("Content-Disposition", contentDisposition(advertised ?? "download", { type: "attachment" }));
+  else if (advertised !== null) res.setHeader("Content-Disposition", contentDisposition(advertised, { type: "inline" }));
 
   // Range support (required for <video>/<audio> seeking in Safari).
   const rangeHeader = req.headers.range;
