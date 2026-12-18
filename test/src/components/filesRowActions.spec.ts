@@ -17,12 +17,12 @@ const call = (t: Target) => filesRowActions({ isDir: false, ...t });
 // The new-tab entry is left out of `ids`: it leads every FILE row's menu, and the cases below are
 // about what follows it. Its own block pins where it goes and where it does not. So are the tree's
 // file operations (#2578), which close every menu and have a block of their own at the end. And so is
-// the SHA-256 entry (fork-only), offered on every file row whatever the rest is; its block pins it.
+// the SHA-256 and Download entries (fork-only), offered on every file row whatever the rest is; their blocks pin them.
 const FILE_OPS = ["new-file", "new-folder", "rename", "trash"];
 const ids = (t: Target) =>
   call(t)
     .map((a) => a.id)
-    .filter((id) => id !== "open-tab" && id !== "sha256" && !FILE_OPS.includes(id));
+    .filter((id) => id !== "open-tab" && id !== "sha256" && id !== "download" && !FILE_OPS.includes(id));
 // Narrowed rather than asserted: only the insert entries carry text, which is the whole point of
 // the union — the Canvas one has a path instead.
 const textOf = (id: string, t: Target) => {
@@ -248,7 +248,12 @@ describe("filesRowActions — opening a file in a new tab (#2267)", () => {
   });
 
   it("is offered with no terminal beside the pane — reading a file needs none", () => {
-    expect(allIds({ ...here, pathRel: "src/index.ts", terminal: null }).filter((id) => !FILE_OPS.includes(id))).toEqual(["open-tab", "reveal", "sha256"]);
+    expect(allIds({ ...here, pathRel: "src/index.ts", terminal: null }).filter((id) => !FILE_OPS.includes(id))).toEqual([
+      "open-tab",
+      "reveal",
+      "sha256",
+      "download",
+    ]);
   });
 
   it("is not offered on a folder, which has nothing to show in a tab", () => {
@@ -340,6 +345,33 @@ describe("filesRowActions — words", () => {
 
 // "Open as a spreadsheet" (CSV / TSV): a copy on the Canvas of the cell beside the pane, so it is
 // offered only where there is such a cell, and only on the files the table Preview reads.
+describe("filesRowActions — the Download entry (fork-only)", () => {
+  const here = { cwd: "/proj", terminal: { cwd: "/proj" }, canvas: null };
+  const allIds = (t: Target) => call(t).map((a) => a.id);
+
+  it("follows the hash on a file row, carrying the row's relative path", () => {
+    expect(allIds({ ...here, pathRel: "dist/app.zip" }).slice(0, 4)).toEqual(["open-tab", "reveal", "sha256", "download"]);
+    expect(call({ ...here, pathRel: "dist/app.zip" }).find((a) => a.id === "download")).toEqual({
+      id: "download",
+      labelKey: "filesRowMenu.download",
+      icon: "download",
+      pathRel: "dist/app.zip",
+    });
+  });
+
+  it("is offered on a remote host, where the file manager has nothing to show", () => {
+    expect(allIds({ ...here, pathRel: "dist/app.zip", onThisMachine: false })).toContain("download");
+  });
+
+  it("is offered with no terminal beside the pane", () => {
+    expect(allIds({ ...here, pathRel: "dist/app.zip", terminal: null })).toContain("download");
+  });
+
+  it("is not offered on a folder, which is not one file to save", () => {
+    expect(allIds({ ...here, pathRel: "dist", isDir: true })).not.toContain("download");
+  });
+});
+
 describe("filesRowActions — the SHA-256 entry (fork-only)", () => {
   const here = { cwd: "/proj", terminal: { cwd: "/proj" }, canvas: null };
   const allIds = (t: Target) => call(t).map((a) => a.id);
@@ -403,7 +435,14 @@ describe("filesRowActions — a root on a remote host", () => {
     expect(ids({ ...remote, pathRel: "shots", isDir: true })).toEqual(["insert-relative", "insert-absolute"]);
   });
   it("keeps the new tab, the hash (fork-only, forwarded) and the file operations", () => {
-    expect(call({ ...remote, pathRel: "a.md" }).map((a) => a.id)).toEqual(["open-tab", "sha256", "insert-relative", "insert-absolute", ...FILE_OPS]);
+    expect(call({ ...remote, pathRel: "a.md" }).map((a) => a.id)).toEqual([
+      "open-tab",
+      "sha256",
+      "download",
+      "insert-relative",
+      "insert-absolute",
+      ...FILE_OPS,
+    ]);
   });
   it("offers both on this machine (control)", () => {
     expect(ids({ ...remote, onThisMachine: true, pathRel: "shots", isDir: true })).toEqual(["open-gallery", "reveal", "insert-relative", "insert-absolute"]);
