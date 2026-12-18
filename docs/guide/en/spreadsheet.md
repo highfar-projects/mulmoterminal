@@ -146,8 +146,12 @@ it to read the sheet again, and it reads that file. The agent is given the file'
 works in a project directory too.
 
 The file holds what you typed, **formulas included, not the results**. So the agent sees `=B7+C7`, not
-`749,000`. To use a result, it works the formula out itself. For a long or intricate sheet, ask it to
-compute the numbers with a script, rather than in its head.
+`749,000`. To use a result, it asks the spreadsheet for the calculated values of a range when it creates
+or changes the sheet, and the numbers come back in the reply.
+
+The agent can also **change a saved spreadsheet in place**, without retyping the rest of it, and write
+copies of it under `artifacts/` as Excel, ODS, CSV or JSON files. An existing file of the same name is
+written over.
 
 ## Analysing data from start to finish {#analysing-data-from-start-to-finish}
 
@@ -215,8 +219,9 @@ trend against temperature), `Weekday` (averages by day, weekdays against weekend
 recalculate when you change the data. See [Functions you can use](#functions-you-can-use) for what
 the sheet can compute.
 
-**Some results are values**, because no function gives them: a t-test, a non-linear fit. They are
-labelled as computed (for example "t value (computed)") and do not change when you edit the data.
+**Some results are values**, because no function gives them, such as the parameters of a non-linear
+fit. They are labelled as computed (for example "growth rate (computed)") and do not change when you
+edit the data.
 The agent tells you which ones they are.
 
 **Charts drawn from the sheet.** Each card says which range it comes from:
@@ -596,9 +601,9 @@ Mark each line OK or NG, and your notes come back as the agent's next task.
 
 ## Limits
 
-- The spreadsheet's buttons and labels are in English.
+- The spreadsheet's buttons and labels follow the language MulmoTerminal is shown in.
 - Only the functions in [Functions you can use](#functions-you-can-use). Anything else is `#NAME?`.
-- The saved file holds formulas, not their results. The agent has to work the results out.
+- The saved file holds formulas, not their results. The agent asks the spreadsheet for the values it needs.
 - A chart follows the spreadsheet only when the agent drew it from a range of the sheet. Ask for any other chart to be drawn again.
 - The agent is not told about your edits. Tell it in the terminal.
 - A file above about 5,000 rows is shown aggregated, not row by row (see [A large file](#analysis-large-file)).

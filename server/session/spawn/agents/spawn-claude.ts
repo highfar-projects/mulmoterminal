@@ -58,6 +58,8 @@ import { markDropsRootTrusted } from "../../drops-trust.js";
 import { effectiveChoice } from "../launch-choice.js";
 import { customAgentLaunch } from "./custom-agent-command.js";
 import type { CustomAgent } from "../../../../common/customAgents.js";
+import { settleOnNewProcess } from "../../activity/completion-hooks.js";
+import { messageOf } from "../../../errors.js";
 
 /** The claude spawn, as the modules that are HANDED one see it. They take it as a dep rather than
  *  importing the spawner, because a spawner needs `SpawnDeps` — the boot's own wiring. */
@@ -383,6 +385,11 @@ function handedGroupsJson(
   return directoryGroupsMcpConfigJson({ sessionId, port: PORT, groups, alwaysOnOnly: restrictedTo === null ? alwaysOnOnly : [] });
 }
 
+/** What a devcontainer session clears inside the container: only for a token rotation chose — with
+ *  none, what the container was given may be the only login it has. */
+const containerUnsetFor = (credential: SessionCredential): readonly string[] =>
+  credential.tokenId !== null && Object.keys(credential.env).length > 0 ? credential.unset : [];
+
 /** Starts the claude pty ("claude" whatever wrapper started it — see sessionProgram) and puts on
  *  its entry where the process actually runs, for the cell's badge (ws-routes.ts's `placement`
  *  frame). Its own function for the reason resolveSessionBackend states: the spawn body is at its
@@ -442,7 +449,11 @@ export function createClaudeSpawner(deps: SpawnDeps) {
     // The settings file is already on disk and may hold a provider token, so a failed
     // spawn has to take it with it — a session that never starts never reaches reap(),
     // where the cleanup normally happens (#579).
-    const { entry, spawnedAtMs } = withSettingsCleanup(sessionId, spawnEntry);
+    const { entry, spawnedAtMs, reattached } = withSettingsCleanup(sessionId, spawnEntry);
+    // A scheduled run still waiting under this id has lost its process, and the new one must not
+    // report for it. Decided by what the spawn DID (the probe above can be outdated by now), and
+    // before control returns to the event loop, so no Stop from the new process can come first.
+    if (!reattached) void settleOnNewProcess(sessionId).catch((err) => console.error(`[completion-hook] ${messageOf(err)}`));
     announceCredential(sessionId, entry.ws);
 
     // A NEW claude process gets whatever the user's MCP config says NOW, so anything this id
@@ -473,10 +484,7 @@ export function createClaudeSpawner(deps: SpawnDeps) {
       if (!reattaching) rememberTokenSession(sessionId, credential.tokenId);
       if (!reattaching) printMovedNotice(sessionId, ws, credential.tokenId);
       return spawnWithFullGuiClaim({ sessionId, attachGuiMcp, cwd, wouldReattach: reattaching, agent: "claude", restricted: restrictedTo !== null }, () => {
-        // Cleared inside the container only for a token rotation chose: with none, what the container
-        // was given may be the only login it has.
-        const containerUnset = credential.tokenId !== null && Object.keys(credential.env).length > 0 ? credential.unset : [];
-        const where = { devcontainer: { cwd, enabled: dir.devcontainer === true, unset: containerUnset }, permissionMode };
+        const where = { devcontainer: { cwd, enabled: dir.devcontainer === true, unset: containerUnsetFor(credential) }, permissionMode };
         const program = sessionProgram(deps.claudeBin, sessionId, customAgentId, canResume ? resume : null, credential.unset, where);
         const spawnEnv = { ...program.spawnEnv, env: { ...program.spawnEnv.env, ...claudeRendererEnv(sessionId, cwd) } };
         const start = { sessionId, ws, cwd, file: program.file, args: [...program.prefixArgs, ...args], spawnEnv, note: program.note };

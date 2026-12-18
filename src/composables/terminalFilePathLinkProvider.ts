@@ -18,9 +18,9 @@
 import type { Terminal, ILinkProvider, ILink } from "@xterm/xterm";
 import { SOURCE_CODE_EXTENSIONS } from "../../common/sourceExtensions";
 import { browserDisplays } from "../../common/rawContentType";
-import type { FilePathLinkOptions } from "./terminalFilePathLinks";
+import type { FilePathLinkOptions } from "../../common/filePathLinks";
 import { computeRowLinks, MAX_JOINED_ROWS, type TerminalCell, type TerminalRow } from "./terminalWrappedRows";
-import type { FileLocation } from "./filePathLocation";
+import type { FileLocation } from "../../common/filePathLocation";
 import { isWindowsRoot, pathWithinCwd, rebaseOutsideCwd, underRootAsWritten } from "./pathWithinCwd";
 import { joinedPath } from "./grantedTab";
 import { grantKind } from "../../common/fileGrant";
@@ -94,8 +94,7 @@ export function fileViewerRoute(filePath: string): string {
 
 /** An HTML file's URL on the page route, which renders it rather than showing its source — or null
  *  for a path that is not one, or that the route cannot address because it is not under `cwd`. A
- *  backslash is left to the raw route: `pathWithinCwd` reads it as a separator, which on POSIX would
- *  address a different file than the one clicked. */
+ *  backslash is left to the raw route: the page route refuses a path segment that holds one. */
 function htmlPageUrl(filePath: string, cwd: string): string | null {
   if (!HTML_FILE_NAME.test(filePath) || filePath.includes("\\")) return null;
   const pathRel = pathWithinCwd(filePath, cwd);
@@ -186,8 +185,8 @@ function readRow(term: Terminal, bufferLineNumber: number): TerminalRow | null {
   return { cells, isWrapped: line.isWrapped };
 }
 
-// The rows a path on `bufferLineNumber` could run across, and where that line sits among them.
-function readRowsAround(term: Terminal, bufferLineNumber: number): { rows: TerminalRow[]; at: number; firstLine: number } | null {
+// The rows a link on `bufferLineNumber` could run across, and where that line sits among them.
+export function readRowsAround(term: Terminal, bufferLineNumber: number): { rows: TerminalRow[]; at: number; firstLine: number } | null {
   const firstLine = Math.max(1, bufferLineNumber - MAX_JOINED_ROWS);
   const lastLine = Math.min(term.buffer.active.length, bufferLineNumber + MAX_JOINED_ROWS);
   const rows: TerminalRow[] = [];

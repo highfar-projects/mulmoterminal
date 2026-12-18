@@ -26,6 +26,9 @@ import { sendRawFile } from "./sendRawFile.js";
 import { authorizedServingBase, resolveContained, rewriteContainerPath } from "../../files/pathContainment.js";
 import { rootForProjectId } from "../../infra/fs/project-root.js";
 import { loadDirConfig } from "../../config/dir/dir-config.js";
+import { ambiguousRootEntry } from "../../files/ambiguousSpelling.js";
+import { entryKind } from "../../files/entryKind.js";
+import { AMBIGUOUS_FIELD, AMBIGUOUS_STATUS } from "../../../common/ambiguousSpelling.js";
 
 /** Which directory this request may be served from, or the refusal to answer with.
  *
@@ -55,6 +58,11 @@ function servingBase(req: Request, root: string, sessionCwds: Iterable<string>):
   return dir === null ? { kind: "refused", status: 403, error: "cwd is not an active session directory" } : { kind: "ok", dir };
 }
 
+/** The entry at `base` a path that is `~` or starts `~/` or `~\` could also mean, or null. No pane root is involved: the
+ *  raw route serves a path under its base, never a rebased outside one. */
+const inRootAmbiguity = (base: string, rel: string): string | null =>
+  ambiguousRootEntry({ cwd: null, path: rel, within: null }, { base, rootOf: () => null, kindOf: entryKind, backslashNames: path.sep === "/" });
+
 export function mountFilesRoutes(app: Express, deps: { workspace: string; sessionCwds: () => Iterable<string> }): void {
   const root = path.resolve(deps.workspace);
 
@@ -82,6 +90,13 @@ export function mountFilesRoutes(app: Express, deps: { workspace: string; sessio
     // A path a devcontainer session printed names ITS OWN workspaceFolder, not `base.dir` on the
     // host — rewrite it back before containing (see pathContainment.ts's rewriteContainerPath).
     const rewritten = rewriteContainerPath(base.dir, rel, loadDirConfig(base.dir).devcontainerWorkspaceFolder);
+    // A path under the base that is `~` or starts `~/` or `~\` is read from home below, so a `~` folder
+    // or an entry with that exact name at the base would show the wrong file: refuse, as browse does (#4092).
+    const ambiguous = inRootAmbiguity(base.dir, rewritten);
+    if (ambiguous !== null) {
+      res.status(AMBIGUOUS_STATUS).json({ error: `this path could also mean "${ambiguous}" in the folder being served`, [AMBIGUOUS_FIELD]: ambiguous });
+      return;
+    }
     // Contain `path` within the base — tilde-expand, reject `..`/absolute escapes
     // lexically, then symlinks. The same gate the browse routes use, so a path one of them
     // serves is never refused by the other.

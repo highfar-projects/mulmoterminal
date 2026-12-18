@@ -7,7 +7,7 @@
 // writes them as maps, and wrapping ~150 of those in getters would be churn with no invariant
 // to enforce. What DOES belong here is the persistence, because "what is on disk" and "what
 // is in memory" have to agree.
-import { appendFileSync, mkdirSync, promises as fs } from "node:fs";
+import { appendFileSync, mkdirSync, promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
 import { MULMOTERMINAL_HOME, SESSION_ID_RE } from "../config/env.js";
 import { trackPersistQueue } from "./reaping/persist-drain.js";
@@ -24,6 +24,7 @@ import {
   agentConversationRecord,
   applyAgentConversation,
   hydrateAgentConversationInto,
+  sessionsWrittenSince,
   type AgentConversation,
 } from "./list/agent-conversations.js";
 import { applySessionMemo, createMemoWriteGuard, sessionMemoLine, sessionMemoRecord } from "./list/session-memos.js";
@@ -33,11 +34,14 @@ import type { SessionCollection } from "../../common/sessionCollection.js";
 import { isSafeSlug } from "@mulmoclaude/core/collection";
 import { forEachJsonlRecord } from "../infra/fs/jsonl-file.js";
 import { devTerminalCwdLine, hydrateCwdsInto } from "./dev-terminal-cwds.js";
+import { existingWorkspace } from "../config/workspace.js";
+import { createKeySerializer } from "../infra/async/serialize-per-key.js";
 import { parseSessionToolGroups, sessionToolGroupLine, TOOL_GROUP_RESET, type SessionToolGroup } from "./session-tool-groups.js";
 import { allToolsLogLine, parseAllToolsLog } from "./all-tools-log.js";
 import type { ToolGroup } from "../../common/toolGroups.js";
 import { carriesFullGuiMcp } from "./spawn/setup/mcp-config.js";
 import type { Activity, KnownSession, PtyEntry } from "./types.js";
+import type { PermissionAsk } from "./permissionPrompt.js";
 
 // Per-session "working" state, driven by agent hooks (see /api/hook):
 // UserPromptSubmit => the agent started thinking; Stop => it finished. Claude sends those names;
@@ -51,6 +55,9 @@ export const lastHookEvent = new Map<string, string>();
 
 // The AskUserQuestion dialogs each session has open, by tool_use_id (open-questions.ts).
 export const openQuestions = new Map<string, ReadonlySet<string>>();
+
+// The permission dialog each session was last asked about, until the asking agent's next hook moves it on (#4027).
+export const permissionAsks = new Map<string, PermissionAsk>();
 
 // How many prompts each session has reported submitting (its UserPromptSubmit hooks), counted
 // rather than remembered as text. `lastPrompts` is what the header SHOWS and deliberately keeps a
@@ -159,10 +166,20 @@ export const claimedCodexRollouts = new Set<string>();
 // one would silently start double-recording that session's GUI calls — the opposite of cheap.
 export const hookedSessions = new Set<string>();
 
-// Conversation directories already attributed to a session, so one is never mapped to two keys
-// (which would let both cold-resume the same conversation). The session -> conversation mapping
-// itself is persisted; see `antigravityConversations` below.
+// Conversation directories already attributed to a session, so two timing watchers never pick the
+// same one. A hook is not refused for a claim: where one session runs hooks and another only the
+// watcher, the watcher can take the hooked session's directory first, and the hook is still right.
+// The session -> conversation mapping itself is persisted; see `antigravityConversations` below.
 export const claimedAntigravityConversations = new Set<string>();
+
+// The conversation each live antigravity session is known to run (session -> conversation): set when
+// it is resumed or reattached to a known one, or by its first hook. A later hook naming another is
+// ignored (antigravity-attribution.ts). Dropped at reap; the persisted mapping is what a resume reads.
+export const antigravityConfirmedConversations = new Map<string, string>();
+// Reattached agy sessions with no mapping that the scheduled-run log, read at their spawn, marks as a
+// scheduled run or could not be read for: once a run's completion hook is gone its turns cannot be
+// told from a child's, so their hooks bind nothing for the pty's whole life.
+export const antigravityUncheckedSurvivors = new Set<string>();
 
 // Hidden translation-worker sessions run in CLAUDE_CWD — the workspace the user has
 // already trusted — because claude blocks on its workspace-trust dialog in any
@@ -254,6 +271,24 @@ export function isBackgroundSession(id: string): boolean {
   return hiddenSessions.has(id) || backgroundSessions.has(id);
 }
 
+// Sessions started with `spawnBackgroundChat notify:false` (#4046): their finished turns alert
+// nobody. Persisted because tmux keeps the agent running across a server restart, and a live-only
+// mark would start alerting again after one.
+const quietSessions = new Set<string>();
+const QUIET_SESSIONS_FILE = path.join(MULMOTERMINAL_HOME, "quiet-sessions.json");
+export const quietSessionsHydrated = hydrateIdLog(QUIET_SESSIONS_FILE, quietSessions);
+const appendQuietSession = idLogAppender(QUIET_SESSIONS_FILE, "quiet-sessions");
+
+export function markQuietSession(id: string): void {
+  if (!isValidSessionId(id) || quietSessions.has(id)) return;
+  quietSessions.add(id);
+  appendQuietSession(id);
+}
+
+export function isQuietSession(id: string): boolean {
+  return quietSessions.has(id);
+}
+
 // Visible sessions the SERVER spawned that no grid cell has taken yet.
 //
 // A chat started from the collections UI is placed by the browser that asked for it, which covers
@@ -275,17 +310,25 @@ export function isBackgroundSession(id: string): boolean {
 // or the pty was reaped, before anyone opened a tab (Codex, PR #1189).
 // A bot job's shell (backends/botJobs) is the one non-agent kind: it is spawned with no browser
 // either, and adopting it as an agent cell would start that agent in its place.
-const unplacedSessions = new Map<string, UnplacedKind>();
+// An optional third word asks the grid not to move the user's view to the cell (#4046). Absent is
+// reveal, so lines written before it existed, and an older server reading a newer line, behave as
+// they always did.
 export type UnplacedKind = TerminalAgent | "shell";
+interface UnplacedMark {
+  agent: UnplacedKind;
+  reveal: boolean;
+}
+const unplacedSessions = new Map<string, UnplacedMark>();
+const NO_REVEAL_WORD = "noreveal";
 const asUnplacedKind = (value: unknown): UnplacedKind => (value === "shell" ? "shell" : asTerminalAgent(value));
 const UNPLACED_SESSIONS_FILE = path.join(MULMOTERMINAL_HOME, "unplaced-sessions.json");
 export const unplacedSessionsHydrated = (async () => {
   try {
     const contents = await fs.readFile(UNPLACED_SESSIONS_FILE, "utf8");
     for (const line of contents.split("\n")) {
-      const [id, agent] = line.trim().split(/\s+/);
+      const [id, agent, revealWord] = line.trim().split(/\s+/);
       // A line with no agent is one written before this field existed; claude is what those were.
-      if (id && isValidSessionId(id)) unplacedSessions.set(id, asUnplacedKind(agent));
+      if (id && isValidSessionId(id)) unplacedSessions.set(id, { agent: asUnplacedKind(agent), reveal: revealWord !== NO_REVEAL_WORD });
     }
   } catch {
     // absent on first run / unreadable => nothing waiting
@@ -293,10 +336,11 @@ export const unplacedSessionsHydrated = (async () => {
 })();
 let unplacedPersist: Promise<void> = Promise.resolve();
 trackPersistQueue(() => unplacedPersist);
-function appendUnplacedSession(id: string, agent: UnplacedKind): void {
+function appendUnplacedSession(id: string, { agent, reveal }: UnplacedMark): void {
+  const words = reveal ? [id, agent] : [id, agent, NO_REVEAL_WORD];
   unplacedPersist = unplacedPersist
     .then(() => fs.mkdir(MULMOTERMINAL_HOME, { recursive: true }))
-    .then(() => fs.appendFile(UNPLACED_SESSIONS_FILE, `\n${id} ${agent}`))
+    .then(() => fs.appendFile(UNPLACED_SESSIONS_FILE, `\n${words.join(" ")}`))
     .catch((e) => console.error(`[unplaced-sessions] failed to persist: ${messageOf(e)}`));
 }
 // Ids whose mark has been cleared this process. The log is append-only (MULMOTERMINAL_HOME is
@@ -308,10 +352,11 @@ const placedSessions = new Set<string>();
 /** Note that the server spawned a VISIBLE session nobody has a cell for yet. The agent travels
  *  with the id for the same reason it does everywhere else: the cell has to reconnect on the right
  *  endpoint, and by the time this is read the running process may be gone. */
-export function markUnplacedSession(id: string, agent: UnplacedKind = "claude"): void {
+export function markUnplacedSession(id: string, agent: UnplacedKind = "claude", reveal = true): void {
   if (!isValidSessionId(id) || unplacedSessions.has(id)) return;
-  unplacedSessions.set(id, agent);
-  appendUnplacedSession(id, agent);
+  const mark = { agent, reveal };
+  unplacedSessions.set(id, mark);
+  appendUnplacedSession(id, mark);
 }
 
 /** A grid cell has taken this session — or the user closed it, or it ended in a way that would have
@@ -364,8 +409,8 @@ export function unpinSession(id: string): void {
 }
 export const isPinnedSession = (id: string): boolean => pinnedSessions.has(id);
 
-export function unplacedSessionRows(): { id: string; agent: UnplacedKind }[] {
-  return [...unplacedSessions].filter(([id]) => !placedSessions.has(id)).map(([id, agent]) => ({ id, agent }));
+export function unplacedSessionRows(): { id: string; agent: UnplacedKind; reveal: boolean }[] {
+  return [...unplacedSessions].filter(([id]) => !placedSessions.has(id)).map(([id, { agent, reveal }]) => ({ id, agent, reveal }));
 }
 
 /** Whether the phone may list this session: a grid cell, or one on its way to being one.
@@ -505,13 +550,23 @@ export async function refreshUserScheduledSessions(): Promise<boolean> {
   }
 }
 
+/** The same read, for a caller that must decide before it returns (a spawn): one id per scheduled run. */
+export function refreshUserScheduledSessionsSync(): boolean {
+  try {
+    parseSessionIdLog(readFileSync(USER_SCHEDULED_SESSIONS_FILE, "utf8"), isValidSessionId).forEach((id) => userScheduledSessions.add(id));
+    return true;
+  } catch (err) {
+    return isMissingFile(err);
+  }
+}
+
 /** Did the scheduler start this? Asked by the push rules, which suppress background sessions. */
 export function isUserScheduledSession(id: string): boolean {
   return userScheduledSessions.has(id);
 }
 
 /**
- * The two durable answers the Web Push gate needs, read TOGETHER and only once both logs have
+ * The durable answers the Web Push gate needs, read TOGETHER and only once every log has
  * hydrated.
  *
  * One function rather than two calls, because the HAZARD IS THE COMBINATION. Read separately
@@ -521,9 +576,9 @@ export function isUserScheduledSession(id: string): boolean {
  * tmux, so its turn finishing moments after boot is the ordinary case here, not a corner (Codex,
  * PR #1196).
  */
-export async function pushClassification(id: string): Promise<{ background: boolean; userScheduled: boolean }> {
-  await Promise.all([backgroundSessionsHydrated, userScheduledSessionsHydrated]);
-  return { background: isBackgroundSession(id), userScheduled: isUserScheduledSession(id) };
+export async function pushClassification(id: string): Promise<{ background: boolean; userScheduled: boolean; quiet: boolean }> {
+  await Promise.all([backgroundSessionsHydrated, userScheduledSessionsHydrated, quietSessionsHydrated]);
+  return { background: isBackgroundSession(id), userScheduled: isUserScheduledSession(id), quiet: isQuietSession(id) };
 }
 
 // Background workers whose run ENDED BADLY: reached teardown without ever reporting a finished
@@ -586,6 +641,13 @@ export function sessionCwd(id: string): string | null {
   return sessionCwds.get(id) ?? null;
 }
 
+/** The remembered directory, only while it is still an absolute directory that exists: a cold start
+ *  handed a removed worktree would have the agent's config writers create it again before the
+ *  spawn's own check could refuse it. Callers fall back to the request's directory. */
+export function rememberedSessionDir(id: string): string | null {
+  return existingWorkspace(sessionCwd(id));
+}
+
 /** Every remembered session directory, one per session, oldest session first. */
 export async function rememberedSessionCwds(): Promise<string[]> {
   await devTerminalCwdsHydrated;
@@ -603,6 +665,18 @@ function rememberSessionCwd(id: string, cwd: string): void {
     .catch((e) => console.error(`[dev-terminal-cwds] failed to persist: ${messageOf(e)}`));
 }
 
+// Wait for a promise chain that can grow while it is awaited, until it stops moving, and take
+// `snapshot` with no await between the final comparison and it: nothing can be queued in between.
+async function untilSettled<T>(chain: () => Promise<void>, snapshot: () => T): Promise<T> {
+  for (let tail = chain(); ; tail = chain()) {
+    await tail;
+    if (tail === chain()) return snapshot();
+  }
+}
+
+// A log's refreshes run one after another, so a later read is also published later.
+const oneRefreshPerLog = createKeySerializer();
+
 // One agent's session -> conversation log. codex and antigravity both mint their own id and both
 // only learn it after the spawn, so each keeps this map on disk: one that dies with the process
 // leaves the conversation there with nothing pointing at it. Separate files, one shape.
@@ -616,7 +690,7 @@ function conversationLog(fileName: string, label: string) {
 
   const hydrated: Promise<void> = (async () => {
     try {
-      // Streamed rather than read whole: one line per spawn, and nothing prunes it.
+      // Streamed rather than read whole: a line per conversation recorded or corrected, and nothing prunes it.
       await forEachJsonlRecord(file, (parsed) => {
         const record = agentConversationRecord(parsed, isValidSessionId);
         if (record) hydrateAgentConversationInto(conversations, writtenIds, record);
@@ -628,24 +702,45 @@ function conversationLog(fileName: string, label: string) {
 
   let persist: Promise<void> = Promise.resolve();
   trackPersistQueue(() => persist);
+  // Which write last touched each session, and the sessions whose own append failed: a refresh
+  // protects only those written after its read began, and those (#4077).
+  let writeCount = 0;
+  const lastWriteOf = new Map<string, number>();
+  const unpersisted = new Set<string>();
 
   // Re-read the file, folding in lines appended SINCE the last read. ~/.mulmoterminal is shared by
   // every MulmoTerminal process on the machine, and a hydration done once at boot never sees a
   // session another process started later — its tmux session is visible to an occupancy check, but
   // nothing here ties the key to a directory, so the check reads the worktree as free (#1534
   // review). Whole-file rather than offset-tracked: the logs are a few KB and append-only, and
-  // `hydrateAgentConversationInto` already makes a replay idempotent (newest line wins, own writes
-  // protected by `writtenIds`).
-  async function refresh(): Promise<void> {
+  // `hydrateAgentConversationInto` already makes a replay idempotent (newest line wins).
+  //
+  // This process's own writes are waited onto disk first, so only those made during the read (and
+  // any that failed) are protected. Protecting every write since boot, as boot hydration must, let a
+  // session this process once recorded keep its answer over a later correction from another server.
+  //
+  // Folded aside and merged only once the read is complete: the stream yields between lines, and a
+  // session's older line (a guess a hook later corrected) must never be what a reader sees meanwhile.
+  //
+  // Serialized: two reads running at once can finish in either order, and the earlier observation
+  // published last would put back an answer the later one had already replaced.
+  async function readAndMerge(): Promise<void> {
     await hydrated;
+    const sinceWrite = await untilSettled(
+      () => persist,
+      () => writeCount,
+    );
+    const folded = new Map<string, AgentConversation>();
     try {
       await forEachJsonlRecord(file, (parsed) => {
         const record = agentConversationRecord(parsed, isValidSessionId);
-        if (record) hydrateAgentConversationInto(conversations, writtenIds, record);
+        if (record) applyAgentConversation(folded, record);
       });
     } catch {
-      // absent / unreadable => nothing new to fold in
+      return; // absent / unreadable => nothing new to fold in
     }
+    const written = sessionsWrittenSince(lastWriteOf, sinceWrite, unpersisted);
+    folded.forEach((record) => hydrateAgentConversationInto(conversations, written, record));
   }
 
   function remember(sessionId: string, conversationId: string, cwd: string): void {
@@ -654,17 +749,27 @@ function conversationLog(fileName: string, label: string) {
     if (known?.conversationId === conversationId && known.cwd === cwd) return; // already the answer; appending would only grow the log
     // Carried over rather than re-stamped: a session relaunched somewhere else appends a second
     // line, and taking the clock there would make `startedAt` mean "last written", which is not
-    // what a reader sorting by it would get. The first line for a session is written at its spawn.
+    // what a reader sorting by it would get. The first line for a session is written when its conversation is first known (a hook, the watcher, a resume).
     const record: AgentConversation = { sessionId, conversationId, cwd, startedAt: known?.startedAt ?? Date.now() };
     writtenIds.add(sessionId);
+    writeCount += 1;
+    lastWriteOf.set(sessionId, writeCount);
     applyAgentConversation(conversations, record);
     persist = persist
       .then(() => fs.mkdir(MULMOTERMINAL_HOME, { recursive: true }))
       .then(() => fs.appendFile(file, agentConversationLine(record)))
-      .catch((e) => console.error(`[${label}] failed to persist: ${messageOf(e)}`));
+      .then(
+        () => {
+          unpersisted.delete(sessionId);
+        },
+        (e) => {
+          unpersisted.add(sessionId);
+          console.error(`[${label}] failed to persist: ${messageOf(e)}`);
+        },
+      );
   }
 
-  return { conversations, hydrated, remember, refresh };
+  return { conversations, hydrated, remember, refresh: () => oneRefreshPerLog(file, readAndMerge) };
 }
 
 // Seed a claimed set with every conversation the log already maps, once it is read. The claims are
@@ -695,6 +800,8 @@ export const antigravityConversationsHydrated = antigravityLog.hydrated;
 /** Map a session to the agy conversation it is running, and persist it. */
 export const rememberAntigravityConversation = antigravityLog.remember;
 seedClaimsFromLog(antigravityLog, claimedAntigravityConversations);
+/** Fold in what another process recorded since the last read. */
+export const refreshAntigravityConversations = antigravityLog.refresh;
 
 // The same, for codex: which rollout each codex session runs, so a cold reconnect can resume it
 // with `codex resume <id>`.

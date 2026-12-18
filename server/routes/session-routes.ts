@@ -6,8 +6,12 @@
 // a summarizer, which belongs to the title machinery index.ts still owns.
 import type { Express, Request, Response } from "express";
 import { promises as fs } from "node:fs";
+import { stat } from "node:fs/promises";
+import os from "node:os";
 import { hasErrnoCode } from "../errors.js";
 import { SESSION_ID_RE } from "../config/env.js";
+import { replyFiles } from "../session/transcript/reply-files.js";
+import type { ReplyFilesResponse } from "../../common/replyFiles.js";
 import { normalizeAgent, workspaceForRoute } from "./routeParams.js";
 import { cwdForSessionHydrated } from "../session/session-cwd.js";
 import { isProbeSessionId } from "../agents/probe/probe-session.js";
@@ -404,6 +408,23 @@ async function lastTurn(req: Request, res: Response) {
   res.json({ ...turn, text: formatHandoff({ label: await originLabel(agent, cwd), cwd }, turn, undefined, shape) });
 }
 
+// The files the last reply names that exist now, absolute, for the strip in the Files pane (#4033).
+// The candidates come from the agent's own log on this side; relative ones resolve against the
+// session's directory, or the `?cwd=` the other session routes also take.
+async function lastTurnFiles(req: Request, res: Response) {
+  const target = await sessionRouteTarget(req, res);
+  if (target === null) return;
+  const { session, cwd } = target;
+  const transcriptId = transcriptIdOf(session);
+  const turn = transcriptId === null ? EMPTY_TURN : await sessionLastTurn(cwd, transcriptId, normalizeAgent(req.query.agent));
+  const files = await replyFiles(turn.reply, cwd, {
+    home: os.homedir(),
+    windowsPaths: process.platform === "win32",
+    isFile: async (absPath) => (await stat(absPath)).isFile(),
+  });
+  res.json({ files } satisfies ReplyFilesResponse);
+}
+
 // Every exchange since the last relay to the asking cell's directory (#3389). Answers the text and
 // the marker to record; the marker moves only through relay-mark, once the browser has pasted.
 async function relaySince(req: Request, res: Response) {
@@ -731,6 +752,7 @@ export function mountSessionRoutes(app: Express, deps: SessionRouteDeps): void {
   app.get("/api/transcript/timeline", toolTimeline);
   app.get("/api/transcript/prompts", userPrompts);
   app.get("/api/transcript/last-turn", lastTurn);
+  app.get("/api/transcript/last-turn-files", lastTurnFiles);
   app.get("/api/transcript/relay", relaySince);
   app.post("/api/transcript/relay-mark", relayMark);
   app.get("/api/transcript/view", (req, res) => transcriptPage(req, res, deps.agentOfSession));
@@ -746,14 +768,14 @@ export function mountSessionRoutes(app: Express, deps: SessionRouteDeps): void {
   // same until someone adds a caller.
   app.get("/api/sessions/unplaced", async (_req, res) => {
     await Promise.all([unplacedSessionsHydrated, placedSessionsHydrated]);
-    const sessions = unplacedSessionRows().map(({ id, agent }) => {
+    const sessions = unplacedSessionRows().map(({ id, agent, reveal }) => {
       const entry = ptys.get(id);
       // A session whose PTY is gone (the server restarted, tmux ended) is still worth adopting —
       // the cell resumes it from disk. The AGENT comes from the mark rather than the entry for
       // exactly that case: a codex session adopted as claude reconnects on the wrong endpoint, and
       // the entry that would have said so is what is missing (Codex, PR #1189). The live entry
       // still wins when there is one — it is the process actually running.
-      return { id, agent: entry?.agent ?? agent, cwd: entry?.cwd ?? null };
+      return { id, agent: entry?.agent ?? agent, cwd: entry?.cwd ?? null, reveal };
     });
     // Fork-only: openCell's sessions on a remote host (WSL), which the grid adopts as remote cells.
     res.json({ sessions: [...sessions, ...remoteUnplacedRows()] });

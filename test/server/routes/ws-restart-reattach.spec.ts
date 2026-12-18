@@ -39,10 +39,16 @@ const mocks = vi.hoisted(() => ({
 
 // Replaced by a test that holds the GUI tool restriction log back, as a restart can.
 const restrictionLog = { hydrated: Promise.resolve() };
+// And the remembered-directory log, which the session's directory is read from.
+const cwdLog = { hydrated: Promise.resolve() };
+const markDevTerminalSession = vi.fn();
 vi.mock("../../../server/session/registry.js", () => ({
   ptys: mocks.ptys,
   sessionCwd: () => mocks.rememberedCwd,
-  devTerminalCwdsHydrated: Promise.resolve(),
+  rememberedSessionDir: () => mocks.rememberedCwd,
+  get devTerminalCwdsHydrated() {
+    return cwdLog.hydrated;
+  },
   antigravityConversations: new Map(),
   antigravityConversationsHydrated: Promise.resolve(),
   museConversations: new Map(),
@@ -53,7 +59,7 @@ vi.mock("../../../server/session/registry.js", () => ({
   get guiGroupRestrictionsHydrated() {
     return restrictionLog.hydrated;
   },
-  markDevTerminalSession: vi.fn(),
+  markDevTerminalSession,
   markAttachedSessionPlaced: vi.fn(),
 }));
 
@@ -114,8 +120,11 @@ vi.mock("../../../server/session/accounts/account-sessions.js", () => ({
   rememberAccountSession: vi.fn(),
 }));
 
-const registeredGuiMcpGroups = vi.fn(() => Promise.resolve(["render"]));
-vi.mock("../../../server/infra/process/gui-mcp-registration.js", () => ({ registeredGuiMcpGroups }));
+const registeredGuiMcpGroups = vi.fn<(cwd?: string, groups?: string) => Promise<string[]>>(() => Promise.resolve(["render"]));
+vi.mock("../../../server/infra/process/gui-mcp-registration.js", () => ({
+  registeredGuiMcpGroups,
+  groupsForDirectoryConfig: (cwd: string) => registeredGuiMcpGroups(cwd, "all-groups").catch(() => null),
+}));
 
 vi.mock("../../../server/config/worktree/worktree-env.js", () => ({
   ensureWorktreeEnv: vi.fn(() => {
@@ -185,6 +194,7 @@ beforeEach(() => {
   account.bound = false;
   dir = mkdtempSync(path.join(tmpdir(), "mt-ws-restart-"));
   restrictionLog.hydrated = Promise.resolve();
+  cwdLog.hydrated = Promise.resolve();
 });
 afterEach(() => {
   mocks.ptys.clear();
@@ -196,12 +206,33 @@ describe("/ws/codex after a server restart (tmux survivor, no live pty)", () => 
   // so the groups must come from where the session really runs (the remembered cwd, #1514's
   // shape). Still read rather than skipped: if tmux dies between this handler and the spawn, the
   // fresh codex that ptySpawn's fallback starts must not come up with no GUI tools at all.
-  it("keeps the id, passes no resume id, and reads the groups from the session's own cwd", async () => {
+  // And it runs there too (#4076): the spawn, which records the entry's cwd and is what starts a
+  // fresh codex if tmux died meanwhile, takes the same directory as the groups.
+  it("keeps the id, passes no resume id, and reads the groups and spawns in the session's own cwd", async () => {
     mocks.tmuxHas = true;
     mocks.rememberedCwd = "/where-it-really-runs";
     await handleCodexConnection(makeDeps(), fakeWs() as unknown as WebSocket, request(`&gui=0&session=${SID}`));
     expect(registeredGuiMcpGroups).toHaveBeenCalledWith("/where-it-really-runs", expect.anything());
-    expect(spawnCodexPty).toHaveBeenCalledWith(SID, expect.anything(), null, dir, false, { mcpGroups: ["render"], alwaysOnOnly: [] });
+    expect(spawnCodexPty).toHaveBeenCalledWith(SID, expect.anything(), null, "/where-it-really-runs", false, { mcpGroups: ["render"], alwaysOnOnly: [] });
+    expect(markDevTerminalSession).toHaveBeenCalledWith(SID, "/where-it-really-runs");
+  });
+
+  // The admission reads the remembered directory, so it must wait for that log: read early it sees
+  // nothing and admits, records and spawns in the request's default workspace (#4076).
+  it("admits and spawns nothing until the remembered directories have been read", async () => {
+    mocks.tmuxHas = true;
+    let release: () => void = () => {};
+    cwdLog.hydrated = new Promise<void>((resolve) => (release = resolve));
+    const ws = fakeWs();
+    const connection = handleCodexConnection(makeDeps(), ws as unknown as WebSocket, request(`&gui=0&session=${SID}`));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(markDevTerminalSession).not.toHaveBeenCalled();
+    expect(spawnCodexPty).not.toHaveBeenCalled();
+    mocks.rememberedCwd = "/where-it-really-runs";
+    release();
+    await connection;
+    expect(spawnCodexPty).toHaveBeenCalledWith(SID, expect.anything(), null, "/where-it-really-runs", false, expect.anything());
+    expect(JSON.parse(ws.sent[0] ?? "{}")).toMatchObject({ type: "session", cwd: "/where-it-really-runs" });
   });
 
   it("hands a codex grid cell render on top of whatever its directory registered (#3858)", async () => {

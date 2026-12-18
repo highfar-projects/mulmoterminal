@@ -57,6 +57,15 @@ describe("FilesPane", () => {
 
   // The pane beside a zoomed grid cell has no route, no ?cwd= and no "is it open" — it is
   // handed a directory and mounted. That the overlay ALSO uses it is covered by its own spec.
+  // The grid puts the strip of the last reply's files here (#4033): under the header, above the tree.
+  it("renders its strip slot between the header and the tree", async () => {
+    const w = mount(FilesPane, { props: { cwd: "/proj" }, slots: { strip: '<div data-testid="strip-sentinel" />' } });
+    await flushPromises();
+    const html = w.html();
+    expect(html.indexOf("strip-sentinel")).toBeGreaterThan(html.indexOf("</header>"));
+    expect(html.indexOf("strip-sentinel")).toBeLessThan(html.indexOf('data-testid="files-tree"'));
+  });
+
   it("browses and opens a file from nothing but a cwd prop", async () => {
     const w = mount(FilesPane, { props: { cwd: "/proj" } });
     await flushPromises();
@@ -205,13 +214,22 @@ describe("FilesPane leaving mid-unmount", () => {
       return { ok: false, status: 409, json: async () => ({ error: "file changed on disk", version: "v9" }) };
     }) as unknown as typeof fetch;
 
-    const flushing = (w.vm as unknown as { flush: () => Promise<void> }).flush();
+    const flushing = (w.vm as unknown as { flush: () => Promise<boolean> }).flush();
     w.unmount(); // the editor is destroyed while the write is in flight
-    await flushing;
+    // The host closes the pane on this answer: banked is kept, whatever the pane did meanwhile.
+    expect(await flushing).toBe(true);
     await flushPromises();
 
     const calls = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
     expect(calls.some((u) => u.includes("/backup"))).toBe(true);
+  });
+
+  it("tells the host a parting save landed when the pane unmounts while it is out", async () => {
+    const w = await openFileAndEdit();
+    globalThis.fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ version: "v2" }) })) as unknown as typeof fetch;
+    const flushing = (w.vm as unknown as { flush: () => Promise<boolean> }).flush();
+    w.unmount();
+    expect(await flushing).toBe(true);
   });
 
   // Clearing `dirty` on a failed backup would leave the only copy nowhere and say it was fine.

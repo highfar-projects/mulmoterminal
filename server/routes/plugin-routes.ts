@@ -10,16 +10,23 @@ import type { Express } from "express";
 import { CLAUDE_CWD, PORT } from "../config/env.js";
 import { messageOf } from "../errors.js";
 import { isRecord } from "../../common/isRecord.js";
-import { backgroundMarkers, markFailedWorker, markSessionPlaced, markUnplacedSession, rememberSessionCollection } from "../session/registry.js";
+import {
+  backgroundMarkers,
+  markFailedWorker,
+  markQuietSession,
+  markSessionPlaced,
+  markUnplacedSession,
+  rememberSessionCollection,
+} from "../session/registry.js";
 import { runWithHiddenMarker } from "../session/transcript/hiddenMarker.js";
 import { registerClaudeCompletionHook } from "../session/activity/completion-hooks.js";
 import { agentCarriesFullGuiMcp } from "../../common/guiMcpAgents.js";
 import { backgroundChatMessage, parseBackgroundChat, spawnModeFor, type SpawnMode } from "../session/scheduled/background-chat.js";
 import type { TerminalAgent } from "../../common/sessionAgent.js";
-import { registeredGuiMcpGroups } from "../infra/process/gui-mcp-registration.js";
+import { groupsForDirectoryConfig } from "../infra/process/gui-mcp-registration.js";
 import { syncCursorDirectoryMcp } from "../agents/cursor/cursor-mcp.js";
 import { resolveSpawnCollection } from "../session/spawn/spawn-collection.js";
-import { TOOL_GROUPS, type ToolGroup } from "../../common/toolGroups.js";
+import { type ToolGroup } from "../../common/toolGroups.js";
 import { codexifySkillSeed } from "../agents/codex/codex-skills.js";
 import { SESSION_HEADER, sessionIdFromHeader } from "../backends/files/presentPathRoot.js";
 import { cwdForSession, cwdForSessionHydrated } from "../session/session-cwd.js";
@@ -96,10 +103,10 @@ function spawnSeededSession(
     mcpGroups,
     cwd,
     guiGroups,
-  }: { sessionId: string; message: string; mcpGroups: readonly ToolGroup[]; cwd: string; guiGroups: readonly ToolGroup[] | null },
+  }: { sessionId: string; message: string; mcpGroups: readonly ToolGroup[] | null; cwd: string; guiGroups: readonly ToolGroup[] | null },
 ): void {
-  // GUI MCP: every branch below keeps the full toolset regardless of the directory, and that is a
-  // decision rather than an oversight. `carriesFullGuiMcp()` is consulted inside each spawner —
+  // GUI MCP: the claude, codex and copilot branches keep the full toolset regardless of the directory,
+  // and that is a decision rather than an oversight. `carriesFullGuiMcp()` is consulted inside each spawner —
   // claude's `attachGuiMcp` defaults true and codex is passed `true` here — so a seeded chat gets
   // the generated `--mcp-config` even when it runs in a project directory, where a plain CELL
   // would instead read the user's own `.mcp.json`.
@@ -118,7 +125,7 @@ function spawnSeededSession(
   else if (mode === "muse-run") deps.spawnMusePty(sessionId, null, null, cwd, { mcpGroups, initialPrompt });
   // A seeded copilot chat carries the whole GUI MCP (attachGuiMcp = true): it has no cell, which is
   // the same reason claude and codex get it here.
-  else if (mode === "copilot-run") deps.spawnCopilotPty(sessionId, null, null, cwd, true, { mcpGroups, initialPrompt, guiGroups: limit });
+  else if (mode === "copilot-run") deps.spawnCopilotPty(sessionId, null, null, cwd, true, { mcpGroups: mcpGroups ?? [], initialPrompt, guiGroups: limit });
   // Cursor reaches its groups through a file in the directory, written and approved by the caller
   // before this runs (cursor-mcp.ts). The list is passed anyway, as muse's is: the bridge cannot
   // inherit anything from cursor, so it asks which session it belongs to and is told these groups
@@ -136,14 +143,14 @@ function spawnSeededSession(
 function spawnOpenedAgent(
   deps: PluginRouteDeps,
   agent: TerminalAgent,
-  { sessionId, cwd, mcpGroups, prompt }: { sessionId: string; cwd: string; mcpGroups: readonly ToolGroup[]; prompt: string | null },
+  { sessionId, cwd, mcpGroups, prompt }: { sessionId: string; cwd: string; mcpGroups: readonly ToolGroup[] | null; prompt: string | null },
 ): void {
   const initialPrompt = prompt === null ? null : codexifySkillSeed(prompt);
   if (agent === "codex") deps.spawnCodexPty(sessionId, null, null, cwd, true, { initialPrompt });
   else if (agent === "antigravity") deps.spawnAntigravityPty(sessionId, null, null, cwd, { mcpGroups, initialPrompt });
   else if (agent === "grok") deps.spawnGrokPty(sessionId, null, null, cwd, { mcpGroups, initialPrompt });
   else if (agent === "muse") deps.spawnMusePty(sessionId, null, null, cwd, { mcpGroups, initialPrompt });
-  else if (agent === "copilot") deps.spawnCopilotPty(sessionId, null, null, cwd, true, { mcpGroups, initialPrompt });
+  else if (agent === "copilot") deps.spawnCopilotPty(sessionId, null, null, cwd, true, { mcpGroups: mcpGroups ?? [], initialPrompt });
   else if (agent === "cursor") deps.spawnCursorPty(sessionId, null, null, cwd, { mcpGroups, initialPrompt });
   else deps.spawnClaudePty(sessionId, null, null, { cwd, ...(prompt === null ? {} : { initialPrompt: prompt }) });
 }
@@ -172,13 +179,13 @@ function spawnCwdFor(project: string | null): string | null {
  *
  *  Read from the SPAWN's directory, not the workspace: those config files live in the directory
  *  the session runs in, so a chat spawned in a project must be told what that project registered. */
-async function groupsForSpawn(agent: TerminalAgent, cwd: string): Promise<readonly ToolGroup[]> {
+async function groupsForSpawn(agent: TerminalAgent, cwd: string): Promise<readonly ToolGroup[] | null> {
   // DERIVED, not listed: an agent that carries the whole GUI MCP on a per-spawn flag has no use for
   // the directory's registered groups, and the membership of that set already lives in
   // common/guiMcpAgents.ts. The list here was written when it held three agents, and a sixth would
   // have been added to the wrong side of it by anyone reading the names rather than the rule — so
   // an eighth lands on the right side without an edit here.
-  return agentCarriesFullGuiMcp(agent) ? [] : await registeredGuiMcpGroups(cwd, TOOL_GROUPS).catch(() => []);
+  return agentCarriesFullGuiMcp(agent) ? [] : await groupsForDirectoryConfig(cwd);
 }
 
 const markFailedOnError =
@@ -199,7 +206,7 @@ export function mountPluginRoutes(app: Express, deps: PluginRouteDeps): void {
   app.post("/api/plugin/spawnBackgroundChat", async (req, res) => {
     const parsed = parseBackgroundChat(req.body);
     if (!parsed.ok) return res.json({ message: parsed.message });
-    const { agent, collection, draft, draftInChat, hidden, message, project, guiGroups } = parsed.request;
+    const { agent, collection, draft, draftInChat, hidden, notify, reveal, message, project, guiGroups } = parsed.request;
     const cwd = spawnCwdFor(project);
     if (cwd === null) return res.json({ message: `spawnBackgroundChat: unknown project '${project?.replace(/[\r\n]/g, " ") ?? ""}'.` });
     const sessionId = randomUUID();
@@ -210,10 +217,10 @@ export function mountPluginRoutes(app: Express, deps: PluginRouteDeps): void {
     // The DISK append is deliberately not awaited — see rememberSessionCollection for why a lost
     // one costs a glyph after a restart and nothing the caller could act on.
     const [mcpGroups, startedFrom] = await Promise.all([groupsForSpawn(agent, cwd), resolveSpawnCollection(collection, cwd)]);
-    // Cursor's groups do not travel in the spawn call: they are written into `.cursor/mcp.json` and
-    // approved, both of which must finish before the agent starts reading either (cursor-mcp.ts).
+    // Cursor's groups go into `.cursor/mcp.json` and are approved here, both of which must finish
+    // before the agent reads either (cursor-mcp.ts); the spawn records them for the session as well.
     // A fresh id, so this is never a reattach — the guard the ws route needs has nothing to guard.
-    if (agent === "cursor") await syncCursorDirectoryMcp(cwd, mcpGroups);
+    if (agent === "cursor" && mcpGroups !== null) await syncCursorDirectoryMcp(cwd, mcpGroups);
     try {
       runWithHiddenMarker(hidden, sessionId, backgroundMarkers, () =>
         spawnSeededSession(deps, spawnModeFor(agent, draft, draftInChat), { sessionId, message, mcpGroups, cwd, guiGroups }),
@@ -221,6 +228,7 @@ export function mountPluginRoutes(app: Express, deps: PluginRouteDeps): void {
       // After the spawn, like the marks below: a launch that threw has no session, and a record
       // for one would sit in the log forever describing nothing.
       if (startedFrom) rememberSessionCollection(sessionId, startedFrom);
+      if (!notify) markQuietSession(sessionId);
       // The session that asked is the one sendToSession lets talk to this one (#3404).
       const caller = sessionIdFromHeader(req.get(SESSION_HEADER));
       if (caller) spawnedSessions.recordSpawn(sessionId, caller);
@@ -228,7 +236,7 @@ export function mountPluginRoutes(app: Express, deps: PluginRouteDeps): void {
       // places it immediately (useChatLauncher), and this covers every other caller — an agent
       // calling the tool from another session, with no tab open at all. The mark is cleared the
       // moment any cell attaches, so the browser-placed case does not come back as a duplicate.
-      if (!hidden) markUnplacedSession(sessionId, agent);
+      if (!hidden) markUnplacedSession(sessionId, agent, reveal);
       if (hidden) {
         deps.registerBackgroundSession(sessionId);
         // A hidden worker is invisible on purpose, which is exactly why a FAILED one needs a
@@ -519,7 +527,7 @@ async function openLocalCell(deps: PluginRouteDeps, request: OpenCellRequest, ca
     // Everything awaited comes BEFORE the mark: between the mark and the spawn, a grid sweeping on
     // some other session's announcement would adopt this id with no process behind it yet.
     const mcpGroups = kind === "shell" ? [] : await groupsForSpawn(kind, cwd);
-    if (kind === "cursor") await syncCursorDirectoryMcp(cwd, mcpGroups);
+    if (kind === "cursor" && mcpGroups !== null) await syncCursorDirectoryMcp(cwd, mcpGroups);
     markUnplacedSession(sessionId, kind);
     if (kind === "shell") deps.spawnShellCellPty(sessionId, cwd);
     else {

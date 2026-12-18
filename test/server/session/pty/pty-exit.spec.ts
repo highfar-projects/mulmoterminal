@@ -11,11 +11,15 @@ import { STARTUP_WINDOW_MS } from "../../../../common/endedCellClose";
 
 const hasSession = vi.fn<(id: string) => boolean>(() => false);
 const takeRecord = vi.fn<(id: string) => string | null>(() => null);
+const heldIds = vi.fn<() => Promise<string[] | null>>(async () => []);
 vi.mock("../../../../server/infra/process/tmux.js", () => ({
   tmuxHasSession: (id: string) => hasSession(id),
   tmuxIsPsmux: () => false,
   tmuxTakePaneExitRecord: (id: string) => takeRecord(id),
+  tmuxHeldSessionIdsAsync: () => heldIds(),
 }));
+// The announcement waits on tmux's answer.
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 // The real one appends to ~/.mulmoterminal, which a spec must not write.
 const placed = vi.hoisted(() => ({ ids: [] as string[] }));
@@ -26,6 +30,10 @@ vi.mock("../../../../server/session/registry.js", async (importOriginal) => ({
 
 const { closedOnRequest, isCurrentPty, ptyExitDisposition, reportPtyExit, sessionEndedForCell } = await import("../../../../server/session/pty/pty-exit.js");
 const { ptys } = await import("../../../../server/session/registry.js");
+const { onCellCloseDecided } = await import("../../../../server/session/cell-close-announce.js");
+// What every grid was told to close (#4073): an agent's own ending, never a shell's or a requested close.
+const announced: string[] = [];
+onCellCloseDecided((event) => announced.push(event.sessionId));
 
 type Entry = NonNullable<ReturnType<typeof ptys.get>>;
 // Only `tmux` and `ws` are read here; the rest of the entry stands in for a live pty.
@@ -39,9 +47,12 @@ const register = (id: string, tmux: boolean, ws: unknown = null): Entry => {
 beforeEach(() => {
   ptys.clear();
   placed.ids.length = 0;
+  announced.length = 0;
   // Cleared, not just re-stubbed: the "never asks tmux" assertion below reads the CALL COUNT, and
   // a shared mock carries the previous test's calls into it.
   hasSession.mockClear();
+  heldIds.mockClear();
+  heldIds.mockImplementation(async () => []);
   hasSession.mockReturnValue(false);
   takeRecord.mockClear();
   takeRecord.mockReturnValue(null);
@@ -98,6 +109,9 @@ describe("reportPtyExit — applying the decision", () => {
     expect(handlePtyExit(id, vi.fn())).toBe("keep");
     await runCompletionHook(id, { didError: false }, "codex-rollout");
     expect(recorder).not.toHaveBeenCalled();
+    // It still takes the teardown, so the run is filed when its session goes.
+    await runCompletionHook(id, { didError: true }, "teardown");
+    expect(recorder).toHaveBeenCalledExactlyOnceWith({ didError: true });
   });
 
   it("reaps when the tmux session went with the program", () => {
@@ -231,17 +245,21 @@ describe("isCurrentPty", () => {
 describe("reportPtyExit — the unplaced mark of a session that ended", () => {
   const exitAfter = (lifetimeMs: number) => ({ exitCode: 0, signal: undefined, lifetimeMs });
 
-  it("is dropped when the agent ended after it had started", () => {
+  it("is dropped when the agent ended after it had started", async () => {
     register("s-1", true);
     reportPtyExit("s-1", ptys.get("s-1") ?? entryOf(true), exitAfter(STARTUP_WINDOW_MS), vi.fn());
     expect(placed.ids).toEqual(["s-1"]);
+    await settle();
+    expect(announced).toEqual(["s-1"]);
   });
 
-  it("is dropped for a reattached pty however soon the agent ended", () => {
+  it("is dropped for a reattached pty however soon the agent ended", async () => {
     const entry = register("s-1", true);
     entry.reattached = true;
     reportPtyExit("s-1", entry, exitAfter(0), vi.fn());
     expect(placed.ids).toEqual(["s-1"]);
+    await settle();
+    expect(announced).toEqual(["s-1"]);
   });
 
   it.each([
@@ -249,7 +267,7 @@ describe("reportPtyExit — the unplaced mark of a session that ended", () => {
     { name: "the agent died while starting", tmuxAlive: false, lifetimeMs: STARTUP_WINDOW_MS - 1, cwd: "/repo", stale: false },
     { name: "it runs in a worktree", tmuxAlive: false, lifetimeMs: 60_000, cwd: "/home/me/proj/.claude/worktrees/proj-0123abcd/task", stale: false },
     { name: "the exit is a stale one after the id was reused", tmuxAlive: false, lifetimeMs: 60_000, cwd: "/repo", stale: true },
-  ])("is kept when $name", ({ tmuxAlive, lifetimeMs, cwd, stale }) => {
+  ])("is kept when $name", async ({ tmuxAlive, lifetimeMs, cwd, stale }) => {
     const registered = register("s-1", true);
     registered.cwd = cwd;
     const exiting = stale ? { ...entryOf(true), cwd } : registered;
@@ -258,6 +276,8 @@ describe("reportPtyExit — the unplaced mark of a session that ended", () => {
     reportPtyExit("s-1", exiting, exitAfter(lifetimeMs), vi.fn());
 
     expect(placed.ids).toEqual([]);
+    await settle();
+    expect(announced).toEqual([]);
   });
 });
 
@@ -300,10 +320,13 @@ describe("reportPtyExit — a session the close route ended", () => {
     return { exiting, frames };
   };
 
-  it("drops its unplaced mark, so no grid adopts it later", () => {
+  it("drops its unplaced mark, so no grid adopts it later", async () => {
     const { exiting } = recordingEntry(true);
     reportPtyExit("s-1", exiting, SIGHUPED_CLIENT, vi.fn());
     expect(placed.ids).toEqual(["s-1"]);
+    // The close route announces it, once tmux is really gone; this exit runs even when the kill failed (#4073).
+    await settle();
+    expect(announced).toEqual([]);
   });
 
   it("reports exit code 0, not the SIGHUPed client's", () => {
@@ -320,11 +343,13 @@ describe("reportPtyExit — a session the close route ended", () => {
   });
 
   // A restart or token switch exits `gone` the same way, but did not ask for the cell to close.
-  it("leaves the client's code alone when no close was requested", () => {
+  it("leaves the client's code alone when no close was requested", async () => {
     const { exiting, frames } = recordingEntry(false);
     reportPtyExit("s-1", exiting, SIGHUPED_CLIENT, vi.fn());
     expect(frames[0]?.exitCode).toBe(1);
     expect(placed.ids).toEqual([]);
+    await settle();
+    expect(announced).toEqual([]);
   });
 });
 
@@ -340,7 +365,7 @@ describe("reportPtyExit — the program's own exit code", () => {
     { record: "137", exitCode: 137 },
     { record: "139", exitCode: 139 },
     { record: "1", exitCode: 1 },
-  ])("sends $exitCode for a record of $record and keeps the session adoptable", ({ record, exitCode }) => {
+  ])("sends $exitCode for a record of $record and keeps the session adoptable", async ({ record, exitCode }) => {
     const { exiting, frames } = registerRecording();
     takeRecord.mockReturnValue(record);
 
@@ -349,9 +374,11 @@ describe("reportPtyExit — the program's own exit code", () => {
     expect(takeRecord).toHaveBeenCalledWith("s-1");
     expect(frames[0]?.exitCode).toBe(exitCode);
     expect(placed.ids).toEqual([]);
+    await settle();
+    expect(announced).toEqual([]);
   });
 
-  it("closes as before for a recorded clean exit", () => {
+  it("closes as before for a recorded clean exit", async () => {
     const { exiting, frames } = registerRecording();
     takeRecord.mockReturnValue("0");
 
@@ -359,17 +386,47 @@ describe("reportPtyExit — the program's own exit code", () => {
 
     expect(frames[0]?.exitCode).toBe(0);
     expect(placed.ids).toEqual(["s-1"]);
+    await settle();
+    expect(announced).toEqual(["s-1"]);
   });
 
   // On a host without tmux a launcher or bot job reports its shell's real code, which is its last
   // command's — it must still be decided as before, not kept as a crash.
-  it("decides a shell pty's unplaced mark without its exit code", () => {
+  it("decides a shell pty's unplaced mark without its exit code", async () => {
     const exiting = register("s-1", false);
     exiting.agent = "shell";
 
     reportPtyExit("s-1", exiting, { ...EXIT, exitCode: 1 }, vi.fn());
 
     expect(placed.ids).toEqual(["s-1"]);
+    // A finished launcher keeps its result and its Relaunch, whichever of frame and push lands first (#4073).
+    await settle();
+    expect(announced).toEqual([]);
+  });
+
+  // node-pty gives a signalled direct process code 0, so only the signal says it did not end cleanly.
+  it.each([
+    { name: "a direct agent killed by a signal", tmux: false, signal: 9, announces: false },
+    { name: "a direct agent that exited", tmux: false, signal: undefined, announces: true },
+    // A tmux client's own signal says nothing about the program, whose code comes from its record.
+    { name: "a tmux client killed by a signal", tmux: true, signal: 1, announces: true },
+  ])("announces $name: $announces", async ({ tmux, signal, announces }) => {
+    const exiting = register("s-1", tmux);
+    reportPtyExit("s-1", exiting, { ...EXIT, signal }, vi.fn());
+    await settle();
+    expect(announced).toEqual(announces ? ["s-1"] : []);
+  });
+
+  // A direct pty's own end does not free its id: a tmux survivor may share it, and it outlives the reap.
+  it.each([
+    { name: "tmux still lists the id", held: ["s-1"] },
+    { name: "tmux could not answer", held: null },
+  ])("announces no direct agent's end while $name", async ({ held }) => {
+    heldIds.mockImplementation(async () => held);
+    reportPtyExit("s-1", register("s-1", false), EXIT, vi.fn());
+    await settle();
+    expect(placed.ids).toEqual(["s-1"]);
+    expect(announced).toEqual([]);
   });
 
   // No record (a shell cell, psmux, a session from before) or one it cannot read: the client's code.
@@ -383,7 +440,7 @@ describe("reportPtyExit — the program's own exit code", () => {
   });
 
   // A full disk fails the recorder's write, and the client's 0 would close every agent cell at once.
-  it.each([null, "", "garbage"])("keeps a recording agent's cell when its record is %j", (record) => {
+  it.each([null, "", "garbage"])("keeps a recording agent's cell when its record is %j", async (record) => {
     const { exiting, frames } = registerRecording();
     exiting.recordsExit = true;
     takeRecord.mockReturnValue(record);
@@ -392,6 +449,8 @@ describe("reportPtyExit — the program's own exit code", () => {
 
     expect(frames[0]).toMatchObject({ exitCode: 0, ended: true, exitUnrecorded: true });
     expect(placed.ids).toEqual([]);
+    await settle();
+    expect(announced).toEqual([]);
   });
 
   it("does not call a recorded clean exit unrecorded", () => {

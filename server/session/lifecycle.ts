@@ -18,9 +18,12 @@ import {
   activity,
   lastHookEvent,
   openQuestions,
+  permissionAsks,
   promptCounts,
   promptCountWhenHostTyped,
   aiTitles,
+  antigravityConfirmedConversations,
+  antigravityUncheckedSurvivors,
   claudeSessionIds,
   hiddenSessions,
   knownSessions,
@@ -35,6 +38,7 @@ import {
   sessionMemos,
   titleInFlight,
   isFailedWorker,
+  isQuietSession,
   isPinnedSession,
 } from "./registry.js";
 import { transcriptIdOf } from "./transcript/cleared-transcripts.js";
@@ -68,7 +72,7 @@ export interface SessionLifecycleDeps {
   forgetTitle: (id: string) => void;
   /** Mirror of the session's status for the phone's viewer. */
   sessionActivityPublisher: {
-    publish: (id: string, state: { working: boolean; waiting: boolean; event: string | null; workPhase: WorkPhase | null }) => void;
+    publish: (id: string, state: { working: boolean; waiting: boolean; event: string | null; workPhase: WorkPhase | null; background: number }) => void;
     forget: (id: string) => void;
   };
   /** The live turn's planning-vs-implementing phase, or null when nothing has been observed (#727). */
@@ -173,6 +177,9 @@ function reap(deps: SessionLifecycleDeps, id: string) {
   // that is a child of this pty, and there is no bridge left to ask.
   forgetEntitledToolGroups(id);
   forgetCursorBadges(id);
+  // Not the persisted mapping: a cold reconnect resumes from that. Only the live session's lock.
+  antigravityConfirmedConversations.delete(id);
+  antigravityUncheckedSurvivors.delete(id);
   // And what we remembered about answering its questions (#1685): the claim that stops a duplicate
   // answer is scoped to the session, so it ends with it.
   forgetAnsweredQuestion(id);
@@ -204,6 +211,7 @@ function reap(deps: SessionLifecycleDeps, id: string) {
   titleInFlight.delete(id);
   lastHookEvent.delete(id);
   openQuestions.delete(id);
+  permissionAsks.delete(id);
   forgetAgentStartup(id);
   promptCounts.delete(id);
   promptCountWhenHostTyped.delete(id);
@@ -257,13 +265,25 @@ function publishActivity(deps: SessionLifecycleDeps, id: string) {
   const cwd = entry?.cwd ?? null;
   const transcriptId = transcriptIdOf(id);
   if (shouldRefreshReply(a, cwd, transcriptId === null, entry?.agent) && transcriptId !== null) refreshLastResponse(id, transcriptId, cwd);
-  const row = sessionRow(id, a, cwd, {
-    lastPrompt: lastPrompts.get(id),
-    aiTitle: aiTitles.get(id),
-    lastResponse: lastResponses.get(id),
-    memo: sessionMemos.get(id),
+  const row = sessionRow(
+    id,
+    a,
+    cwd,
+    {
+      lastPrompt: lastPrompts.get(id),
+      aiTitle: aiTitles.get(id),
+      lastResponse: lastResponses.get(id),
+      memo: sessionMemos.get(id),
+    },
+    isQuietSession(id),
+  );
+  deps.sessionActivityPublisher.publish(id, {
+    working: row.working,
+    waiting: row.waiting,
+    event: row.event,
+    workPhase: deps.workPhaseOf(id),
+    background: row.background,
   });
-  deps.sessionActivityPublisher.publish(id, { working: row.working, waiting: row.waiting, event: row.event, workPhase: deps.workPhaseOf(id) });
   deps.publish(SESSIONS_CHANNEL, row);
 }
 

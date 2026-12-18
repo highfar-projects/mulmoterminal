@@ -3,8 +3,9 @@
 // agent-resume.ts already gives about the read side: the problem is the same for both, and so is
 // the answer. Each agent keeps its own file; only the shape is shared.
 //
-// Both agents mint that id themselves and print it nowhere we can read, so the spawn watcher
-// discovers it after the fact. Kept only in memory, the mapping dies with the process: after a
+// Both agents mint that id themselves and print it nowhere we can read at spawn, so it is learned
+// after the fact: codex's from its rollout, agy's from its first hook or, where hooks do not run,
+// the spawn watcher. Kept only in memory, the mapping dies with the process: after a
 // restart nothing connects a session key to a conversation, and the conversation becomes
 // unreachable even though its rollout / brain directory is still sitting on disk.
 //
@@ -31,9 +32,10 @@ export interface AgentConversation {
   startedAt: number;
 }
 
-/** One line of the log. */
+/** One line of the log. It also STARTS with a newline: appended after a torn last line, it would
+ *  otherwise be welded onto it, and the record a successful append promised would never be read. */
 export function agentConversationLine(record: AgentConversation): string {
-  return `${JSON.stringify(record)}\n`;
+  return `\n${JSON.stringify(record)}\n`;
 }
 
 /**
@@ -70,6 +72,20 @@ export function applyAgentConversation(conversations: Map<string, AgentConversat
  */
 export function hydrateAgentConversationInto(conversations: Map<string, AgentConversation>, written: ReadonlySet<string>, record: AgentConversation): void {
   if (!written.has(record.sessionId)) applyAgentConversation(conversations, record);
+}
+
+/**
+ * The sessions a REFRESH must leave alone: those this process wrote after the read began (`sinceWrite`
+ * is the write count when it did), and those whose own append failed. Everything else is on disk by
+ * the time the read starts, so the file's newest line for it is the answer — including a later one
+ * another server appended, which is how a correction made there reaches this process.
+ */
+export function sessionsWrittenSince(lastWriteOf: ReadonlyMap<string, number>, sinceWrite: number, unpersisted: ReadonlySet<string>): Set<string> {
+  const written = new Set(unpersisted);
+  lastWriteOf.forEach((write, sessionId) => {
+    if (write > sinceWrite) written.add(sessionId);
+  });
+  return written;
 }
 
 /**
