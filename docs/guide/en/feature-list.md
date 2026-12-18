@@ -5,7 +5,7 @@ layout: default
 parent: Essentials
 grand_parent: English
 nav_order: 7
-as_of: 17.1.0
+as_of: 17.2.0
 description: "What MulmoTerminal can do today, briefly, grouped by area."
 ---
 
@@ -33,6 +33,7 @@ More: [Basics](basics.html) · [Cell order](ordering.html)
 - Headers and lists show the session's AI-given name, its Claude Code or Antigravity /rename name, and a one-line note of your own
 - Full-screen screens (Library, Skills, Rooms, Files, …) open over the grid, with a row of tabs for the screens opened; each collection and feed opened gets a tab of its own
 - A screen opened before comes back with its search text, selection and scroll as you left them
+- A link (`/terminals?host=…&session=…`) brings forward a cell the grid already holds, without starting anything
 - The toolbar's More features menu gathers Rooms, Blueprints, Worklog and the like, hiding what is not set up
 
 ### Starting and closing
@@ -165,6 +166,7 @@ More: [Feature reference](features.html)
 - Several files in tabs, and recently opened files to open again
 - The tree follows the file in front and colours files by git status
 - In the tree: new file or folder, rename, move to Trash, show in the OS's folder, insert the path into the terminal
+- Download a file to the device the app is open on, from a remote host's cell or on a phone too
 - Open a photo in the photo retouch, or a video in the video edit, on the Canvas: right-click it in the tree, or use the button under its preview
 - The header's @ puts a file's line range into the prompt
 
@@ -200,6 +202,7 @@ More: [Worktrees](worktree.html) · [GitHub](github.html)
 - The header shows the PR in progress and the issue it closes; the roster shows each PR's stage (draft, CI failing, ready, …)
 - Comment on the issue when work starts and when it merges; when it cannot, the header says why and how to fix it
 - GitHub board (experimental): each piece of work's issue, PR and terminals on one card, in columns by stage, with the review verdict and whether it can merge
+- Insights: a GitHub repository's development since its first issue and PR — issue and PR counts, time to close and merge, review comments, reasons for change, bugs and regressions, deploys and the CI failure rate — as tiles and monthly charts, kept up to date in the background
 - GitLab (self-hosted too) merge requests and issues
 
 ### Reviews and handing out issues

@@ -12,6 +12,7 @@ import { screenTabsJa } from "./screenTabs/ja";
 import { requestTimeoutJa } from "./requestTimeout/ja";
 import { appLauncherJa } from "./appLauncher/ja";
 import { gridRestoreJa } from "./gridRestore/ja";
+import { gridDeepLinkJa } from "./gridDeepLink/ja";
 import { fileHistoryJa } from "./fileHistory/ja";
 import { filesRecentJa } from "./filesRecent/ja";
 import { dirConfigSaveJa } from "./dirConfigSave/ja";
@@ -36,6 +37,7 @@ import { skillsViewJa } from "./skillsView/ja";
 import { libraryViewJa } from "./libraryView/ja";
 import { processesViewJa } from "./processesView/ja";
 import { githubBoardJa } from "./githubBoard/ja";
+import { repoInsightsJa } from "./repoInsights/ja";
 import { transcriptPaneJa } from "./transcriptPane/ja";
 import { officeJa } from "./office/ja";
 
@@ -198,12 +200,15 @@ export const ja: Messages = {
       worklogInterval: "実行間隔:",
       worklogStepper: "開発作業ログの間隔",
       systemTasks: "組み込みの定期タスク",
-      systemTasksHint: "どちらも 1 時間ごとに実行され、切らない限り有効です。切り替えはすぐに反映されます。",
+      systemTasksHint:
+        "フィードの更新とカレンダーの同期は 1 時間ごと、インサイトの更新は 6 時間ごとに実行され、切らない限り有効です。切り替えはすぐに反映されます。",
       feedRefresh: "コレクションとフィードを更新する",
       feedRefreshHint:
         "RSS/JSON フィードを取得し、スキル連動のコレクション更新を発行します。対象はワークスペースと保存済みの各プロジェクトディレクトリです。フィードを 1 つも登録していなければ何もしません。",
       calendarSync: "Google カレンダーを同期する",
       calendarSyncHint: "Google カレンダーを宣言しているコレクションに、変更されたイベントを取り込みます。アカウントを接続するまでは何もしません。",
+      repoInsights: "リポジトリのインサイトを更新する",
+      repoInsightsHint: "6 時間ごとに、インサイトを一度開いたリポジトリへ GitHub の新しい動きを読み込みます。一度も開いていなければ何もしません。",
       remoteServer: "実験機能: サーバは別のマシンで動いている",
       remoteServerHint:
         "SSH トンネルでつないでいるサーバ向け。サーバの画面で動いてしまう操作（ファイルを選ぶダイアログ、ファイルマネージャ、アプリ、Google のサインイン）を隠すか理由を出し、ドロップしたファイルは常にアップロードします。すぐに効きます。起動スクリプトは次の起動から読みます。",
@@ -616,6 +621,7 @@ export const ja: Messages = {
   requestTimeout: requestTimeoutJa,
   appLauncher: appLauncherJa,
   gridRestore: gridRestoreJa,
+  gridDeepLink: gridDeepLinkJa,
   settingsControls: settingsControlsJa,
   ...filesTreeJa,
   ...previewCodeCopyJa,
@@ -624,6 +630,7 @@ export const ja: Messages = {
   ...libraryViewJa,
   ...processesViewJa,
   ...githubBoardJa,
+  ...repoInsightsJa,
   ...transcriptPaneJa,
   ...officeJa,
   tips: tipsJa,
