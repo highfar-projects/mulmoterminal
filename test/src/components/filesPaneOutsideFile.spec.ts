@@ -4,7 +4,7 @@ import { fakeCmEditor } from "../../helpers/cmEditorDouble";
 import { oneFile } from "./filesPaneFixture";
 import FilesPane from "../../../src/components/FilesPane.vue";
 import type { FilesPaneState } from "../../../src/components/filesPaneState";
-import type { FileLocation } from "../../../src/composables/filePathLocation";
+import type { FileLocation } from "../../../common/filePathLocation";
 import { isRecord } from "../../../common/isRecord";
 
 // #3238, part 5. A text file outside the pane's root, opened on its own: read, previewed and saved
@@ -107,7 +107,7 @@ describe("a file outside the root, open on its own (#3238)", () => {
     expect(src.pathname).toBe("/api/files/browse/md");
     expect(query(src)).toBe("/elsewhere report.md");
     await w.get('[data-testid="files-preview-tab"]').trigger("click");
-    expect(window.open).toHaveBeenCalledWith("/api/files/browse/md?cwd=%2Felsewhere&path=report.md", "_blank", "noopener,noreferrer");
+    expect(window.open).toHaveBeenCalledWith("/api/files/browse/md?cwd=%2Felsewhere&path=report.md&within=%2Fproj", "_blank", "noopener,noreferrer");
   });
 
   it("saves against its own directory with the version it read", async () => {

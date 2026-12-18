@@ -22,7 +22,10 @@ vi.mock("node:fs", async (importOriginal) => {
   };
   return { ...actual, promises, default: { ...actual, promises } };
 });
-vi.mock("../../../server/infra/process/gui-mcp-registration.js", () => ({ registeredGuiMcpGroups: vi.fn(async () => ["render"]) }));
+vi.mock("../../../server/infra/process/gui-mcp-registration.js", () => ({
+  registeredGuiMcpGroups: vi.fn(async () => ["render"]),
+  groupsForDirectoryConfig: vi.fn(async () => ["render"]),
+}));
 // Rotation as a user with two subscriptions has it; the rest of the config module is the real one.
 vi.mock("../../../server/config/config-routes.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../server/config/config-routes.js")>()),

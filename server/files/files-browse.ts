@@ -14,6 +14,8 @@ import fs from "node:fs";
 import { createHash } from "node:crypto";
 import { Marked, type Token, type Tokens } from "marked";
 import type { Express, Request, Response } from "express";
+import type { FileIdentity } from "./fileIdentity.js";
+import { statRevision } from "./statRevision.js";
 import os from "node:os";
 import { hasErrnoCode } from "../errors.js";
 import { backupHolds, listBackups, readBackup, storeBackup } from "./backup-store.js";
@@ -22,6 +24,9 @@ import { readVerified } from "./verifiedRead.js";
 import { losslessText } from "./editableText.js";
 import { containedPath, expandTilde, namedBase, resolveBase, resolveContained, rewriteContainerPath, symlinkEscapeOf } from "./pathContainment.js";
 import { SYMLINK_ESCAPE, SYMLINK_ESCAPE_FIELD, SYMLINK_ESCAPE_PATH_FIELD } from "../../common/symlinkEscape.js";
+import { AMBIGUOUS_FIELD, AMBIGUOUS_STATUS, ROOT_PARAM } from "../../common/ambiguousSpelling.js";
+import { ambiguousRootEntry } from "./ambiguousSpelling.js";
+import { entryKind } from "./entryKind.js";
 import { servedImageSrc, type ServedDoc } from "./mdImageSrc.js";
 import { loadDirConfig } from "../config/dir/dir-config.js";
 import { listProjectFiles } from "./project-files.js";
@@ -120,9 +125,26 @@ const baseResolver =
     resolveBase(typeof cwd === "string" ? cwd : null, defaultCwd, os.homedir());
 const browseRel = (req: Request): string => (typeof req.query.path === "string" ? req.query.path : "");
 
-// Resolve `path` under the request's project base; 403 (and returns null) if it escapes. One
-// containment gate shared by every route (read + write); the two entrances below differ only in how
-// the BASE is chosen, and in whether a link may lead out of it.
+const queryText = (value: unknown): string | null => (typeof value === "string" ? value : null);
+
+/** The pane's root as the list route resolves it: an absolute one that is no longer a readable
+ *  directory is null, never the default, which may not hold the clashing entry. */
+function paneRoot(within: string, defaultCwd: string): string | null {
+  const absolute = within !== "" && path.isAbsolute(expandTilde(within, os.homedir()));
+  return absolute ? namedBase(within, defaultCwd, os.homedir()) : defaultCwd;
+}
+
+/** The root entry this request's `~` or drive spelling could also mean (#4078), or null. */
+const ambiguousEntryFor = (req: Request, base: string, defaultCwd: string): string | null =>
+  ambiguousRootEntry(
+    { cwd: queryText(req.query.cwd), path: browseRel(req), within: queryText(req.query[ROOT_PARAM]) },
+    { base, rootOf: (within) => paneRoot(within, defaultCwd), kindOf: entryKind, backslashNames: path.sep === "/" },
+  );
+
+// Resolve `path` under the request's project base; 403 (and returns null) if it escapes —
+// lexically OR through a symlink. One containment gate shared by every route (read + write); the
+// entrances below differ in how the BASE is chosen, whether a link may lead out of it, and the
+// backup ones skip the 422.
 //
 // Fork-only: a READ passes `followLinks` — unlike /api/files/raw — because this is the Files pane's
 // own tree: the user reaches a symlink or Windows junction by clicking through folders they can
@@ -139,10 +161,16 @@ function resolveUnder(base: string, req: Request, followLinks: boolean): string 
 }
 
 /** `path` resolved under `base`, or null after answering: 404 for a base that is gone (a named
- *  directory that is not there any more), 403 for a path that escapes it. */
-function containedUnder(base: string | null, req: Request, res: Response, followLinks = false): string | null {
+ *  directory that is not there any more), 422 for a spelling the pane's root could also mean
+ *  (unless `defaultCwd` is null), 403 for a path that escapes it. */
+function containedUnder(base: string | null, req: Request, res: Response, defaultCwd: string | null, followLinks = false): string | null {
   if (base === null) {
     res.status(404).json({ error: "that directory is not there any more" });
+    return null;
+  }
+  const ambiguous = defaultCwd === null ? null : ambiguousEntryFor(req, base, defaultCwd);
+  if (ambiguous !== null) {
+    res.status(AMBIGUOUS_STATUS).json({ error: `this path could also mean "${ambiguous}" in the folder being browsed`, [AMBIGUOUS_FIELD]: ambiguous });
     return null;
   }
   const abs = resolveUnder(base, req, followLinks);
@@ -165,7 +193,7 @@ function readBase(req: Request, defaultCwd: string): string | null {
   return absolute ? namedBase(named, defaultCwd, os.homedir()) : browseBase(req, defaultCwd);
 }
 
-const containedFor = (req: Request, res: Response, defaultCwd: string): string | null => containedUnder(readBase(req, defaultCwd), req, res, true);
+const containedFor = (req: Request, res: Response, defaultCwd: string): string | null => containedUnder(readBase(req, defaultCwd), req, res, defaultCwd, true);
 
 /** `containedFor` for a request that CHANGES a file: a cwd that was named but is no longer a
  *  directory is refused rather than read as the default workspace, where the write would land on a
@@ -173,7 +201,16 @@ const containedFor = (req: Request, res: Response, defaultCwd: string): string |
 const changeBase = (req: Request, defaultCwd: string): string | null =>
   namedBase(typeof req.query.cwd === "string" ? req.query.cwd : null, defaultCwd, os.homedir());
 
-const containedForChange = (req: Request, res: Response, defaultCwd: string): string | null => containedUnder(changeBase(req, defaultCwd), req, res);
+/** `containedFor` for the backup store, which keeps a copy and touches neither file a `~` spelling
+ *  could mean: an edit that can no longer be saved must still be banked (#4078). */
+// Not link-following, unlike a read: a backup is stored under the path the CHANGE side resolves
+// (containedForBackupChange), and listing it must resolve the same path or it finds nothing.
+const containedForBackup = (req: Request, res: Response, defaultCwd: string): string | null => containedUnder(readBase(req, defaultCwd), req, res, null);
+const containedForBackupChange = (req: Request, res: Response, defaultCwd: string): string | null =>
+  containedUnder(changeBase(req, defaultCwd), req, res, null);
+
+const containedForChange = (req: Request, res: Response, defaultCwd: string): string | null =>
+  containedUnder(changeBase(req, defaultCwd), req, res, defaultCwd);
 
 /** The containment check under `base`, to be asked again once the file is open (#3306). */
 const recheckUnder =
@@ -503,7 +540,7 @@ const mdRender = async (text: string, doc: ServedDoc, withDiagrams: boolean): Pr
   const marked = new Marked({
     walkTokens(token) {
       if (!isImageToken(token)) return;
-      token.href = servedImageSrc(token.href, doc) ?? token.href;
+      token.href = servedImageSrc(token.href, doc, path.sep === "/") ?? token.href;
     },
     // A fence in a language with a grammar is coloured here (#2579); every block is numbered for the
     // Preview's copy button (#2615).
@@ -594,9 +631,10 @@ export function mountFilesBrowseRoutes(app: Express, deps: BrowseDeps): void {
     const abs = containedFor(req, res, defaultCwd);
     if (!abs) return;
     try {
-      const stat = fs.statSync(abs);
+      // bigint, so the identity handed on below is a Windows file id without its low bits lost.
+      const stat = fs.statSync(abs, { bigint: true });
       if (stat.isDirectory()) return res.status(400).json({ error: "not a file" });
-      if (stat.size > MAX_EDIT_BYTES) return res.status(413).json({ error: "file too large to edit" });
+      if (stat.size > BigInt(MAX_EDIT_BYTES)) return res.status(413).json({ ...tooLargeToEdit(req, stat, deps.pageUrl), revision: statRevision(stat) });
       // One read for both, so the version can't describe a different revision than the text.
       const bytes = readVerified(abs, recheckForRead(req, defaultCwd));
       if (bytes === null) return res.status(403).json(ESCAPES_ROOT);
@@ -607,7 +645,8 @@ export function mountFilesBrowseRoutes(app: Express, deps: BrowseDeps): void {
       // 336 bytes and no longer opened as a zip). The BACKUP is taken from this same string, so
       // the safety net was storing the damaged version too; both are skipped by returning here.
       const text = losslessText(bytes);
-      if (text === null) return res.status(415).json({ error: "this file cannot be edited as text", kind: "binary" });
+      // The version lets the pane tell a rewrite from the next tick of the same bytes.
+      if (text === null) return res.status(415).json({ error: "this file cannot be edited as text", kind: "binary", version: versionOfBytes(bytes) });
       // Opening is the last moment this content is certainly intact — the editor may save over
       // it, and the agent in this directory may too. Same-content re-opens don't rotate.
       storeBackup(abs, text, backupRoot);
@@ -626,8 +665,9 @@ export function mountFilesBrowseRoutes(app: Express, deps: BrowseDeps): void {
       // The same cap as /text and /write. Without it, a file replaced on disk by a huge one
       // would be read and hashed in full on every poll — for a file the editor could no longer
       // open or save anyway.
-      const stat = fs.statSync(abs, { throwIfNoEntry: false });
-      if (stat && stat.size > MAX_EDIT_BYTES) return res.status(413).json({ error: "file too large" });
+      // Over it, the file's stat stands in for the hash, so a rewritten preview still shows as one.
+      const stat = fs.statSync(abs, { bigint: true, throwIfNoEntry: false });
+      if (stat && stat.size > BigInt(MAX_EDIT_BYTES)) return res.status(413).json({ error: "file too large", revision: statRevision(stat) });
       const onDisk = readOnDisk(abs, recheckForRead(req, defaultCwd));
       if (onDisk.kind === "escaped") return res.status(403).json(ESCAPES_ROOT);
       res.json({ version: versionOf(onDisk) });
@@ -646,10 +686,22 @@ export function mountFilesBrowseRoutes(app: Express, deps: BrowseDeps): void {
 type BrowseDeps = {
   defaultCwd: string;
   backupRoot: string;
+  /** The page route's URL for this file, when it would serve exactly it: a page too large to edit
+   *  still has its Preview. */
+  pageUrl?: (cwd: string | null, pathRel: string, refused: FileIdentity) => string | null;
   /** Told when a save wrote a directory's `.mulmoterminal.json` / `.local.json`, so every open
    *  view re-reads that directory's config — the same signal an agent's write already sends. */
   onDirConfigWritten?: (dir: string) => void;
 };
+
+/** The text route's 413. `pageUrl` is where the page route draws this same file, so the pane can show
+ *  its Preview without the editor (#4033); absent, the pane offers Open in OS as for any other file. */
+function tooLargeToEdit(req: Request, refused: FileIdentity, pageUrl: BrowseDeps["pageUrl"]): { error: string; pageUrl?: string } {
+  const [cwd, pathRel] = [req.query.cwd, req.query.path];
+  const root = typeof cwd === "string" ? cwd : null;
+  const url = typeof pathRel === "string" ? (pageUrl?.(root, pathRel, refused) ?? null) : null;
+  return { error: "file too large to edit", ...(url === null ? {} : { pageUrl: url }) };
+}
 
 // Only for a directory's config file: what the pane should say about the save (#2624). Best-effort —
 // the write has already landed, so a report that cannot be built is left out, never a failed save.
@@ -721,7 +773,7 @@ function mountBackupRoute(app: Express, { defaultCwd, backupRoot }: BrowseDeps):
   // Bank a buffer the CLIENT is about to discard — the conflict banner's "Reload", where the
   // content being dropped only ever existed in the editor. Nothing else can save it.
   app.put("/api/files/browse/backup", (req, res) => {
-    const abs = containedForChange(req, res, defaultCwd);
+    const abs = containedForBackupChange(req, res, defaultCwd);
     if (!abs) return;
     const { text } = requestBody(req.body);
     if (typeof text !== "string") return res.status(400).json({ error: "body.text (string) required" });
@@ -734,13 +786,13 @@ function mountBackupRoute(app: Express, { defaultCwd, backupRoot }: BrowseDeps):
 
   // The file's history (#2574): the generations above, newest first, and one of them by id.
   app.get("/api/files/browse/backups", (req, res) => {
-    const abs = containedFor(req, res, defaultCwd);
+    const abs = containedForBackup(req, res, defaultCwd);
     if (!abs) return;
     res.json({ backups: listBackups(abs, backupRoot) });
   });
 
   app.get("/api/files/browse/backup", (req, res) => {
-    const abs = containedFor(req, res, defaultCwd);
+    const abs = containedForBackup(req, res, defaultCwd);
     if (!abs) return;
     const id = req.query.id;
     const text = typeof id === "string" ? readBackup(abs, backupRoot, id) : null;

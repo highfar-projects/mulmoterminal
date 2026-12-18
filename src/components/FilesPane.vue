@@ -24,7 +24,7 @@ import { useCarriedView } from "../composables/useSessionViewMode";
 import { withCanvasView } from "./filesTabs";
 import { nextTabIndex } from "./tabKeys";
 import { previewLinkTarget } from "./previewLinkTarget";
-import { previewFollowsAppTheme } from "./filePreviewKind";
+import { previewFollowsAppTheme, type FilePreviewKind } from "./filePreviewKind";
 import FilesUnpreviewable from "./FilesUnpreviewable.vue";
 import FilesTreeRow from "./FilesTreeRow.vue";
 import FilesTreeSplitter from "./FilesTreeSplitter.vue";
@@ -52,7 +52,7 @@ import { focusTreeRow } from "./treeRowFocus";
 import { askTheMachine } from "./filesPaneApi";
 import { isRemoteHost } from "./remoteCell";
 import { selectionReferenceText } from "../composables/selectionReferenceText";
-import type { FileLocation } from "../composables/filePathLocation";
+import type { FileLocation } from "../../common/filePathLocation";
 import type { PaneTarget } from "../../common/paneCommand";
 import { useI18n } from "vue-i18n";
 import { useFileOutline } from "../composables/useFileOutline";
@@ -60,6 +60,7 @@ import FilesOutlineMenu from "./FilesOutlineMenu.vue";
 import FilesViewModeButtons from "./FilesViewModeButtons.vue";
 import { previewTabUrl } from "./filesPreviewSrc";
 import { isOutsidePath } from "./filesOutsidePath";
+import { outsideGrantPath } from "../composables/outsideGrant";
 import { underRootAsWritten } from "../composables/pathWithinCwd";
 import FilesCanvasView from "./FilesCanvasView.vue";
 import FilesCanvasButton from "./FilesCanvasButton.vue";
@@ -121,8 +122,27 @@ const emit = defineEmits<{
 const tree = useFilesTree(() => props.cwd, host);
 // And so is the open file: the buffer, the editor it is shown in, the reader's place in it, and
 // every way it is written back. Destructured because the template names these directly.
-const file = useOpenFile(() => props.cwd, host);
-const { openPath, openName, dirty, editSeq, saving, fileError, unpreviewable, conflict, showPreview, previewKind, previewSrc, dirConfigReport } = file;
+const file = useOpenFile(
+  () => props.cwd,
+  host,
+  () => props.canvasTarget === true,
+);
+const {
+  openPath,
+  openName,
+  dirty,
+  editSeq,
+  saving,
+  fileError,
+  unpreviewable,
+  previewOnlySrc,
+  grantedSrc,
+  conflict,
+  showPreview,
+  previewKind,
+  previewSrc,
+  dirConfigReport,
+} = file;
 // A file outside the root, open on its own (#3238): read and saved against its own directory by the
 // request builders, and offered nothing of the root's — no row in the tree, no History or Changes
 // (the root's git), no entry among this folder's recent files.
@@ -130,8 +150,18 @@ const outsideFile = computed(() => openPath.value !== null && isOutsidePath(open
 const pathUnderRoot = computed(() => (outsideFile.value ? null : openPath.value));
 // The open file's Preview as a tab of its own, with the toolbar the pane has no need of (#3238).
 // A tab of its own is this server's page: a remote file's Preview stays in the pane (#3506).
+// A page too large to edit is a tab at the URL the server gave for it, the one its Preview draws, and
+// a page or SVG outside the root at its one-file URL (#4033) — no route serves its directory.
+const previewOnly = computed(() => previewOnlySrc.value !== null);
+/** The tab for an open file with a Preview. An outside page's only URL is its grant on every surface:
+ *  the page route would name a file under the root. An outside SVG's raw URL names its own directory,
+ *  so only the right pane, which grants, swaps it for the grant. */
+const tabFor = (kind: FilePreviewKind, path: string): string | null => {
+  const grantOnly = kind === "html" || props.canvasTarget === true;
+  return grantOnly && outsideGrantPath(true, host(), path) !== null ? grantedSrc.value : previewTabUrl(kind, props.cwd, path);
+};
 const previewTab = computed(() =>
-  openPath.value && previewKind.value && !onRemote.value ? previewTabUrl(previewKind.value, props.cwd, openPath.value) : null,
+  openPath.value && previewKind.value && !onRemote.value ? (previewOnlySrc.value ?? tabFor(previewKind.value, openPath.value)) : null,
 );
 const openPreviewTab = (): void => {
   if (previewTab.value) window.open(previewTab.value, "_blank", "noopener,noreferrer");
@@ -179,6 +209,9 @@ const previewScroll = useFilesPreviewWire(file, openPreviewLink, () => props.cwd
 // A Markdown file's headings, to go to one in the editor or the Preview (#2576).
 const outline = useFileOutline({ editor: file.editor, showPreview, goToPreviewHeading: previewScroll.goToHeading });
 const { layout, ...sideBySide } = useSideBySide({ file, editorHost, preview: previewScroll, showCanvas });
+// The Preview frame is up: the file's Preview chosen, or a page too large to edit, which has no other
+// view — and never under the Canvas, so a page's scripts do not run behind it.
+const previewFrameShown = computed(() => !!openPath.value && ((previewOnly.value && !showCanvas.value) || (!unpreviewable.value && layout.value.preview)));
 
 // A link clicked in the Preview (#2268), resolved against the document being read. It opens in a
 // tab of its own, keeping the one it was clicked in; a Markdown file comes up in Preview, since
@@ -584,13 +617,13 @@ defineExpose({
         >{{ openName }}<span v-if="dirty" class="ml-1 text-amber" :data-tip="t('tips.panes.unsaved')">●</span></span
       >
       <FilesViewModeButtons
-        v-if="openPath && previewKind && previewSrc && (!showCanvas || sideBySide.offered.value)"
+        v-if="openPath && previewKind && previewSrc && !previewOnly && (!showCanvas || sideBySide.offered.value)"
         v-bind="{ showPreview, canPreview: !showCanvas, saving, canSideBySide: sideBySide.offered.value, sideBySide: sideBySide.active.value }"
         @toggle-preview="carried.choose(() => file.togglePreview())"
         @toggle-side-by-side="sideBySide.toggle()"
       />
       <FilesToolbarButton
-        v-if="previewTab && !unpreviewable"
+        v-if="previewTab && (!unpreviewable || previewOnly)"
         icon="open_in_new"
         :label="t('tips.panes.previewTab')"
         test-id="files-preview-tab"
@@ -635,6 +668,7 @@ defineExpose({
       <FilesToolbarButton icon="refresh" :label="t('tips.panes.reloadTree')" @click="reloadTree" />
       <FilesToolbarButton icon="right_panel_close" :label="t('tips.panes.closeFiles')" @click="requestClose" />
     </header>
+    <slot name="strip" />
     <FilesTabStrip
       v-if="showStrip"
       ref="stripEl"
@@ -675,7 +709,7 @@ defineExpose({
       </nav>
       <FilesTreeSplitter v-bind="{ width: treeWidth, min: treeMin, max: treeMax }" @pointerdown.prevent="onTreeSplitterDown" @keydown="onTreeSplitterKey" />
       <section class="relative flex min-w-0 flex-auto">
-        <FilesConflictBanner v-if="conflict" @reload="discardAndReload" @overwrite="overwrite" />
+        <FilesConflictBanner v-if="conflict" :saving="saving" @reload="discardAndReload" @overwrite="overwrite" />
         <!-- `role="alert"`, like the conflict banner above it: every message here lands AFTER an
              action the user started (a save, a read, a Canvas open that the server refused), so a
              reader who is not looking at this pane learns nothing without a live region — which is
@@ -702,7 +736,7 @@ defineExpose({
         <!-- Not text. The editor is hidden rather than shown empty: an empty buffer over a file
              that has content is an invitation to save, and saving is what destroyed it (#2038). -->
         <FilesUnpreviewable
-          v-else-if="unpreviewable"
+          v-else-if="unpreviewable && !previewOnly"
           v-bind="{ kind: mediaKind, src: mediaSrc, name: openName, message: unpreviewable, canOpen: !onRemote, apps: previewApps }"
           @open-in-os="openInOs"
           @open-with-app="openWithApp"
@@ -722,12 +756,12 @@ defineExpose({
              page is loaded only while it is being looked at — it runs its own scripts, which the
              Markdown document (the reporter is its only script) does not. -->
         <iframe
-          v-show="openPath && !unpreviewable && layout.preview"
+          v-show="previewFrameShown"
           ref="previewFrame"
           :key="previewKind === 'markdown' ? 'markdown' : 'page'"
           class="flex-auto border-0"
           :class="[previewFollowsAppTheme(previewKind) ? 'bg-[var(--bg-base)]' : 'bg-white', sideBySide.previewClass.value]"
-          :src="previewKind === 'markdown' || showPreview ? previewSrc : ''"
+          :src="previewKind === 'markdown' || previewFrameShown ? previewSrc : ''"
           sandbox="allow-scripts"
           :title="previewKind === 'markdown' ? t('tips.panes.markdownPreview') : t('tips.panes.filePreview')"
         />

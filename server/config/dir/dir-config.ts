@@ -65,6 +65,7 @@ import {
   type HeaderEntry,
   type HeaderChip,
   resolveAddDirs,
+  resolveOutputDirs,
 } from "../config-schema.js";
 
 import { dirReviewField } from "../review-schema.js";
@@ -114,6 +115,9 @@ export interface DirConfig extends DirChrome {
   // Extra directories this dir's sessions may touch (#908) — already resolved to absolute
   // paths against the config's own directory, and already checked to exist.
   addDirs: string[] | null;
+  // Where this project's results land (#4052), absolute, whether or not each exists yet. The header's
+  // Outputs menu lists the newest files in them.
+  outputs: string[] | null;
   // Whether this directory's sessions carry the built-in closing-summary instructions (#1062).
   // null = the key is absent, so the global `appendSystemPrompt` decides.
   appendSystemPrompt: boolean | null;
@@ -220,6 +224,7 @@ const EMPTY: DirConfig = {
   provider: null,
   model: null,
   addDirs: null,
+  outputs: null,
   appendSystemPrompt: null,
   worktreeEnv: null,
   devcontainer: null,
@@ -319,6 +324,7 @@ export function loadDirConfig(cwd: string): DirConfig {
       provider: dirProviderField.parse(raw.provider),
       model: dirModelField.parse(raw.model),
       addDirs: resolveAddDirs(raw.addDirs, base, (p) => statSync(p).isDirectory()),
+      outputs: resolveOutputDirs(raw.outputs, base),
       appendSystemPrompt: dirAppendSystemPromptField.parse(raw.appendSystemPrompt),
       worktreeEnv: dirWorktreeEnvField.parse(raw.worktreeEnv),
       devcontainer: dirDevcontainerField.parse(raw.devcontainer),
@@ -442,6 +448,7 @@ function dirConfigExtras(cwd: string): DirConfigExtras {
     decks,
     mobileFiles,
     addDirs,
+    outputs,
     appendSystemPrompt,
     buttons,
     chips,
@@ -460,6 +467,7 @@ function dirConfigExtras(cwd: string): DirConfigExtras {
     mobileFileDirs: (mobileFiles?.dirs ?? []).map((dir) => path.relative(cwd, dir) || "."),
     mobileFileExtensions: mobileFiles?.extensions ?? [],
     addDirs,
+    outputs: (outputs ?? []).map((dir) => path.relative(cwd, dir) || "."),
     appendSystemPrompt,
     devcontainer,
     devcontainerWorkspaceFolder,

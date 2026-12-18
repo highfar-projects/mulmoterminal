@@ -18,6 +18,7 @@ import { mountRemoteForwardRoutes, mountRemoteRawForwardRoutes } from "../backen
 import { mountRemoteBytesRoutes } from "../backends/hostGateway/remoteBytesRoutes.js";
 import { mountFilesBrowseRoutes } from "../files/files-browse.js";
 import { endTmuxSession, mountTmuxRoutes, type TmuxRouteDeps } from "../infra/process/tmux-routes.js";
+import { announceCellClose } from "../session/cell-close-announce.js";
 import { mountSwitchTokenRoutes } from "../infra/http/switch-token-routes.js";
 import { clearSwitchedToken, pinSwitchedToken } from "../session/credentials/token-switch-pins.js";
 import { sessionToken } from "../session/credentials/token-sessions.js";
@@ -135,7 +136,8 @@ import { mountEditVideoRenderRoutes } from "../backends/media/editVideoRender.js
 import { mountSchedulerRoutes } from "../backends/scheduler/scheduler.js";
 import { mountFilesRoutes } from "../backends/files/files.js";
 import { mountArtifactImagesRoute } from "../backends/files/artifactImages.js";
-import { mountFilesPageRoute } from "../backends/files/filesPage.js";
+import { mountFilesPageRoute, servedPageUrl, type FilesPageDeps } from "../backends/files/filesPage.js";
+import type { FileIdentity } from "../files/fileIdentity.js";
 import { mountFileGrantRoutes } from "../backends/files/fileGrants.js";
 import {
   lastHookEvent,
@@ -182,7 +184,7 @@ import type { createCopilotSpawner } from "../session/spawn/agents/spawn-copilot
 import type { createCursorSpawner } from "../session/spawn/agents/spawn-cursor.js";
 import type { createTranslationWorker } from "../session/scheduled/translation-worker.js";
 import type { createTitleManager } from "../session/list/session-title.js";
-import { tmuxHasSession, tmuxKillSession, tmuxPanePidsBySessionAsync } from "../infra/process/tmux.js";
+import { tmuxHasSession, tmuxHeldSessionIdsAsync, tmuxKillSession, tmuxPanePidsBySessionAsync } from "../infra/process/tmux.js";
 import { mountProcessRoutes } from "./process-routes.js";
 import { listProcessDetails } from "../infra/process/process-list.js";
 import type { SessionActivityDeps } from "../session/activity/session-activity-deps.js";
@@ -344,7 +346,7 @@ function mountReviewRoutes(app: Express, deps: AppRouteDeps): void {
   mountSessionAskRoutes(app, ask);
   mountExternalAsk(app, ask.openQuestion);
   const loops = new Map<string, ReviewLoop>();
-  const close = (session: string): boolean => endTmuxSession(tmuxRouteDeps(deps), session, true);
+  const close = (session: string): boolean => endTmuxSession(tmuxRouteDeps(deps), session, true).ended;
   const workspaces = reviewerWorkspaces(deps);
   mountReviewLoopRoutes(app, {
     ...ask,
@@ -508,8 +510,8 @@ export function mountAppRoutes(app: Express, deps: AppRouteDeps): void {
   // Raw file serving (GET /api/files/raw?path=[&cwd=]) — backs collection image/file
   // fields, custom-view <img> URLs, and terminal file-path links. Rooted at the shared
   // workspace; a `?cwd=` is honoured only for a live session's own directory.
-  mountFilesRoutes(app, { workspace: CLAUDE_CWD, sessionCwds: () => [...ptys.values()].map((entry) => entry.cwd) });
-  mountFilesPageRoute(app, { workspace: CLAUDE_CWD, sessionCwds: () => [...ptys.values()].map((entry) => entry.cwd) });
+  mountFilesRoutes(app, servedDirectories);
+  mountFilesPageRoute(app, servedDirectories);
   mountFileGrantRoutes(app);
 
   // Serve presentHtml pages for the View's iframe (GET /artifacts/html/<rest>) with an HTML preview
@@ -653,10 +655,14 @@ function noteOfficeToolResult(sessionId: string, result: ToolResult, byAgent: bo
 // PUT .../write — all ?cwd=&path=, contained within that project dir) and the Settings form's
 // directory config (PUT /api/dir-config, #2722). They share one backup store, and a directory's
 // config saved by either tells every view the same way.
+// What the raw and page routes serve from: the workspace and every live session's directory.
+const servedDirectories: FilesPageDeps = { workspace: CLAUDE_CWD, sessionCwds: () => [...ptys.values()].map((entry) => entry.cwd) };
+
 function mountBrowserFileWrites(app: Express, publish: AppRouteDeps["publish"]): void {
   const backupRoot = path.join(MULMOTERMINAL_HOME, "backups");
   const onDirConfigWritten = (cwd: string) => publish(DIR_CONFIG_CHANNEL, { cwd });
-  mountFilesBrowseRoutes(app, { defaultCwd: CLAUDE_CWD, backupRoot, onDirConfigWritten });
+  const pageUrl = (cwd: string | null, pathRel: string, refused: FileIdentity) => servedPageUrl(servedDirectories, cwd, pathRel, refused);
+  mountFilesBrowseRoutes(app, { defaultCwd: CLAUDE_CWD, backupRoot, onDirConfigWritten, pageUrl });
   mountDirConfigWriteRoute(app, { backupRoot, onDirConfigWritten });
   mountDirConfigEntriesRoute(app, { backupRoot, onDirConfigWritten });
 }
@@ -828,6 +834,8 @@ export function tmuxRouteDeps(deps: Pick<AppRouteDeps, "isAllowedOrigin" | "reap
     killTmux: tmuxKillSession,
     requestCellClose: markCloseRequested,
     markPlaced: markSessionPlaced,
+    announceCellClose,
+    heldSessionIds: tmuxHeldSessionIdsAsync,
     sweep: () => sweepIdleSessionsAsync(Date.now(), getSessionIdleReapDays()),
     // `Date.now()` is read HERE rather than inside the builder, which stays pure and takes the
     // moment as a number (session/reaping/surviving-sessions.ts).

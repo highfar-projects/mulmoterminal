@@ -43,6 +43,11 @@ import { rowMenuFor, type RowMenuModel } from "./thumbnailRowMenu";
 import { useRosterAlert } from "../composables/useRosterAlert";
 import { formatCwd } from "./cwdDisplay";
 import FilesPane from "./FilesPane.vue";
+import ReplyFilesStrip from "./ReplyFilesStrip.vue";
+import { replyStripSession } from "./replyStripSession";
+import { replyStatus } from "../composables/replyFilesRefresh";
+import { useReplyFiles } from "../composables/useReplyFiles";
+import { replyFilesMarkCount, seenFromStrip, type StripShown } from "./replyFilesMark";
 import HostMark from "./HostMark.vue";
 import type { FilesPaneState } from "./filesPaneState";
 import GuiPanel from "./GuiPanel.vue";
@@ -64,9 +69,9 @@ import {
   MIN_TERMINAL_HEIGHT,
   TERMINAL_STRIP,
 } from "./splitterWidth";
-import { setFilesPaneOpener } from "../composables/filesPaneOpener";
+import { setFilesPaneOpener, tryOpenInPane } from "../composables/filesPaneOpener";
 import { isFileLinkOpensPaneEnabled } from "../composables/fileLinkOpensPane";
-import type { FileLocation } from "../composables/filePathLocation";
+import type { FileLocation } from "../../common/filePathLocation";
 import { paneCanShowClick, paneRootedHere, paneToOpenBeside } from "./paneClickTarget";
 import { onToolGroupsAnnounced } from "../composables/useToolGroupsAnnounce";
 import { usePubSub } from "../composables/usePubSub";
@@ -521,6 +526,15 @@ async function closeFilesOnceSaved(saved: Promise<boolean>): Promise<void> {
 // Whether answering `uid` changes what is on screen. The enlarged cell does even while the pane trails
 // another one after a re-root it could not save out of: setRightPane moves the pane to it.
 const changesScreen = (uid: number): boolean => paneUid.value === null || paneUid.value === uid || uid === props.expandedUid;
+const hostOf = (uid: number | null): string | null => cellOf(uid)?.remoteHost ?? null;
+// The files pane is still rooted on another cell, or on this cell's old directory or host: a move a
+// failed save refused, or one still saving. Asking for Files here again retries it rather than
+// relabelling the pane.
+const paneTrails = (uid: number): boolean =>
+  paneCwd.value !== null && (paneUid.value !== uid || paneCwd.value !== cwdOf(uid) || paneHost.value !== hostOf(uid));
+// Files asked for on the cell the pane should be on, while it trails: the re-root watch makes that
+// move and saves on the way, so a caller that saved first would race it with a second write.
+const watchMovesFilesTo = (uid: number): boolean => filesOpen.value && uid === paneTargetUid.value && paneTrails(uid);
 
 function setRightPane(pane: RightPane | null, uid: number | null): void {
   if (uid === null) return; // no cell to answer for: nothing is enlarged and the pane is on none
@@ -533,8 +547,10 @@ function setRightPane(pane: RightPane | null, uid: number | null): void {
   // records what that cell wants and nothing more: moving the pane there would unmount an editor
   // that is merely hidden behind the grid, with a buffer nobody asked to close. The zoom watcher
   // moves it — and flushes — when that cell is actually enlarged.
-  if (uid === props.expandedUid || paneUid.value === null) paneUid.value = uid;
+  const retriesMove = shown === "files" && watchMovesFilesTo(uid);
+  if (!retriesMove && (uid === props.expandedUid || paneUid.value === null)) paneUid.value = uid;
   paneByCell.value = new Map(paneByCell.value).set(uid, next);
+  if (retriesMove) retryRefusedMove();
   persistPane(uid, next.stack);
   // Every arrival at a pane is a split row. See paneExpanded: the takeover is asked for, never
   // inherited — including by the same pane reopened later.
@@ -693,12 +709,12 @@ async function adoptStoredCard(): Promise<void> {
 // cell too, since a collapsed zoom leaves the files pane mounted, hidden, on the cell it was on.
 // `stillWanted` is asked again after the save, which awaits: a caller that did not come from a click
 // (an agent's showInPane) must not take the zoom back from a cell the user moved to meanwhile.
-async function openPaneFor(uid: number, pane: RightPane, stillWanted: () => boolean = () => true): Promise<void> {
-  if (!panesAllowedOn(uid, pane)) return;
+async function openPaneFor(uid: number, pane: RightPane, stillWanted: () => boolean = () => true): Promise<boolean> {
+  if (!panesAllowedOn(uid, pane)) return false;
   const isLatest = startPaneRequest();
-  const filesUnmounts = filesOpen.value && (paneUid.value !== uid || pane !== "files");
-  if (filesUnmounts && (await filesPane.value?.flush()) === false) return;
-  if (!isLatest() || !stillWanted()) return;
+  const filesUnmounts = filesOpen.value && (paneUid.value !== uid || pane !== "files") && !(pane === "files" && watchMovesFilesTo(uid));
+  if (filesUnmounts && (await filesPane.value?.flush()) === false) return false;
+  if (!isLatest() || !stillWanted()) return false;
   if (props.expandedUid === null) tiledPaneUid.value = uid;
   else if (props.expandedUid !== uid) {
     // The pane is decided before the zoom gets there, so its takeover waits for the move to apply —
@@ -708,6 +724,7 @@ async function openPaneFor(uid: number, pane: RightPane, stillWanted: () => bool
     void nextTick(() => (conversationAskedOnArrival = null));
   }
   setRightPane(pane, uid);
+  return true;
 }
 
 // A pane asked for by name — a header button, a shortcut, the palette. On the cell the pane is on
@@ -824,7 +841,8 @@ async function toggleRightPane(pane: RightPane, uid: number | null = props.expan
   // Only for a cell whose answer reaches the screen: a button pressed on a tiled cell changes that
   // cell's answer and unmounts nothing, so there is no buffer in play.
   const isLatest = startPaneRequest();
-  if (filesOpen.value && changesScreen(uid) && (await filesPane.value?.flush()) === false) return;
+  const watchSaves = pane === "files" && paneOf(uid) !== pane && watchMovesFilesTo(uid);
+  if (filesOpen.value && changesScreen(uid) && !watchSaves && (await filesPane.value?.flush()) === false) return;
   if (isLatest()) setRightPane(paneOf(uid) === pane ? null : pane, uid);
 }
 
@@ -861,6 +879,45 @@ const expandedSessionId = computed(() => localSessionOf(props.expandedUid));
 // codex only in its rollout, and the server needs to be told which (#1748). Absent means Claude —
 // the same default `Cell.agent` encodes by omission.
 const paneCellAgent = computed(() => asTerminalAgent(cellOf(paneCellUid.value)?.agent));
+// What the strip of the last reply's files refreshes on: the pane cell leaving "working" (#4033).
+const paneCellStatus = computed(() => replyStatus(props.listRows.find((row) => row.uid === paneCellUid.value)));
+const replyStripSessionId = computed(() =>
+  replyStripSession({
+    paneCellUid: paneCellUid.value,
+    paneUid: paneUid.value,
+    paneCwd: paneCwd.value,
+    paneHost: paneHost.value,
+    paneCellCwd: paneCellCwd.value,
+    paneCellSessionId: paneCellSessionId.value,
+  }),
+);
+// The enlarged cell's own last-reply files, read whether or not the Files pane is up, so its header
+// can say there is something to look at (#4065). A launcher or command cell has no agent reply.
+const expandedReplySource = computed(() => {
+  const expanded = cellOf(props.expandedUid);
+  if (!expandedSessionId.value || !expanded || expanded.launcher || expanded.command) return null;
+  return { sessionId: expandedSessionId.value, agent: asTerminalAgent(expanded.agent) };
+});
+const { files: expandedReplyFiles } = useReplyFiles(
+  () => expandedReplySource.value,
+  () => replyStatus(props.listRows.find((row) => row.uid === props.expandedUid)),
+);
+// Per session, the set the strip last put on screen for it.
+const replyFilesSeen = ref(new Map<string, string>());
+const stripShown = ref<StripShown | null>(null);
+const onStripShown = (session: string | null, files: string[]): void => {
+  stripShown.value = session === null ? null : { session, files };
+};
+const expandedReplyMark = computed(() => {
+  const session = expandedReplySource.value?.sessionId;
+  return session ? replyFilesMarkCount(expandedReplyFiles.value, replyFilesSeen.value.get(session)) : 0;
+});
+// A strip entry opens as a printed path clicked in that cell would; an absolute path under the cell
+// is handed over relative to it, one outside through the one-file grant (#4037).
+const openReplyFile = (absPath: string): void => {
+  const cwd = paneCellCwd.value;
+  if (cwd !== null && replyStripSessionId.value !== null) tryOpenInPane(absPath, cwd, undefined, false, replyStripSessionId.value);
+};
 
 // A drawing that lands on the cell you are already looking at opens the Canvas by itself. The
 // agent calling presentDocument IS its answer to what was asked; with the pane closed that answer
@@ -1024,8 +1081,9 @@ async function showInFilesPane(target: PaneTarget, cwd: string): Promise<void> {
   const uid = props.expandedUid;
   if (uid === null) return;
   const show = ++latestShow;
+  const root = rootOfCell(uid);
   const stillWanted = (): boolean => show === latestShow && props.expandedUid === uid;
-  await openPaneFor(uid, "files", stillWanted);
+  if (!(await openPaneFor(uid, "files", stillWanted)) || !(await untilPaneRootedOn(root))) return;
   await nextTick();
   if (!stillWanted() || !filesOpen.value || !paneRootedHere({ host: paneHost.value, cwd: paneCwd.value }, cwd)) return;
   await filesPane.value?.showFile(target);
@@ -1127,11 +1185,8 @@ function placementOf(cell: { uid: number; session: string | null }): CellPlaceme
 
 /** The pane's receptacle for this cell, when the collection pane is showing it.
  *
- *  A COMMAND cell is never eligible, and that is a safety rule rather than a tidiness one: its
- *  terminal is handed no `persist-key`, so the slot is ephemeral and a remount — which the pane's
- *  own key change causes — would RELEASE it and kill the running command. The pane only ever claims
- *  a chat's session, so this cannot happen today; saying it here is what keeps the two facts from
- *  drifting apart (CodeRabbit, PR #2002). */
+ *  A COMMAND cell is never eligible: the pane only ever claims a chat's session, and a command
+ *  has none. */
 function paneTargetFor(cell: { session: string | null; command?: unknown }): HTMLElement | null {
   const claim = collectionTerminalClaim.value;
   return claim && !cell.command && cell.session === claim.sessionId ? claim.el : null;
@@ -1156,11 +1211,9 @@ function draftToPaneCell(text: string): boolean {
   return key !== null && draft !== "" && conn.pasteText(key, draft);
 }
 
-// Whether the terminal on screen can be typed into at all. A COMMAND cell's terminal is handed no
-// `persist-key`, so its connection is filed under `ephemeral-<uuid>` and the cell's own key names
-// nothing (Terminal.vue) — offering an insert there would put items in the menu that silently do
-// nothing. Launcher cells DO use the cell's key and keep it: the question is the connection, not the session.
-// Caught by CodeRabbit on PR #1912.
+// Whether the terminal on screen takes the pane's inserts. A COMMAND cell's input is the running
+// script's stdin, not a prompt, so a picked path or a draft is not offered there. Launcher cells
+// are a program the user drives, and do take them.
 const paneCellTakesInput = computed(() => props.cells.some((c) => c.uid === paneCellUid.value && !c.command));
 
 // A path picked in the files pane's tree, typed at the cursor of the terminal on screen (#1859).
@@ -1360,14 +1413,18 @@ const filesPane = ref<FilesPaneInstance | null>(null);
 // Keyed by uid, which is right for a live session and useless across a reload: the number is
 // not the same one afterwards. So a SECOND copy goes to localStorage keyed by directory
 // (#958). Reads are memory-first, which leaves everything about a live session unchanged —
-// the directory layer only answers when this map is empty, i.e. the first look after a reload.
-const paneStateByUid = new Map<number, FilesPaneState>();
+// the directory layer only answers on a miss here, as on the first look after a reload.
+//
+// The memory copy is keyed by the directory too: a cell that moved to another directory or host
+// must not get back the tree of the one it left, whose paths would be opened against the new root.
+const paneStateByUid = new Map<string, FilesPaneState>();
+const sessionPaneKey = (uid: number | null, dirKey: string | null): string => `${uid ?? -1} ${dirKey ?? ""}`;
 const rememberPaneState = (uid: number | null): void => {
   const snapshot = uid !== null ? filesPane.value?.snapshot() : undefined;
   if (uid === null || !snapshot) return;
-  paneStateByUid.set(uid, snapshot);
   // Filed under the directory the pane is ACTUALLY on, which is what it will be looked up by.
   const paneKey = dirKeyOf(paneHost.value, paneCwd.value);
+  paneStateByUid.set(sessionPaneKey(uid, paneKey), snapshot);
   if (paneKey) remember(PANE_STATE_KEY, JSON.stringify(rememberPane(parsePaneStore(stored(PANE_STATE_KEY)), paneKey, snapshot)));
 };
 
@@ -1380,7 +1437,7 @@ const claimedCwds = new Set<string>();
 /** What to hand the pane for this cell: what it had this session, else — once — what this
  *  directory had before the reload. */
 const claimPaneState = (uid: number | null, cwd: string | null): FilesPaneState | null => {
-  const thisSession = paneStateByUid.get(uid ?? -1);
+  const thisSession = paneStateByUid.get(sessionPaneKey(uid, cwd));
   if (thisSession) return thisSession;
   if (!cwd || claimedCwds.has(cwd)) return null;
   claimedCwds.add(cwd);
@@ -1393,6 +1450,13 @@ const paneState = ref<FilesPaneState | null>(null);
 const paneCwd = ref<string | null>(null);
 // The remote host `paneCwd` is on, or null for this machine — set with it, so the two always name one directory.
 const paneHost = ref<string | null>(null);
+// After paneCwd and paneHost: replyStripSessionId reads both, and a watch reads its source at once.
+watch(
+  () => seenFromStrip(stripShown.value, { paneOnScreen: paneOnScreen.value && filesOpen.value, stripSession: replyStripSessionId.value }),
+  (seen) => {
+    if (seen !== null && replyFilesSeen.value.get(seen.session) !== seen.key) replyFilesSeen.value = new Map(replyFilesSeen.value).set(seen.session, seen.key);
+  },
+);
 
 // Walking the zoom to another terminal moves the pane to that cell: which pane it shows is that
 // cell's (paneByCell), and a files pane additionally re-roots — it deliberately ignores its `cwd`
@@ -1409,24 +1473,31 @@ const paneHost = ref<string | null>(null);
 // remembered tree.
 // Each run awaits the save, and a later run can finish first; only the latest may move the pane.
 let rerootRun = 0;
+// The latest run that has ended: a run newer than it is still saving, and will make the move itself.
+let rerootEnded = 0;
+// Bumped to run the move again after a save refused it: nothing else about the inputs has changed.
+const rerootRetry = ref(0);
+function retryRefusedMove(): void {
+  if (rerootEnded === rerootRun) rerootRetry.value++;
+}
 // Bumped when a re-root run ends, moved or not: what a click on the tiled grid waits for before it
 // opens its file (untilPaneRootedOn).
 const rerootSettled = ref(0);
 // The cell a conversation was just asked for on, from another cell (see openPaneFor).
 let conversationAskedOnArrival: number | null = null;
 watch(
-  [paneTargetUid, () => cwdOf(paneTargetUid.value), rightPane],
+  [paneTargetUid, () => cwdOf(paneTargetUid.value), () => hostOf(paneTargetUid.value), rightPane, rerootRetry],
   async ([uid, targetCwd]) => {
+    const run = ++rerootRun;
     try {
-      const run = ++rerootRun;
       const conversationAsked = conversationAskedOnArrival === uid;
       conversationAskedOnArrival = null;
       // A target that is not among the cells this grid was handed — a tiled pane's cell on another
       // page — has no directory of its own, and `cwdOf` would answer the grid's default for it.
       if (uid === null || cellOf(uid) === undefined) return;
       const sameCell = paneUid.value === uid;
-      // Nothing moved: same cell, and it still reports the same directory.
-      if (sameCell && paneCwd.value === targetCwd) return;
+      // Nothing moved: same cell, and it still reports the same directory on the same host.
+      if (sameCell && paneCwd.value === targetCwd && paneHost.value === hostOf(uid)) return;
       // A pane with no root yet is about to mount against this cell: it reads the root and its
       // `initial-state` on its own, and there is no buffer behind it to save.
       const firstShowing = paneCwd.value === null;
@@ -1447,7 +1518,7 @@ watch(
       tiledPaneUid.value = uid;
       restoreSessionPane(uid);
       paneCwd.value = targetCwd;
-      paneHost.value = cellOf(uid)?.remoteHost ?? null;
+      paneHost.value = hostOf(uid);
       paneState.value = claimPaneState(uid, dirKeyOf(paneHost.value, targetCwd));
       // Only when the files pane STAYS the pane. Arriving at one mounts it fresh, which reads the
       // new root and `initial-state` on its own; leaving one has nothing left to reload.
@@ -1455,6 +1526,7 @@ watch(
       await nextTick(); // the pane reads its `cwd` prop when reloading, so let the new one land
       filesPane.value?.reload();
     } finally {
+      if (run === rerootRun) rerootEnded = run;
       rerootSettled.value++;
     }
   },
@@ -1475,7 +1547,7 @@ function openClickedPath(
   // On the tiled grid the click opens the pane beside its own cell (#3238), as that cell's menu would.
   const beside = paneToOpenBeside({ zoomed: zoomed.value, fileLinkOpensPane: isFileLinkOpensPaneEnabled() }, cellBySession(session), cwd, host);
   if (beside !== null) {
-    void showClickedPathBeside(beside, pathRel, location, newTab);
+    void showClickedPathBeside(rootOfCell(beside), pathRel, location, newTab);
     return true;
   }
   const state = {
@@ -1495,23 +1567,38 @@ const cellBySession = (session: string | null): Cell | undefined => (session ===
  *  menu's move, which saves the pane it leaves — and open the file once the re-root has landed there,
  *  since the pane reads the file against the root it is on. A move that did not land (the save
  *  failed) opens nothing, exactly as the menu would have moved nothing. */
-async function showClickedPathBeside(uid: number, pathRel: string, location: FileLocation | undefined, newTab: boolean): Promise<void> {
-  await openPaneFor(uid, "files");
-  if (!(await untilPaneRootedOn(uid))) return;
+async function showClickedPathBeside(root: CellRoot, pathRel: string, location: FileLocation | undefined, newTab: boolean): Promise<void> {
+  if (!(await openPaneFor(root.uid, "files")) || !(await untilPaneRootedOn(root))) return;
   await nextTick();
   await filesPane.value?.openFile(pathRel, location, newTab);
 }
 
-/** True once the pane is rooted on `uid`'s directory; false when the move was not committed (nothing
- *  will re-root) or when the re-root run in flight ended somewhere else. */
-function untilPaneRootedOn(uid: number): Promise<boolean> {
-  const rootedHere = (): boolean => paneUid.value === uid && paneCwd.value === cwdOf(uid);
-  if (rootedHere()) return Promise.resolve(true);
-  if (paneTargetUid.value !== uid) return Promise.resolve(false);
+/** A cell, with the directory and host it had when a request for it was checked. */
+interface CellRoot {
+  uid: number;
+  cwd: string | null;
+  host: string | null;
+}
+const rootOfCell = (uid: number): CellRoot => ({ uid, cwd: cwdOf(uid), host: hostOf(uid) });
+const paneIsAt = (root: CellRoot): boolean => paneUid.value === root.uid && paneCwd.value === root.cwd && paneHost.value === root.host;
+
+/** Whether the pane is rooted at `root` — the directory and host the request was checked against —
+ *  once no re-root run is left saving. Any run's end is not enough: an older one can end while the
+ *  newest still saves, and a cell that moved on would have a path read under a directory it was not
+ *  written against. */
+function untilPaneRootedOn(root: CellRoot): Promise<boolean> {
   return new Promise((resolve) => {
-    const stop = watch(rerootSettled, () => {
-      stop();
-      resolve(rootedHere());
+    const settled = (): boolean => {
+      if (rerootEnded !== rerootRun) return false;
+      resolve(paneIsAt(root));
+      return true;
+    };
+    // After the tick, so a move this request just asked for has started its run.
+    void nextTick(() => {
+      if (settled()) return;
+      const stop = watch(rerootSettled, () => {
+        if (settled()) stop();
+      });
     });
   });
 }
@@ -2244,6 +2331,9 @@ function onRosterDragLeave(event: DragEvent) {
           <!-- Which directory the tree is actually rooted at. It normally follows the enlarged
                cell, but declining a re-root leaves it behind — and then this is the only thing
                that says so. -->
+          <template #strip>
+            <ReplyFilesStrip :session-id="replyStripSessionId" :agent="paneCellAgent" :status="paneCellStatus" @open="openReplyFile" @shown="onStripShown" />
+          </template>
           <template #title>
             <HostMark v-if="paneHost" :host="paneHost" />
             <span class="truncate font-mono text-[11px] text-muted" :data-tip="paneCwd ?? ''">{{ formatCwd(paneCwd, paneHost ? null : home) }}</span>
@@ -2391,6 +2481,7 @@ function onRosterDragLeave(event: DragEvent) {
       >
         <CommandCell
           v-if="cell.command"
+          :cell-id="cell.id"
           v-bind="gridCellProps(cell)"
           :style="stackItemStyle(index)"
           :command="cell.command"
@@ -2417,6 +2508,7 @@ function onRosterDragLeave(event: DragEvent) {
           :cell-id="cell.id"
           v-bind="gridCellProps(cell)"
           :style="stackItemStyle(index)"
+          :reply-files-mark="cell.uid === expandedUid ? expandedReplyMark : 0"
           :initial-session-id="cell.session"
           :initial-cwd="cell.cwd"
           :initial-agent="cell.agent"

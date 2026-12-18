@@ -39,7 +39,7 @@ vi.mock("../../../src/composables/useHeaderAction", async (importOriginal) => ({
 vi.mock("../../../src/components/Terminal.vue", () => ({
   default: {
     name: "TerminalView",
-    props: ["sessionId", "connectKey", "cwd", "hideHeader", "launch", "customAgent", "agent", "pathMenuPicker"],
+    props: ["sessionId", "connectKey", "cwd", "hideHeader", "launch", "customAgent", "agent", "pathMenuPicker", "attention"],
     emits: ["session", "cwd", "placement"],
     // Render both of the header's slots so the cell's path menu (header-lead) and its icon
     // buttons (header-actions) are present in the test DOM — but only when the header is
@@ -688,6 +688,37 @@ describe("TerminalCell", () => {
     captured?.({ id, working: false, waiting: true, event: "Stop", lastPrompt: "refactor the parser" });
     await nextTick();
     expect(dotClass(w)).toContain("is-done");
+  });
+
+  // The issue / PR counts beside the path are asked again when a turn ends (#4104).
+  it("tells the path menu each time a turn ends", async () => {
+    const id = "24242424-2424-2424-2424-242424242424";
+    const w = mountCell(id, { initialCwd: "/home/me/proj" });
+    await flushPromises();
+    const turnsEnded = () => w.findComponent({ name: "CellPathMenu" }).props("turnsEnded");
+    expect(turnsEnded()).toBe(0);
+    for (const round of [1, 2]) {
+      captured?.({ id, working: true, waiting: false });
+      await nextTick();
+      captured?.({ id, working: false, waiting: true, event: "Stop" });
+      await nextTick();
+      expect(turnsEnded()).toBe(round);
+    }
+  });
+
+  // The Outputs menu re-reads when the reply is in (#4052). Background work left running keeps the
+  // dot "working", but the reply's files are final, so the menu is told the turn ended.
+  it("tells the terminal's Outputs menu the turn ended while background work runs on", async () => {
+    const id = "23232323-2323-2323-2323-232323232323";
+    const w = mountCell(id);
+    await flushPromises();
+    captured?.({ id, working: true, waiting: false });
+    await nextTick();
+    const term = () => w.findComponent({ name: "TerminalView" });
+    expect(term().props("attention")).toBe("working");
+    captured?.({ id, working: false, waiting: false, background: 1 });
+    await nextTick();
+    expect(term().props("attention")).toBe("idle");
   });
 
   it("re-seeds its status from the server on a pub/sub reconnect", async () => {

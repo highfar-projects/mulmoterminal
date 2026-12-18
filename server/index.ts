@@ -43,10 +43,9 @@ import { createConnectionHandlers, releaseHeldSize } from "./session/pty/pty-con
 import { createTmuxSizeSync } from "./session/pty/tmux-size-sync.js";
 import { createIssueSessionSpawner } from "./session/spawn/issue-session-spawn.js";
 import { bindSessionAccount } from "./session/session-home.js";
-import { registeredGuiMcpGroups } from "./infra/process/gui-mcp-registration.js";
+import { groupsForDirectoryConfig } from "./infra/process/gui-mcp-registration.js";
 import { syncCursorDirectoryMcp } from "./agents/cursor/cursor-mcp.js";
 import { ensureWorktreeEnv } from "./config/worktree/worktree-env.js";
-import { TOOL_GROUPS } from "../common/toolGroups.js";
 import { createPaneModeWatch } from "./session/pty/pane-mode-watch.js";
 import { createPaneModePublisher } from "./session/pty/pane-mode-publish.js";
 import { createHeatWatch } from "./session/activity/heat-watch.js";
@@ -54,7 +53,7 @@ import type { HeatFrame } from "../common/playfulEffects.js";
 import { listProcessRows } from "./infra/process/process-list.js";
 import { sendFrame } from "./session/ws-frames.js";
 import type { SpawnDeps } from "./session/spawn/spawn-deps.js";
-import { lastHookEvent, ptys } from "./session/registry.js";
+import { lastHookEvent, ptys, quietSessionsHydrated } from "./session/registry.js";
 import { waitingOnPermission } from "./routes/issueSessionWatch.js";
 import { agentOfSession } from "./session/list/session-lookup.js";
 import { createToolStores } from "./session/tool-store.js";
@@ -87,6 +86,7 @@ import { createSessionLifecycle, holdsWidthNow, SESSIONS_CHANNEL } from "./sessi
 import { PROMPT_SUBMITTED_CHANNEL, type PromptSubmittedEvent } from "../common/promptChannel.js";
 import { PTY_OPENED_CHANNEL, type PtyOpenedEvent } from "../common/ptyOpenedChannel.js";
 import { onPtyRegistered } from "./session/pty/pty-register.js";
+import { publishCellClosesOn } from "./session/cell-close-announce.js";
 import { mountAppRoutes } from "./routes/app-routes.js";
 import { GUI_SERVER_ID } from "../common/toolGroups.js";
 import { onListening } from "./infra/http/on-listening.js";
@@ -373,7 +373,7 @@ const spawnIssueSession = createIssueSessionSpawner({
   spawnAntigravityPty,
   spawnGrokPty,
   spawnMusePty,
-  groupsFor: (cwd) => registeredGuiMcpGroups(cwd, TOOL_GROUPS).catch(() => []),
+  groupsFor: groupsForDirectoryConfig,
   syncCursorMcp: syncCursorDirectoryMcp,
   reserveWorktreeEnv: async (cwd) => {
     await ensureWorktreeEnv(cwd);
@@ -505,6 +505,7 @@ const loopbackServers = [http.createServer(app), http.createServer(app)] as cons
 const listeners: readonly [http.Server, http.Server, http.Server] = [server, ...loopbackServers];
 pubsub = createPubSub(listeners, isAllowedOrigin);
 onPtyRegistered((sessionId, entry) => pubsub?.publish(PTY_OPENED_CHANNEL, { sessionId, cwd: entry.cwd } satisfies PtyOpenedEvent));
+publishCellClosesOn((channel, data) => pubsub?.publish(channel, data));
 // A fourth-ish listener, on a Unix socket rather than a port — the only way a devcontainer
 // session's hook can reach this server at all, since its network namespace has no path to
 // loopback (see infra/hook-socket.ts). Not part of `listeners`/pubsub: nothing sockets a
@@ -545,7 +546,7 @@ startCollectionCompletionWatchers().catch((err) => {
 
 // The background sessions nobody waits for, and the sweep that bounds them
 // (session/scheduled/scheduled-sessions-boot.ts).
-const scheduledSessions = startScheduledSessions({ reap, spawnClaudePty, spawnCodexPty });
+const scheduledSessions = startScheduledSessions({ reap, spawnClaudePty, spawnCodexPty, spawnAntigravityPty });
 
 // The decision digest, at startup and on its timer (session/decisions/decision-digest-schedule.ts).
 startDecisionDigestSchedule();
@@ -593,6 +594,10 @@ server.on("error", (err) => {
   console.error(message);
   process.exit(code);
 });
+
+// Every published row reads the notify:false marks synchronously, and a worker tmux kept across the
+// restart can end a turn the moment hooks are served: read before then, it would beep (#4046).
+await quietSessionsHydrated;
 
 // Number(): PORT comes from the environment as a string, and the (port, host, cb) overload
 // takes a number — the (port, cb) form we used before accepted either.

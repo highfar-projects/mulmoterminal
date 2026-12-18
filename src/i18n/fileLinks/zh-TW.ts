@@ -22,5 +22,20 @@ export const fileLinksZhTW = {
     missing: "找不到 {path}。",
     refused: "無法在分頁中開啟 {path}。",
     symlinkNotShown: "{path} 位於指向此資料夾之外的符號連結後面，因此無法在此顯示。",
+    notShown: "無法在此顯示 {path}。",
+    ambiguous: "未開啟 {path}：此資料夾中可能也有名為 {name} 的項目，無法區分指的是哪個檔案。",
+  },
+  replyFiles: {
+    none: "無",
+    label: "來自上一則回覆",
+    refresh: "重新讀取上一則回覆",
+    open: "在窗格中開啟 {path}",
+  },
+  outputsMenu: {
+    label: "輸出",
+    tip: "開啟最新的結果",
+    none: "還沒有檔案",
+    unseen: "上次查看後有新檔案",
+    open: "開啟 {path}",
   },
 };

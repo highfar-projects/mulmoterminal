@@ -52,9 +52,41 @@ root's git), no entry among the folder's recent files, no link out of its Previe
 Who chose it is what sets the reach: the user, by clicking that one printed path. The server side is
 the browse routes', whose base is an input exactly as for the full screen — the pane sends the file's
 directory, as a tab opened from the same click already did — so this adds a surface for a choice
-already available, not a wider base. A page, a picture, a PDF or media outside the cell is not shown
-this way: the pane draws those from the raw and page routes, which serve only the workspace and live
-session directories, so they keep the one-file grant below.
+already available, not a wider base. A page, an SVG, a picture, a PDF or media outside the cell opens
+the same way (#4033), but the pane draws those from the one-file grant below rather than the raw and
+page routes, asked for the same path the same click would have opened a tab on
+(`src/composables/outsideGrant.ts`). Media is shown from it; a page or SVG keeps its text in the editor
+while its Preview and its tab use it, and one the text route will not hand over (too large to edit,
+not UTF-8, behind a symlink out of its folder) shows in its Preview alone, as the tab did — an SVG or a
+picture still within the raw route's size cap, which the granted route applies too. Always the
+grant, even when the file's directory is a live session's that the page route would serve: one file,
+so a relative image beside a page does not load, as in the tab. When the version route reports a
+version (under the edit cap, and not behind a symlink out of the folder), it rides on the URL as
+`?v=`, which the granted route ignores, so a rewritten file is fetched again; otherwise the pane keeps
+what it drew. A grant that fails leaves media saying so and a page with no Preview. Only the right
+pane asks for an outside file (`canvas-target`): the full screen takes its path from the URL, not a
+click, and keeps the raw and page routes' rule for it (#3301's symlinked media is granted on both). A remote
+cell's outside path is never handed to the pane, since a grant is this server's.
+
+### The last reply's files are a list, not an opener
+
+Above the open file, the right pane lists the files the cell's last reply names (#4033): its markdown
+link targets and the paths the terminal would link, resolved against the session's directory and kept
+only when a regular file is there. The server reads the reply from the agent's own log
+(`/api/transcript/last-turn-files`); the app names a session, and relative names resolve against that
+session's directory unless a `?cwd=` names another, as on the other session routes. Only names of a
+local shape are looked up — a relative name or an absolute path of the platform's own form, checked
+after decoding — so one written as a network path (`//host/…`, `\\host\…`), a Windows device name
+(`NUL.txt`, `C:\x\con.md`, by the file API's own rule), or a POSIX name holding a backslash (which
+the pane would open as a different file, as would one in a folder named `~`) is not, since nobody has
+clicked yet. Only the reply's head is read: marked's inline lexer finds its links a line at a time, as
+the renderer reads a link, and the rest is read raw, as the terminal shows it. A link spanning lines or
+written as a reference is read as text, since marked's block lexer is superlinear on nested lists. A symlink the filesystem redirects is followed,
+as by every other read here. Nothing opens by itself — a
+reply is the agent's choice, and opening is the user's. The strip appears only once the pane has moved to
+that cell, so a re-root that could not be saved out of shows no other cell's files. A click goes where a click on
+the same printed path goes (`tryOpenInPane`): under the cell as a relative path, outside it on its own as
+above. Local cells only, for the reason above.
 
 ### The full screen takes its base from the URL
 
@@ -90,7 +122,10 @@ The right pane can also hand the open document to a **tab of its own** — the h
 button (#3238). The URL it builds names the pane's root and the file's path under it, so the tab
 opens on what the pane was showing. It is the pane's choice of directory that sets that reach, not
 the URL: the browse routes accept any existing directory as `cwd`, as they do for the full-screen
-view, so a tab URL edited by hand reaches what that view would.
+view, so a tab URL edited by hand reaches what that view would. An HTML page or an SVG has no
+rendered document, so its tab is the file itself, from the route its Preview uses (#4033): the page
+route or the raw route, whose base is the workspace or a live session's directory as below, and
+which send it under the same sandbox CSP — or, for a file outside the root, its one-file grant.
 
 A mermaid fence is the one diagram the preview draws itself (#2991), and how it does so is set by
 the sandbox. The preview is served under `sandbox allow-scripts; script-src 'nonce-…'` with no
@@ -131,6 +166,8 @@ feature — a trade taken knowingly for mermaid, and again for maths. Both are
 defensible; neither is a refactor.
 
 ## An HTML page, an image, a PDF or media in the pane serves bytes, so it takes the raw route's base
+
+(Under the pane's root. One outside it is drawn from a one-file grant instead, above.)
 
 The pane READS text through the browse routes, whose base is whatever `?cwd=` says. Showing an
 image, a PDF, a video or an audio file, or rendering an HTML page (#2269, #2674), is different: it serves the file's bytes to the browser,
@@ -187,7 +224,8 @@ that comes back (`server/backends/files/fileGrants.ts`).
 
 So do not widen `authorizedServingBase` to reach such a file: that would let any site embed it.
 
-The pane uses the same grant for one case of its own (#3301): a picture, PDF, video or sound whose
+The pane shows a page or media outside its root through it too (#4033, above), asked for by the same
+click. It uses the same grant for one more case of its own (#3301): a picture, PDF, video or sound whose
 path is inside its directory by spelling but behind a symlink that leads out. The browse routes
 still refuse it, and their 403 says why with `escape: "symlink"` and the `absolutePath` the server
 resolved (`common/symlinkEscape.ts`), set only when the path is contained by spelling and not by

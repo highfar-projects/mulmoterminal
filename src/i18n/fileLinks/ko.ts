@@ -22,5 +22,20 @@ export const fileLinksKo = {
     missing: "{path}을(를) 찾을 수 없습니다.",
     refused: "{path}을(를) 탭에서 열 수 없습니다.",
     symlinkNotShown: "{path}은(는) 이 폴더 밖을 가리키는 심볼릭 링크 너머에 있어 여기에서 표시할 수 없습니다.",
+    notShown: "{path}을(를) 여기에서 표시할 수 없습니다.",
+    ambiguous: "{path}을(를) 열지 않았습니다. 이 폴더에도 {name}(이)라는 항목이 있을 수 있어 어느 파일인지 구별할 수 없기 때문입니다.",
+  },
+  replyFiles: {
+    none: "없음",
+    label: "마지막 답변에서",
+    refresh: "마지막 답변을 다시 읽기",
+    open: "{path}을(를) 창에서 열기",
+  },
+  outputsMenu: {
+    label: "결과물",
+    tip: "최신 결과물 열기",
+    none: "아직 파일이 없습니다",
+    unseen: "마지막으로 본 뒤 새 파일이 있습니다",
+    open: "{path} 열기",
   },
 };

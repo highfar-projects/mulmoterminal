@@ -22,5 +22,20 @@ export const fileLinksJa = {
     missing: "{path} は見つかりません。",
     refused: "{path} をタブで開けませんでした。",
     symlinkNotShown: "{path} はこのフォルダの外を指すシンボリックリンクの先にあるため、ここでは表示できません。",
+    notShown: "{path} をここでは表示できませんでした。",
+    ambiguous: "{path} は開きませんでした。このフォルダにも {name} という名前の項目があるかもしれず、どちらのファイルか区別できないためです。",
+  },
+  replyFiles: {
+    none: "なし",
+    label: "直前の返答から",
+    refresh: "直前の返答を読み直す",
+    open: "{path} をペインで開く",
+  },
+  outputsMenu: {
+    label: "成果物",
+    tip: "新しい成果物を開く",
+    none: "まだファイルがありません",
+    unseen: "前回見てから新しいファイルがあります",
+    open: "{path} を開く",
   },
 };

@@ -90,6 +90,7 @@ is where to go read why, not a gap nobody noticed.
 | 24 | Custom-agent wrapper (`customAgents`) | yes | — | — | — | — | — | — |
 | 25 | **The conversation view** — the phone's detail page and the browser's Conversation pane | yes | yes, from the rollout | yes, from the brain `transcript.jsonl` — calls AND outputs | yes, from `chat_history.jsonl` — calls AND results | yes, from the `session.jsonl` muse's index names — calls AND results; **only `run` events render, the rest is muse's bookkeeping** | yes, from its `turns` table — **but no tool ROWS AT ALL: copilot writes none** | yes, from the transcript `.jsonl` — **but no tool RESULTS: cursor writes none** |
 | 26 | Picks up a GUI tool added mid-session (installed plugin reloaded, `notifications/tools/list_changed` on the MCP `GET` stream) | yes — opens the `GET` stream and lists its tools again (measured) | **no** — never opens the `GET` stream (measured, codex-cli 0.172.0); restart it | not measured | not measured | not measured | not measured | not measured |
+| 27 | Files from the last reply, in a strip in the Files pane | yes — refreshed when the turn ends | yes — refreshed when the turn ends | yes — refreshed when the turn ends | yes — **refreshed only on a new session or the button** | yes — **refreshed only on a new session or the button** | yes — refreshed when the turn ends | yes — refreshed when the turn ends |
 
 ## What each row actually requires
 
@@ -104,7 +105,12 @@ structure. *Claude-shaped*: it accepts an id we mint, so there is nothing to dis
 (`spawn-grok.ts` is the short spawner for exactly this reason). *Codex-shaped*: it mints its own
 and prints it nowhere, so the spawn is followed by a watcher that attributes a new
 rollout/conversation/db-row to the session, and the mapping is appended to a log so it survives a
-restart (`server/session/list/agent-conversations.ts` and `server/agents/agent-resume.ts` — different directories, which is easy to get wrong). Either way the requirement is:
+restart (`server/session/list/agent-conversations.ts` and `server/agents/agent-resume.ts` — different directories, which is easy to get wrong).
+Timing alone attributes wrongly whenever another session's artefact appears first, so prefer an
+answer the session itself gives: codex's seed (#4028), or agy's own hooks, which name the
+conversation under our `x-mt-session` (#4049). agy creates the directory only at the first prompt,
+so where its hooks run the watcher is not started at all, and the first hook's answer is locked (an
+agy started from inside the session inherits its id). Either way the requirement is:
 **a durable per-conversation artefact on disk that we can name.** A CLI whose history lives only in
 a cloud account and is unaddressable from the command line stops at tier 1 — it can be launched,
 never resumed, and `server/session/reaping/survivor-agent-guard.ts` will let it reattach only because it
@@ -193,10 +199,11 @@ several and the turn's *end* is not stated outright. Grok's record is a turn bou
 keeps `UNTRACKED_BADGE_AGENTS = {antigravity, grok, muse}` on a `UNTRACKED_BADGE_POLL_MS = 60_000`
 timer, with the comment *"Delete each the day its agent gets an activity tracker."* That timer
 exists **because** of the missing wire, not beside it: claude and codex refresh their badges off an
-activity push, and an agent that never sets a flag never sends one. So the absence in rows 9-10
+activity push at each turn boundary, and an agent that never sets a flag sends none there (agy's
+fallback capture publishes once, which cannot keep a badge current). So the absence in rows 9-10
 costs more than the dots and the sound — it is also why three cells (agy, grok, muse — the set is
-spelled out in `UNTRACKED_BADGE_AGENTS`, and copilot and cursor are absent from it because they
-have no token badge to keep current at all) poll on a minute
+spelled out in `UNTRACKED_BADGE_AGENTS`; agy is in it for where its hooks do not run, on Windows;
+copilot and cursor are absent from it because they have no token badge to keep current at all) poll on a minute
 timer to keep a badge current.
 
 Agy is the genuinely hard one of the three: its accounting is per-generation protobuf rows inside a
@@ -339,6 +346,15 @@ What the wired agents cost, and what the unwired ones are waiting for:
 A session whose agent has no reader answers `not-supported` rather than `none`, which is a sentence for
 the person and a to-do for the next implementation. A **shell** never gets it: it has no conversation and
 never will, so the screen is its content rather than a fallback.
+
+**27 · Files from the last reply.** The Files pane lists the files the last reply names, above the
+open file, and never opens one by itself (#4033). It is row 12 read on the server
+(`/api/transcript/last-turn-files`): markdown link targets and the paths the terminal would link
+(`common/replyFiles.ts`), resolved against the session's directory and kept only when a regular file
+is there (`server/session/transcript/reply-files.ts`). So an agent gets it the moment row 12 works.
+What row 9 adds is WHEN it refreshes: the strip reads again as the cell leaves "working", so an agent
+with no working flag (grok, muse) refreshes only when the pane moves to another session or from the
+strip's button. Local cells only, as outside files are.
 
 **19 · Agent-native permission mode.** Separate from row 18, which is about the GUI MCP server's
 own tools: this is whether the CLI stops on *its own* approval prompt. A grid cell is often not

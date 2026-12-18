@@ -203,7 +203,8 @@ than as bytes:
 | everything else — `.xlsx`, `.docx`, `.zip`, a `Makefile` | the app's own **Files** view. A tab cannot display these, so opening one there is not a view — it is a download starting with no warning. The pane names the file and offers **Open in OS**, which hands it to the application that owns it (Excel for an `.xlsx`) |
 
 The same tab is one button away from the Files pane: on a Markdown, JSON, CSV/TSV or gatecrasher policy file, the header's
-open-in-new button opens that document, toolbar included, in a tab of its own.
+open-in-new button opens that document, toolbar included, in a tab of its own. On an `.html` or `.svg` it opens the file
+itself, under the same sandbox as the Preview.
 
 **A path outside the session's working directory opens too** — absolute, `~/…`, or `../` climbing out.
 Markdown, JSON, tables and source open **in the Files pane on their own**: the tree stays on the cell's
@@ -212,10 +213,12 @@ path), and it is read, previewed and saved against its own directory with the sa
 any other file. History and Changes are not offered for it, and a link in its Preview is not followed.
 With no pane to take the click, they open against the file's own directory in a tab or the Files view
 as before. An HTML page, an image, a PDF,
-an SVG, a video or an audio file opens in a new tab through a **one-file link**: the app asks the server
-for it with a same-origin POST, and only that file is served under it — not its directory, and not the
-image an HTML page links beside itself. The link lasts until the server restarts (or until many newer links push it out); seeking a video works.
-A file that is not there says so in the tab.
+an SVG, a video or an audio file opens in the pane on its own too, drawn through a **one-file link**: the
+app asks the server for it with a same-origin POST, and only that file is served under it — not its
+directory, and not the image an HTML page links beside itself. An HTML page or an SVG is still read and
+saved as text; its Preview and its open-in-new button use the link. With no pane to take the click, the
+same link opens in a new tab. The link lasts until the server restarts (or until many newer links push
+it out); seeking a video works. A file that is not there says so.
 
 **A line after the path is followed.** `src/a.ts:42`, `src/a.ts:42:7` (gcc, clang, `eslint -f unix`,
 stack traces) and `src/a.ts(12,5)` (tsc) are one link. In the pane, and in the Files view, the file
@@ -234,7 +237,7 @@ image as a picture and a PDF in a frame, and plays a video or an audio file with
 controls (seeking included, whatever the file's size). The file opens *beside* the terminal
 that printed it, and the pane opens itself if it was closed. It declines, leaving the routing
 above untouched, when `fileLinkOpensPane` is off on the tiled grid and no pane is beside the tiles, or when the path is not
-under the directory of the cell the pane belongs to (the pane cannot walk above its root). A file too large to edit as text still offers **Open in OS**.
+under the directory of the cell the pane belongs to (the pane cannot walk above its root). A file too large to edit as text still offers **Open in OS**; an `.html` that large shows in its Preview alone when the page can be served.
 
 Highlighting in the Files view covers the JS/TS family, JSON and Markdown (the modes
 `cmEditor.ts` bundles); other languages open as plain text.
@@ -673,6 +676,7 @@ The launcher detects it and prints the exact, OS-appropriate removal command; ru
 - [Running](#running)
 - [Scripts (Run menu)](#scripts-run-menu)
 - [Skills (Skill menu)](#skills-skill-menu)
+- [Outputs menu](#outputs-menu)
 - [Decks (Mulmo menu)](#decks-mulmo-menu)
 - [Files view (browse & edit)](#files-view-browse--edit)
 - [Git worktrees & pull requests](#git-worktrees--pull-requests)
@@ -830,9 +834,11 @@ is the matrix in [`docs/agent-capability-matrix.md`](docs/agent-capability-matri
   reattaches a live PTY, adopts a surviving tmux session, or cold-resumes the rollout id.
 - **Antigravity** — spawned as `agy` (override with `ANTIGRAVITY_BIN`; `ANTIGRAVITY_MODEL` sets
   `--model`). Antigravity runs on its own WebSocket (`/ws/antigravity`). Like Codex it mints its
-  own conversation id, so the server watches `~/.gemini/antigravity-cli/brain/` (home overridable
-  via `ANTIGRAVITY_HOME`) for the directory the new conversation creates — attributed only when
-  unambiguous — and cold-resumes it with `--conversation <id>`. That mapping is appended to
+  own conversation id, so the server learns it from the session's own turn hook, which names the
+  conversation; where hooks do not run (Windows, or a hooks file agy would reject) it falls back to
+  watching `~/.gemini/antigravity-cli/brain/` (home overridable via `ANTIGRAVITY_HOME`) for the
+  directory the new conversation creates — attributed only when unambiguous. It cold-resumes with
+  `--conversation <id>`. That mapping is appended to
   `~/.mulmoterminal/antigravity-conversations.jsonl`, so a conversation is still resumable after
   the server restarts — the same log Codex keeps, in the same format.
 
@@ -1460,7 +1466,7 @@ colors, how the header shows a running session (`headerStatusTint`) and its colo
 sessions start on (`provider` / `model`), the closing summary (`appendSystemPrompt`) and extra
 directories (`addDirs`), its icon, terminal background, and attention sounds (`sound` / `sounds`), and its header buttons,
 chips and command-palette entries (`buttons` / `chips` / `commands`) with the same editors the global
-lists use, its Skill menu (`skills`, in order), Mulmo menu decks (`decks`) and per-worktree variables
+lists use, its Skill menu (`skills`, in order), Mulmo menu decks (`decks`), Outputs menu folders (`outputs`) and per-worktree variables
 (`worktreeEnv`) — every key the file can hold. **This checkout only** moves a key into
 `.mulmoterminal.local.json` (and **Share** moves it back). A cell's path menu has **This directory's
 settings**, which opens Settings on that directory. Each change is written to
@@ -1633,6 +1639,29 @@ button. Skills are discovered read-only; the menu never creates or edits them.
 
 ---
 
+## Outputs menu
+
+Beside **Mulmo ▾** is **Outputs ▾** — the newest files in the folders where this project's results
+land, one click from the right pane. Name the folders in the project's `.mulmoterminal.json`:
+
+```jsonc
+// <dir>/.mulmoterminal.json
+{ "outputs": ["out", "renders", "/tmp/mulmo"] }
+```
+
+Entries are directories, relative to that file or absolute (`"."` is the directory's own top level),
+and one the first render has not created yet still counts.
+The menu lists the top level of each, newest first, with each file's folder and age, leaving out
+hidden files and names the pane would read as a different path. Picking one opens it in the pane beside
+the cell the way clicking the same path in the terminal does, with no rule of its own about where a
+file may open (see [Four surfaces open a file](docs/file-surfaces.md)). Nothing opens by itself.
+
+The button shows a dot when a file newer than the newest you have seen arrives; the list is read again
+when the menu opens and when the cell's turn ends, so re-render, glance at the dot, open. It is on
+agent and shell cells on this machine, not on a remote cell. Settings → Directory settings edits the list like the others.
+
+---
+
 ## Decks (Mulmo menu)
 
 Beside **⚡ Skill ▾** is **⊞ Mulmo ▾** — the decks (mulmoScript presentations) this project offers,
@@ -1696,12 +1725,17 @@ are kept as a version first).
 
 **The open view follows the file on disk.** When an agent in another cell — or any editor —
 rewrites what you are looking at, the editor and the preview catch up on their own; there is
-nothing to reload. If you have unsaved edits of your own, a banner asks which copy to keep
-rather than choosing for you.
+nothing to reload. That includes an HTML page, a picture, a PDF and a video or sound a script
+renders again, past the edit cap too (up to the size the raw route serves a picture at): a video or sound carries on from where it was, still playing if it
+was (or stopped at the end when the new one is shorter). (Not for a file reached through a symlink
+out of its folder: the pane has no version to compare, so it keeps what it drew until you open it
+again.) If you have unsaved edits of your own, a banner asks which copy to keep rather than
+choosing for you.
 
 The server watches a document while a view is open on it, and only under the workspace or under
-a directory one of your terminals is in — the same directories it serves files from. A Markdown
-file outside all of those still opens and still edits; it is picked up by the pane's periodic
+a directory one of your terminals is in — the same directories it serves files from. A file
+outside all of those, or on a remote host, still opens (and a Markdown file still edits); it is
+picked up by the pane's periodic
 check rather than the moment it changes, and a Canvas card on it waits for the next thing that
 does announce.
 
@@ -1767,9 +1801,18 @@ no fetch/XHR; images and the curated CDN list still load, and so does an image i
 while a relative stylesheet or script does not. An `.svg` previews as the picture it draws, a PNG, JPEG, GIF or WebP opens as the image
 rather than as "not text", a PDF opens in a frame, and a video or audio file plays with the
 browser's controls, seeking by range rather than fetching the whole file. A text file too large to edit
-says so and still offers **Open in OS**. A path to any of these clicked in terminal output opens in the pane when
+says so and still offers **Open in OS**; an `.html` that large opens in its Preview alone, with no editor, wherever its Preview can load. A path to any of these clicked in terminal output opens in the pane when
 it is up, so a chart an agent just wrote stays in the grid. They are served only under the workspace
-or a terminal's directory, like every other file the app hands to the browser.
+or a terminal's directory, like every other file the app hands to the browser — except one clicked
+outside the cell, which is served alone through its one-file link (below), so nothing beside it loads.
+
+**The last reply's files are listed above the pane.** A strip at the top of the Files pane names the
+files the cell's last reply mentions — its markdown links and the paths the terminal would link,
+resolved against the session's directory and kept only when the file is there (a name written as a
+network path is never looked up). Nothing opens by itself: a click opens the file as a click on the same path in the terminal would. The strip is read
+again when the agent's turn ends and from its refresh button; Grok and Muse report no turn end, so for
+them it is the button. Local cells only. The server reads the reply from the agent's own log
+(`GET /api/transcript/last-turn-files?session=<id>&agent=<agent>`), answering `{ files }` as absolute paths.
 
 **A link in the Preview opens in the pane.** A link to another file (`./b.md`, `../README.md`) is
 resolved against the document it is in and opens in a new tab — in Preview when it is Markdown — or
@@ -1809,16 +1852,20 @@ looking at. The
 is likewise unbound by default.
 
 All reads and writes go through `GET/PUT /api/files/browse/*?cwd=&path=`, and every
-`path` is **contained within the project root** (server-side) — `..`/absolute escapes
-are rejected for reads and writes alike, so editing can't reach outside the directory
-the terminal is pointed at. A save sends the version the file had when it was opened, so
+`path` is **contained within the `cwd` it is sent with** (server-side) — `..`/absolute escapes
+are rejected for reads and writes alike. A file outside the cell's directory, opened from a
+terminal click, is sent with its own directory as that `cwd`, so it is read and saved there and
+nowhere else. A save sends the version the file had when it was opened, so
 it is **refused (409) rather than silently overwriting** an agent that edited the same
 file meanwhile; the editor then offers to reload or to overwrite deliberately.
 
 You usually hear about it before that. An open file that changes on disk is picked up from
-Claude's own write hook (immediately) and from a 30-second version check (which catches Codex,
-git, builds and other editors too). A **clean** buffer just takes the new content — the pane
-reads as a live view — while a **dirty** one raises the same banner rather than choosing for you.
+Claude's own write hook (immediately), from the server's watch on the open file (within about a
+second, for Markdown, HTML, pictures, PDFs, video, sound, SVG, CSV/TSV and JSON in the directories
+above), and from a 30-second version check that runs for every open file (which catches Codex, git,
+builds and other editors anywhere else). A **clean** buffer just takes the new content — the pane
+reads as a live view — while a **dirty** one raises the same banner rather than choosing for you
+(except when the file has grown past the edit cap: then the banner comes from your save).
 
 **Leaving an open file saves it** — switching files, moving the enlargement to another
 terminal, closing the pane, navigating away. No dialog interrupts you mid-flow, because
@@ -2342,6 +2389,10 @@ narrow and tall for one record you are discussing — and each position keeps it
   - **A frame per speaker**: what you asked in one, what the agent answered in another, named
     ("You" / "Claude"). The reply is **rendered markdown** — headings, lists, tables, fenced
     code — not the characters it is written with.
+  - **A link to a file opens beside the cell**, as that path clicked in the terminal would: the
+    right pane for a page, an image, a video or a file to edit (Cmd/Ctrl-click for a new pane tab),
+    at the line when the link ends `:12` or `:12:5`, and otherwise the route that kind of file
+    takes from a click. A web link still opens in a browser tab.
   - **Tool traffic is folded away**, one line saying what ran (`Bash · Read`); click to open it.
     It is most of a turn's bulk and almost none of what you came back to read.
   - A **snapshot**, not a live tail — the terminal beside it is the live view — and the header's
@@ -2621,6 +2672,7 @@ name in `MULMOTERMINAL_HOST` / `MULMOTERMINAL_ALLOWED_ORIGINS`, against DNS rebi
 | `GET /api/transcript/relay?session=&cwd=&agent=&dest=` | Every exchange of that session since the last relay to directory `dest`: `status` (`ok` / `nothing-new` / `no-turn`), the `text` to paste, and the `mark` to record. |
 | `POST /api/transcript/relay-mark?session=&cwd=&agent=&dest=` | Body `{ mark }`. Records where the relay to `dest` ended, once the text was pasted. |
 | `GET /api/transcript/last-turn?session=&cwd=&agent=` | A session's last completed exchange (`prompt`, `reply`) plus the `text` to paste into another terminal. `agent=codex` reads the codex rollout instead of the Claude transcript. |
+| `GET /api/transcript/last-turn-files?session=&cwd=&agent=` | The files that exchange's reply names (markdown links and printed paths), in reply order, resolved against the session's directory (or `cwd`) and kept only when a regular file is there, as `{ files }` absolute paths. A name written as a network path is never looked up. |
 | `GET /api/decisions?cwd=&limit=` | The decisions a human was asked to make in this project, newest first — each question with the options it offered, their descriptions, and the answer. `answerKind` says whether the answer was one of the options, text the user wrote instead (the question was wrong), or never given. Read out of Claude's own transcripts; writes nothing. `scanned` reports how many transcripts were read (the scan is capped) and `unreadable` how many could not be, so a partial answer is visible rather than implied. A `cwd` that is not an existing directory answers an empty response rather than falling back to the default workspace. |
 | `GET /api/decisions/digest?cwd=` | The same decisions as Markdown, for an agent to read (`{ enabled, markdown }`). `enabled: false` means the `decisionDigest` setting is off — a different answer from an empty digest, so a reader can tell "switched off" from "nothing decided here". |
 
@@ -2674,7 +2726,7 @@ From a shell: `mulmoterminal room read <room>` · `room post <room> <text…> [-
 | Endpoint | Purpose |
 | -------- | ------- |
 | `POST /api/mcp/:sessionId` | Per-session GUI MCP server (Streamable HTTP, stateless; `GET` holds a stream that carries `notifications/tools/list_changed` when installed plugins are reloaded; `DELETE` → 405). |
-| `POST /api/plugin/:toolName` | GUI-plugin dispatch (incl. `spawnBackgroundChat`, `manageAccounting`, `presentHtml`). `spawnBackgroundChat` takes an optional `guiGroups` (claude, codex and copilot): a list of tool groups (`render`, `data`, `media`, `external`, `plugins`) the spawned session is limited to, `[]` for no GUI tool. The limit holds across a resume, including a codex resume opened by its rollout id. It is not a sandbox: the tools stay callable over HTTP. Session-to-session tools: `sendToSession` / `waitForSessionReply` (message a session you started, then read its answer), `reviewSettings` (the repository's declared reviewer, the skill it follows, round limit and LGTMs needed), `requestReview` / `endReview` (run one review round of a PR in the reviewer session; when `reviewer` is left out, MulmoTerminal starts the repository's declared reviewer itself in a worktree of the PR's head and keeps it for later rounds; a codex reviewer never stops on an approval prompt, and sandbox refusals return as failures; close it after the merge), `startIssueSession` (start an implementer on an issue in its own worktree, up to the global limit; a codex implementer never stops on an approval prompt, and sandbox refusals return as failures. Both keep these grants when their cell is reopened after codex has exited and the conversation is resumed.) Details: [review loop](docs/guide/en/config.md#dir-review), [how many issues run at once](docs/guide/en/config.md#max-issue-sessions). |
+| `POST /api/plugin/:toolName` | GUI-plugin dispatch (incl. `spawnBackgroundChat`, `manageAccounting`, `presentHtml`). `spawnBackgroundChat` takes an optional `guiGroups` (claude, codex and copilot): a list of tool groups (`render`, `data`, `media`, `external`, `plugins`) the spawned session is limited to, `[]` for no GUI tool. The limit holds across a resume, including a codex resume opened by its rollout id. It is not a sandbox: the tools stay callable over HTTP. `notify: false` is for a session its caller watches: its finished turns play no sound and send no Web Push, while its waiting alerts are left as they are (for an agent that reports being blocked on input). `reveal: false` adds the session's cell and leaves the view where it is: the enlarged cell, or the grid page on screen, stays. Session-to-session tools: `sendToSession` / `waitForSessionReply` (message a session you started, then read its answer), `reviewSettings` (the repository's declared reviewer, the skill it follows, round limit and LGTMs needed), `requestReview` / `endReview` (run one review round of a PR in the reviewer session; when `reviewer` is left out, MulmoTerminal starts the repository's declared reviewer itself in a worktree of the PR's head and keeps it for later rounds; a codex reviewer never stops on an approval prompt, and sandbox refusals return as failures; close it after the merge), `startIssueSession` (start an implementer on an issue in its own worktree, up to the global limit; a codex implementer never stops on an approval prompt, and sandbox refusals return as failures. Both keep these grants when their cell is reopened after codex has exited and the conversation is resumed.) Details: [review loop](docs/guide/en/config.md#dir-review), [how many issues run at once](docs/guide/en/config.md#max-issue-sessions). |
 | `GET /api/plugins/runtime/list`, `GET /api/plugins/runtime/:pkg/:version/*` | Plugins installed into the workspace ledger (`<workspace>/plugins/plugins.json`, shared with MulmoClaude): the list the browser loads their Views from, and the files of each extracted plugin. Their tools are offered in the `plugins` tool group and are never pre-approved by MulmoTerminal — but most agents are started in a mode that does not ask before a tool runs, so only a Codex cell in a project folder reliably asks ([guide](docs/guide/en/installed-plugins.md#approval)); a tool MulmoTerminal ships keeps its name. Paths and shapes are MulmoClaude's. |
 | `POST /api/session/:id/close` | End a session **and close the cell showing it**, as if its agent had exited (`/exit`) — the counterpart of `spawnBackgroundChat` for an agent that replaces its worker. Answers `{ ok, ended }`, where `ended` says whether the tmux session is really gone. The session is never adopted later as an unplaced cell. (`POST /api/session/:id/terminate` ends a session but leaves its cell showing `[session ended]`; a cell's own restart uses it.) |
 | `GET /api/agent/toolResults/:id` · `POST /api/agent/toolResult` | GUI-panel result history / persist. |
@@ -3127,7 +3179,7 @@ waiting on us. Everything here was built for that, then kept because it worked. 
 ## Contributing
 
 **Please open an issue rather than a pull request.** Bug reports and feature requests are very
-welcome and are the way a change gets in; outside pull requests are closed automatically,
+welcome and are the way a change gets in; outside pull requests are closed,
 whatever their size.
 
 Writing code stopped being the bottleneck — reading it did not, and a large generated diff is

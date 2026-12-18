@@ -9,9 +9,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createSessionLifecycle, holdsWidthNow } from "../../../server/session/lifecycle.js";
 import type { WorkPhase } from "../../../server/session/activity/workPhase.js";
 import {
+  antigravityConfirmedConversations,
+  antigravityUncheckedSurvivors,
   activity,
   lastHookEvent,
   openQuestions,
+  permissionAsks,
   aiTitles,
   hiddenSessions,
   knownSessions,
@@ -57,7 +60,8 @@ const makeDeps = (workPhase: WorkPhase | null = null) => ({
 const fakeEntry = (over: Record<string, unknown> = {}) => ({ term: { kill: vi.fn() }, ws: null, cwd: "/work", tmux: false, agent: "claude", ...over }) as never;
 
 const clearRegistry = () => {
-  for (const map of [ptys, activity, lastHookEvent, openQuestions, knownSessions, lastPrompts, lastResponses, aiTitles, launchChoices]) map.clear();
+  for (const map of [ptys, activity, lastHookEvent, openQuestions, permissionAsks, knownSessions, lastPrompts, lastResponses, aiTitles, launchChoices])
+    map.clear();
   hiddenSessions.clear();
   clearedTranscripts.clear();
 };
@@ -77,8 +81,14 @@ describe("reap", () => {
     lastResponses.set(ID, "r");
     launchChoices.set(ID, { provider: "openrouter", model: "m" });
     openQuestions.set(ID, new Set(["q1"]));
+    permissionAsks.set(ID, { toolName: "Bash", toolInput: { command: "touch x" } });
+    antigravityConfirmedConversations.set(ID, "11723809-6245-4649-a089-d243228ab19b");
+    antigravityUncheckedSurvivors.add(ID);
 
     createSessionLifecycle(deps).reap(ID);
+    expect(permissionAsks.has(ID)).toBe(false);
+    expect(antigravityConfirmedConversations.has(ID)).toBe(false);
+    expect(antigravityUncheckedSurvivors.has(ID)).toBe(false);
 
     // A leak here is a session that lingers in the sidebar, or a provider token's settings
     // file left on disk.
@@ -341,7 +351,15 @@ describe("setWorking / setWaiting", () => {
       waiting: true,
       event: "Notification",
       workPhase: "implementing",
+      background: 0,
     });
+  });
+
+  it("mirrors the background count to the phone", () => {
+    const deps = makeDeps();
+    ptys.set(ID, fakeEntry({ ws: {} }));
+    createSessionLifecycle(deps).setBackground(ID, 2, "Stop");
+    expect(deps.sessionActivityPublisher.publish).toHaveBeenLastCalledWith(ID, expect.objectContaining({ background: 2 }));
   });
 
   // An unread finished turn leaves `waiting` set into the next turn; a dialog there must still be

@@ -14,7 +14,8 @@ import os from "node:os";
 // tmuxAvailable's four call sites, where a path that forgot them would scrub nothing.
 import { HOME_SCOPE_SUFFIX, PORT } from "../../config/env.js";
 import { isLauncherEnvVar } from "./pty-env.js";
-import { spawnCapture, spawnCaptureAsync } from "./spawnCapture.js";
+import { spawnCapture, spawnCaptureAsync, type Captured } from "./spawnCapture.js";
+import { KEY_ROUTE_CLIENT_FORMAT, KEY_ROUTE_PANE_FORMAT, parseClients, parsePaneInput, type KeyRoute } from "./tmux-key-route.js";
 import { splitLines } from "../fs/split-lines.js";
 import { callerFrames, traceTmux } from "../tmux-trace.js";
 import { isPsmuxVersion, psmuxConfLine, psmuxGlobalOptions, psmuxVersionOf, psmuxVtInputFor, type PsmuxGlobalOption, type PsmuxVersion } from "./psmux.js";
@@ -729,6 +730,33 @@ export async function tmuxPaneMode(id: string): Promise<PaneModeState | null> {
   return r.status === 0 ? parsePaneModeState(r.stdout) : null;
 }
 
+// The permission answer's guard sits beside its write, so it must be synchronous; this bounds how
+// long a stalled tmux can hold the event loop there (twice: one probe per half).
+const KEY_ROUTE_TIMEOUT_MS = 500;
+const tmuxQuick = (args: string[]) => spawnCapture("tmux", ["-L", SERVER_SOCKET, ...args], { timeoutMs: KEY_ROUTE_TIMEOUT_MS });
+
+const paneProbe = (id: string) => ["display-message", "-p", "-t", tmuxPaneTarget(id), KEY_ROUTE_PANE_FORMAT];
+const clientProbe = (id: string) => ["list-clients", "-t", tmuxSessionTarget(id), "-F", KEY_ROUTE_CLIENT_FORMAT];
+const routeOf = (pane: Captured, clients: Captured): KeyRoute => ({
+  pane: pane.status === 0 ? parsePaneInput(pane.stdout) : null,
+  clients: clients.status === 0 ? parseClients(clients.stdout) : null,
+});
+
+/** The key route right now, synchronously and time-bounded: for the check beside a write. */
+export const tmuxKeyRouteNow = (id: string): KeyRoute => routeOf(tmuxQuick(paneProbe(id)), tmuxQuick(clientProbe(id)));
+
+/** The key route without blocking the server: for reads that can wait. */
+export const tmuxKeyRouteAsync = async (id: string): Promise<KeyRoute> => {
+  const [pane, clients] = await Promise.all([tmuxAsync(paneProbe(id)), tmuxAsync(clientProbe(id))]);
+  return routeOf(pane, clients);
+};
+
+/** The visible pane (no history) with its styling, without blocking the server. */
+export const tmuxCaptureVisiblePaneAsync = async (id: string): Promise<string | null> => {
+  const r = await tmuxAsync(["capture-pane", "-p", "-e", "-t", tmuxPaneTarget(id)]);
+  return r.status === 0 ? r.stdout : null;
+};
+
 // Leave copy-mode without writing a byte to the program: `-X cancel` is a copy-mode command, not a
 // key, so nothing reaches the agent even if the pane has already left the mode.
 //
@@ -891,10 +919,15 @@ export async function tmuxPaneCwdsAsync(): Promise<string[] | null> {
   return r.status === 0 ? parseTmuxPaneCwds(r.stdout) : null;
 }
 
+const TMUX_USAGE_ERROR_STATUS = 1;
+const NO_SERVER_LINE = /^no server running on /im;
+const MISSING_SOCKET_LINE = /^error connecting to .+ \(no such file or directory\)$/im;
+
 /** A failed tmux call that is tmux saying it holds nothing — see `tmuxSessionIdsFrom` for why only
- *  these two. */
+ *  these two. Both are tmux's own lines with its own status: a loader error also names a missing
+ *  file, from a client that never reached any server. */
 export const tmuxHoldsNothing = (result: { status: number | null; stderr: string }): boolean =>
-  result.status !== 0 && /no server running|no such file or directory/i.test(result.stderr);
+  result.status === TMUX_USAGE_ERROR_STATUS && (NO_SERVER_LINE.test(result.stderr) || MISSING_SOCKET_LINE.test(result.stderr));
 
 /** Whether our server is running, and which tmux it is — read-only, so it never starts one. */
 export async function tmuxLiveServer(): Promise<LiveTmuxServer> {
@@ -918,8 +951,7 @@ export async function tmuxLiveServer(): Promise<LiveTmuxServer> {
  *  Pure so the three-way rule can be tested without a tmux server. */
 export function tmuxSessionIdsFrom(result: { status: number | null; stdout: string; stderr: string }): string[] | null {
   if (result.status !== 0) return tmuxHoldsNothing(result) ? [] : null;
-  return result.stdout
-    .split("\n")
+  return splitLines(result.stdout)
     .filter((n) => n.startsWith(SESSION_PREFIX))
     .map((n) => n.slice(SESSION_PREFIX.length));
 }

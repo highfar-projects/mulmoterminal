@@ -32,6 +32,8 @@ import { TERMINAL_AGENTS } from "../../../common/sessionAgent.js";
 // finishes (so a background helper doesn't pull the user's attention).
 // `agent` is a deliberate divergence: MulmoClaude hosts one agent, this host seven, and a
 // reviewer on another agent is what sendToSession / waitForSessionReply are for (#3404).
+// So are `notify` and `reveal`: MulmoClaude has no grid of cells to keep still or to alert from,
+// and they are here for a coordinator that watches the sessions it starts (#4046).
 export const SPAWN_BACKGROUND_CHAT: ToolDefinition = {
   type: "function",
   name: "spawnBackgroundChat",
@@ -57,6 +59,16 @@ export const SPAWN_BACKGROUND_CHAT: ToolDefinition = {
         type: "boolean",
         description:
           "true keeps the session behind the sidebar's Background filter and never marks it unread. false (the usual choice) gives it a grid cell the user sees.",
+      },
+      notify: {
+        type: "boolean",
+        description:
+          "false when you will watch the session yourself (e.g. with waitForSessionReply): its finished turns then play no sound and send no phone push. Its alerts for being blocked on a permission or a question are left as they are, for an agent that reports them. Default true.",
+      },
+      reveal: {
+        type: "boolean",
+        description:
+          "false to add the session's grid cell without moving the user's view to it: the cell they have enlarged, or the grid page they are on, stays on screen. Default true. Ignored with hidden: true, which has no cell.",
       },
       agent: {
         type: "string",

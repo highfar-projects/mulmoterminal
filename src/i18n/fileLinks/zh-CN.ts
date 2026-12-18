@@ -22,5 +22,20 @@ export const fileLinksZhCN = {
     missing: "找不到 {path}。",
     refused: "无法在标签页中打开 {path}。",
     symlinkNotShown: "{path} 位于指向此文件夹之外的符号链接后面，因此无法在此显示。",
+    notShown: "无法在此显示 {path}。",
+    ambiguous: "未打开 {path}：此文件夹中可能也有名为 {name} 的项目，无法区分指的是哪个文件。",
+  },
+  replyFiles: {
+    none: "无",
+    label: "来自上一条回复",
+    refresh: "重新读取上一条回复",
+    open: "在窗格中打开 {path}",
+  },
+  outputsMenu: {
+    label: "输出",
+    tip: "打开最新的结果",
+    none: "还没有文件",
+    unseen: "上次查看后有新文件",
+    open: "打开 {path}",
   },
 };

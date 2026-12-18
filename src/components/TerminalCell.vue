@@ -136,8 +136,10 @@ import { noteAgentRestarted } from "../composables/openQuestion";
 import type { SessionExit } from "../composables/serverMessage";
 import HostMark from "./HostMark.vue";
 import RemoteHostGate from "./RemoteHostGate.vue";
+import { afterBlurUnlessRefocused } from "../composables/afterBlurUnlessRefocused";
 import { useRemoteCellActivity } from "../composables/useRemoteCellActivity";
 import { useRemoteHostStatus } from "../composables/configuredRemoteHosts";
+import { replyStatus } from "../composables/replyFilesRefresh";
 import {
   activityKeyOf,
   cellActionAllowed,
@@ -214,6 +216,9 @@ const props = defineProps<
     parked?: boolean;
     // The remote host this cell's terminal runs on (#3506), or null for this machine. See remoteCell.ts.
     remoteHost?: string | null;
+    // How many files this cell's last reply names that the Files pane has not shown yet (#4065); the
+    // grid passes it to the enlarged cell only, 0 elsewhere.
+    replyFilesMark?: number;
   }
 >();
 const slotKey = computed(() => cellSlotKey(props.cellId));
@@ -690,8 +695,8 @@ function applyActivity(d: ActivityPush) {
 
 // A cell whose model is still unknown asks again when a push says something changed. codex and agy
 // file their logs under an id the agent mints AFTER the spawn, so the seed fetch at mount can only
-// answer "nobody" — and for agy nothing else would ever re-ask, since it has no hooks and no
-// activity tracker to finish a turn (its spawner publishes precisely to reach this line). Claude is
+// answer "nobody". agy's first hook publishes when it names the conversation, and where its hooks do
+// not run its spawner publishes on the timing capture: either reaches this line. Claude is
 // excluded: its badges come from the summary the route already folds, so a push adds nothing and
 // this is the busiest route in the app. Self-limiting either way — once a model is known, it stops.
 //
@@ -846,12 +851,13 @@ watch(
   },
 );
 
-// An agy or grok cell has no turn to end. Claude publishes a Stop hook and codex has an activity
-// tracker, so both re-read their badges the moment a turn settles; NOTHING calls setWorking for
-// these two, so a reading taken when the cell first asked is the only one it ever gets — `ctx 1%`
+// A grok or muse cell has no turn to end, and neither has an agy cell where its hooks do not run
+// (Windows). Claude publishes a Stop hook and codex has an activity tracker, so both re-read their
+// badges the moment a turn settles; NOTHING calls setWorking for these, so a reading taken when the
+// cell first asked is the only one it ever gets — `ctx 1%`
 // for the rest of the session, which is worse than no reading at all. Nor does the push path save
-// them: `refreshBadgesIfModelUnknown` needs an activity push, and an agent that never sets a flag
-// never sends one. This is the substitute, and it is deliberately slow — per cell, per minute:
+// them: `refreshBadgesIfModelUnknown` needs an activity push, and these send none at turn boundaries
+// (an agy watcher's capture publishes once, which cannot keep usage current). This is the substitute, and it is deliberately slow — per cell, per minute:
 // agy pays one indexed sqlite row plus a 64 KB head read, grok two small JSON reads plus a fold
 // resumed at the byte the last poll stopped on. Delete each the day its agent gets an activity
 // tracker.
@@ -1570,6 +1576,8 @@ const headerDir = computed(() => {
 const { t } = useI18n();
 const status = computed<AttentionStatus>(() => activityStatus(working.value, waiting.value, activityEvent.value, background.value));
 const inBackground = computed(() => workingInBackground(working.value, waiting.value, background.value));
+// The Outputs menu re-reads when the reply is in, not when the background work after it ends.
+const outputsAttention = computed(() => replyStatus({ status: status.value, inBackground: inBackground.value }));
 const STATUS_CLASS = { blocked: "is-blocked", done: "is-done", working: "is-working", idle: "is-idle" } as const;
 
 // Chat mode: the session shown as a conversation with an input box, drawn OVER the
@@ -1918,9 +1926,10 @@ function onMemoKeydown(event: KeyboardEvent) {
 
 // Blur still saves — clicking away is the ordinary way to leave a text field. The composable's own
 // blur only clears its composition state, so a stale "mid-composition" flag cannot outlive the box.
+// A sort moving this tile blurs the box too and then gives focus back; that one keeps the box open.
 function onMemoBlur() {
   memoIme.onBlur();
-  void saveMemo();
+  afterBlurUnlessRefocused(memoInput.value, () => void saveMemo());
 }
 
 // Save, then let the server's answer win: it normalizes and caps, so what is shown here after a
@@ -2085,11 +2094,14 @@ async function openPR() {
 // Refresh when the agent transitions from working → settled: that's when the diff
 // is stable and worth re-reading (avoids churn while it's actively editing), and the
 // turn's token usage is final.
+// Counted for the path menu, which re-asks the issue / PR counts on each.
+const turnsEnded = ref(0);
 watch(working, (now, prev) => {
   if (prev && !now) {
     void loadDiff();
     void refreshUsage();
     void refreshGit(); // branch/dirty may have changed (commit, checkout, edits)
+    turnsEnded.value += 1;
     void refreshWorkItem(); // a turn that pushed or opened a PR changes what this cell is on
   }
 });
@@ -2591,6 +2603,7 @@ onUnmounted(() => document.removeEventListener("keydown", onDiffKey));
             :conversation-openable="conversationOpenable === true && sessionId !== null && hasTranscriptReader(agent)"
             dev-terminal
             run-menu
+            :attention="outputsAttention"
             :path-menu-picker="!filmstrip"
             @session="onSession"
             @input="onTerminalInput"
@@ -2633,12 +2646,26 @@ onUnmounted(() => document.removeEventListener("keydown", onDiffKey));
                 :label="headerDir"
                 :slot-key="slotKey"
                 layout="lead"
+                :turns-ended="turnsEnded"
                 @open-files="emit('open-files')"
                 @reveal-failed="showAskMsg"
                 @insert-failed="(message) => void termRef?.showHint(message, 'folder_open')"
               />
             </template>
             <template #header-actions>
+              <button
+                v-if="(replyFilesMark ?? 0) > 0"
+                type="button"
+                class="cell-btn h-[26px] gap-0.5 px-1.5 text-[12px]"
+                :class="[CELL_BTN_BOX, CELL_BTN_INK]"
+                data-testid="cell-reply-files"
+                :data-tip="t('tips.cell.replyFiles', { count: replyFilesMark })"
+                :aria-label="t('tips.cell.replyFiles', { count: replyFilesMark })"
+                @click="emit('open-files')"
+              >
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">attach_file</span>
+                <span>{{ replyFilesMark }}</span>
+              </button>
               <CopyCodeBlock
                 v-if="sessionId"
                 ref="copyCodeRef"

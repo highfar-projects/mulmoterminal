@@ -12,7 +12,7 @@ import { openOutsideFile, tryOpenInPane } from "./filesPaneOpener";
 import { pathWithinCwd } from "./pathWithinCwd";
 import { filesGotoFile } from "./useFilesView";
 import { closeLinkMenu, linkMenuRequest, requestLinkMenu, type HoveredLink, type LinkMenuRequest } from "./terminalLinkMenu";
-import type { FileLocation } from "./filePathLocation";
+import type { FileLocation } from "../../common/filePathLocation";
 
 /** What a terminal's links left behind, to forget when the terminal goes: the hover, and the menu
  *  if it is the one this terminal asked for — never another terminal's. */
@@ -34,14 +34,14 @@ export interface LinkOrigin {
 
 // What a click falls back to once the pane declines: a tab or the Files view, both reading this
 // machine's disk — so a remote cell's path has none, and only one under its directory is a link.
-const localRoutes = {
+export const localRoutes = {
   openUrl: (url: string) => {
     window.open(url, "_blank", "noopener,noreferrer");
   },
   openInFiles: (filePath: string, cwd: string, location?: FileLocation) => filesGotoFile(cwd, filePath, location),
   openOutside: openOutsideFile,
 };
-const noRoutes = { openUrl: () => {}, openInFiles: () => {}, openOutside: () => {} };
+export const noRoutes = { openUrl: () => {}, openInFiles: () => {}, openOutside: () => {} };
 const underCwd = (text: string, cwd: string): boolean => pathWithinCwd(text, cwd) !== null;
 
 export function registerFilePathLinks(term: Terminal, origin: LinkOrigin): void {

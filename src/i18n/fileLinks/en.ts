@@ -24,5 +24,20 @@ export const fileLinksEn = {
     missing: "{path} is not there anymore.",
     refused: "{path} could not be opened in a tab.",
     symlinkNotShown: "{path} is behind a symbolic link that leads outside this folder, so it cannot be shown here.",
+    notShown: "{path} could not be shown here.",
+    ambiguous: "{path} was not opened: this folder may also hold an item named {name}, so it is not clear which file is meant.",
+  },
+  replyFiles: {
+    none: "none",
+    label: "From the last reply",
+    refresh: "Read the last reply again",
+    open: "Open {path} in the pane",
+  },
+  outputsMenu: {
+    label: "Outputs",
+    tip: "Open one of the newest results",
+    none: "No files yet",
+    unseen: "New files since you last looked",
+    open: "Open {path}",
   },
 };

@@ -119,6 +119,11 @@ describe("previewSrcFor", () => {
     expect(previewSrcFor("html", null, "report.html", "v1", null)).toBe("");
   });
 
+  // The page route refuses a segment holding `\`; on POSIX that is a name, so there is no Preview (#4092).
+  it("has no page for a POSIX name holding a backslash", () => {
+    expect(previewSrcFor("html", "/proj", "src/~\\x/a.html", "v1", null)).toBe("");
+  });
+
   // #2559. The table route, with the version and the theme, and `embed` to say the pane is asking
   // (#3238) — but nothing of the Markdown wire: a table has no script to report with, so no token.
   it("renders a CSV through the table route, themed and versioned", () => {
@@ -184,10 +189,23 @@ describe("previewTabUrl", () => {
     expect(previewTabUrl("gatecrasher", "/proj", ".gatecrasher/policy.json")).toBe("/api/files/browse/gatecrasher?cwd=%2Fproj&path=.gatecrasher%2Fpolicy.json");
   });
 
-  // An HTML page or an SVG is the file itself in a tab; there is no document with a toolbar to open.
-  it("is null for a kind the tab shows as the file itself", () => {
-    expect(previewTabUrl("html", "/proj", "a.html")).toBeNull();
-    expect(previewTabUrl("svg", "/proj", "a.svg")).toBeNull();
+  // An HTML page or an SVG has no document with a toolbar: its tab is the file, from its Preview's route (#4033).
+  it("opens a page or an SVG as the file itself, with no version", () => {
+    expect(previewTabUrl("html", "/proj", "docs/a.html")).toBe("/api/files/page/%2Fproj/docs/a.html");
+    expect(previewTabUrl("svg", "/proj", "a.svg")).toBe("/api/files/raw?cwd=%2Fproj&path=a.svg");
+    expect(previewTabUrl("html", null, "a.html")).toBeNull();
+    expect(previewTabUrl("svg", null, "a.svg")).toBeNull();
+  });
+
+  // Opened top-level, the URL must name the file the Preview drew. A relative root resolves against a
+  // different directory in each route, and a dot segment is folded away by the browser before it asks.
+  it.each([
+    ["html", "src", "a.html"],
+    ["svg", "src", "a.svg"],
+    ["html", "/proj", "docs/../a.html"],
+    ["svg", "/proj", "./a.svg"],
+  ] as const)("offers no %s tab for %s + %s", (kind, cwd, pathRel) => {
+    expect(previewTabUrl(kind, cwd, pathRel)).toBeNull();
   });
 
   it("is null with no root to name", () => {

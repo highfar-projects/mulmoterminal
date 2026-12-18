@@ -1,10 +1,12 @@
 // @vitest-environment node
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
+  hookTurnEndSource,
   registerClaudeCompletionHook,
   registerCompletionHook,
   retireRolloutHook,
   runCompletionHook,
+  settleOnNewProcess,
   unregisterCompletionHook,
 } from "../../../../server/session/activity/completion-hooks.js";
 
@@ -33,6 +35,19 @@ describe("runCompletionHook", () => {
     await runCompletionHook(A, { didError: false }, "stop-hook");
     await runCompletionHook(A, { didError: true }, "teardown");
     expect(hook).toHaveBeenCalledTimes(1);
+  });
+
+  // A Stop whose recording is still awaited has already claimed the hook, so a teardown that
+  // arrives meanwhile is not taken as a second answer.
+  it("runs a hook once when the teardown arrives while a turn end is still being recorded", async () => {
+    let finish = (): void => {};
+    const hook = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    registerCompletionHook(A, hook, "stop-hook");
+    const stop = runCompletionHook(A, { didError: false }, "stop-hook");
+    await runCompletionHook(A, { didError: true }, "teardown");
+    finish();
+    await stop;
+    expect(hook).toHaveBeenCalledExactlyOnceWith({ didError: false });
   });
 
   // The rule that keeps a successful refresh from being reported as failed: a finished turn
@@ -139,17 +154,91 @@ describe("runCompletionHook", () => {
     expect(outcomes).toEqual([false]);
   });
 
-  // A hook bound to the codex rollout is retired when the client tailing that rollout is lost.
-  it("retires only a rollout-bound hook when its client is lost", async () => {
+  // A hook bound to the codex rollout is retired when the client tailing that rollout is lost: it
+  // takes no turn end after that, only the session's teardown.
+  it("retires only a rollout-bound hook when its client is lost, leaving it the teardown", async () => {
     const rollout = vi.fn();
     registerCompletionHook(A, rollout, "codex-rollout");
     retireRolloutHook(A);
-    await runCompletionHook(A, { didError: true }, "teardown");
+    await runCompletionHook(A, { didError: false }, "codex-rollout");
+    await runCompletionHook(A, { didError: false }, "stop-hook");
     expect(rollout).not.toHaveBeenCalled();
+    await runCompletionHook(A, { didError: true }, "teardown");
+    expect(rollout).toHaveBeenCalledExactlyOnceWith({ didError: true });
+    const agy = vi.fn();
+    registerCompletionHook(A, agy, "antigravity-hook");
+    retireRolloutHook(A);
+    await runCompletionHook(A, { didError: false }, "antigravity-hook");
+    expect(agy).toHaveBeenCalledWith({ didError: false });
     const stop = vi.fn();
     registerCompletionHook(A, stop, "stop-hook");
     retireRolloutHook(A);
     await runCompletionHook(A, { didError: false }, "stop-hook");
     expect(stop).toHaveBeenCalledWith({ didError: false });
+  });
+});
+
+describe("a hook that asks whether a turn end is its own", () => {
+  const ownsOnly = (mine: string) => vi.fn((turnPrompt: string | undefined) => turnPrompt === mine);
+
+  it("takes only the end it owns, asking with the prompt that turn answered", async () => {
+    const hook = vi.fn();
+    const owns = ownsOnly("the seed");
+    registerCompletionHook(A, hook, "antigravity-hook", owns);
+    await runCompletionHook(A, { didError: false }, "antigravity-hook", "a nested agy's prompt");
+    await runCompletionHook(A, { didError: false }, "antigravity-hook", undefined);
+    expect(hook).not.toHaveBeenCalled();
+    await runCompletionHook(A, { didError: false }, "antigravity-hook", "the seed");
+    expect(owns.mock.calls.map(([turnPrompt]) => turnPrompt)).toEqual(["a nested agy's prompt", undefined, "the seed"]);
+    expect(hook).toHaveBeenCalledWith({ didError: false });
+  });
+
+  it("hears the teardown without asking", async () => {
+    const hook = vi.fn();
+    const owns = ownsOnly("the seed");
+    registerCompletionHook(A, hook, "antigravity-hook", owns);
+    await runCompletionHook(A, { didError: true }, "teardown");
+    expect(owns).not.toHaveBeenCalled();
+    expect(hook).toHaveBeenCalledWith({ didError: true });
+  });
+});
+
+describe("hookTurnEndSource", () => {
+  it("answers antigravity's own source for agy, and the Stop source for every other agent", () => {
+    expect(hookTurnEndSource("antigravity")).toBe("antigravity-hook");
+    ["", "claude", "cursor", "copilot", "codex", "__proto__"].forEach((agent) => expect(hookTurnEndSource(agent)).toBe("stop-hook"));
+  });
+});
+
+// A new process under the id: a hook that ends with its process is filed as failed (#4057).
+describe("settleOnNewProcess", () => {
+  it("files a hook that ends with its process as failed", async () => {
+    const hook = vi.fn();
+    registerCompletionHook(A, hook, "stop-hook", undefined, { endsWithProcess: true });
+    await settleOnNewProcess(A);
+    expect(hook).toHaveBeenCalledWith({ didError: true });
+  });
+
+  // Dropped before the first await, so the newcomer's Stop, arriving meanwhile, finds nothing.
+  it("drops the hook before the outcome is reported", async () => {
+    let release: () => void = () => {};
+    const hook = vi.fn(() => new Promise<void>((resolve) => (release = resolve)));
+    registerCompletionHook(A, hook, "stop-hook", undefined, { endsWithProcess: true });
+    const settling = settleOnNewProcess(A);
+    await runCompletionHook(A, { didError: false }, "stop-hook");
+    release();
+    await settling;
+    expect(hook.mock.calls).toEqual([[{ didError: true }]]);
+  });
+
+  it("leaves a hook that does not end with its process", async () => {
+    const hook = vi.fn();
+    registerClaudeCompletionHook(A, hook);
+    await settleOnNewProcess(A);
+    expect(hook).not.toHaveBeenCalled();
+  });
+
+  it("does nothing for an id with no hook", async () => {
+    await expect(settleOnNewProcess(B)).resolves.toBeUndefined();
   });
 });
