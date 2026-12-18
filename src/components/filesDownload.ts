@@ -1,72 +1,45 @@
-// Download a file the Files pane shows to the device the app is open on (fork-only).
-//
-// The file can be on another machine than this browser: in a devcontainer, on a remote host
-// reached through the gateway (#3506), or on the desktop while the app is open on a phone. None of
-// those can be reached with a file manager, so the bytes come through the raw route as a save.
+// Saving a file the Files pane shows to the device the app is open on, which may not be the machine
+// the file is on: a remote host's cell (#3506), or the desktop's files seen from a phone.
 import { RAW_DOWNLOAD_ON, RAW_DOWNLOAD_PARAM } from "../../common/rawDownload";
+import { errorMessage, readErrorBody } from "../utils/fetchJson";
+import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { rawFileSrc } from "./filesPreviewSrc";
 
-/** The raw route's URL for `pathRel`, asked for as a save, through the byte proxy on a remote host. */
-export function fileDownloadUrl(cwd: string | null, pathRel: string, host: string | null = null): string {
-  const src = rawFileSrc(cwd, pathRel, null, host);
-  return `${src}${src.includes("?") ? "&" : "?"}${RAW_DOWNLOAD_PARAM}=${RAW_DOWNLOAD_ON}`;
+// Longer than the gateway waits for a remote host (15s), so its own reason arrives before this gives up.
+const DOWNLOAD_CHECK_TIMEOUT_MS = 20_000;
+// The status without the file: a remote host on an older version leaves a file open when its answer is dropped.
+const FIRST_BYTE = { headers: { range: "bytes=0-0" } };
+const RANGE_NOT_SATISFIABLE = 416;
+
+/** The raw route's URL for the file as a save, through the byte proxy on a remote host. */
+export function fileDownloadUrl(cwd: string | null, pathRel: string, host: string | null): string {
+  return `${rawFileSrc(cwd, pathRel, null, host)}&${RAW_DOWNLOAD_PARAM}=${RAW_DOWNLOAD_ON}`;
 }
 
-/** The name the save is offered under: the path's last segment. The server's own header names it too. */
-export function downloadName(pathRel: string): string {
-  const segments = pathRel.split(/[/\\]+/).filter((s) => s !== "");
-  return segments.at(-1) ?? "download";
-}
-
-export type DownloadOutcome = { ok: true } | { ok: false; error: string };
-
-export interface DownloadDeps {
-  fetch: (url: string) => Promise<Response>;
-  /** Starts the browser's own save of `url`; separate so a test sees what was asked for. */
-  save: (url: string, name: string) => void;
-}
-
-/** A link clicked with `download`: the browser streams the file to disk itself, however large. */
-export function saveThroughLink(url: string, name: string): void {
+/** The browser's own save, streamed to disk. `download` is left empty so the server's header names the file. */
+export function saveThroughLink(url: string): void {
   const link = document.createElement("a");
   link.href = url;
-  link.download = name;
-  link.rel = "noopener";
-  link.style.display = "none";
+  link.download = "";
   document.body.appendChild(link);
   link.click();
   link.remove();
 }
 
 /**
- * Ask first, then save. A refused file (outside the root, gone, not a file) answers with JSON, and
- * handed straight to the browser that JSON would be SAVED under the file's name, as if it were the
- * file. So the response is looked at before the save starts, and its body is dropped unread — the
- * save itself is a second request, streamed by the browser rather than held in this page.
+ * Starts the save, or answers why it was refused. The status is asked for first because a refusal is
+ * a JSON body, which a link would save to disk as if it were the file.
  */
-export async function downloadFile(
-  url: string,
-  name: string,
-  deps: DownloadDeps = { fetch: (u) => fetch(u), save: saveThroughLink },
-): Promise<DownloadOutcome> {
-  let res: Response;
+export async function downloadFile(url: string, save: (url: string) => void = saveThroughLink): Promise<string | null> {
   try {
-    res = await deps.fetch(url);
+    const res = await fetchWithTimeout(url, FIRST_BYTE, DOWNLOAD_CHECK_TIMEOUT_MS);
+    // The server has the file open when it says this, and only an empty one has no first byte.
+    const isEmptyFile = res.status === RANGE_NOT_SATISFIABLE;
+    if (!res.ok && !isEmptyFile) return errorMessage(await readErrorBody(res), res.status);
+    await res.body?.cancel();
+    save(url);
+    return null;
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return err instanceof Error ? err.message : String(err);
   }
-  if (!res.ok) return { ok: false, error: await refusalText(res) };
-  void res.body?.cancel().catch(() => undefined);
-  deps.save(url, name);
-  return { ok: true };
-}
-
-async function refusalText(res: Response): Promise<string> {
-  try {
-    const body: unknown = await res.json();
-    if (body && typeof body === "object" && "error" in body && typeof body.error === "string") return body.error;
-  } catch {
-    // Not JSON: the status says what there is to say.
-  }
-  return `HTTP ${res.status}`;
 }

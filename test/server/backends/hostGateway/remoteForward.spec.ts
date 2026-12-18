@@ -453,11 +453,17 @@ describe("decideForward: a story's media, as bytes", () => {
   });
 });
 
-describe("decideForward: the raw route's download (fork-only)", () => {
-  it("passes `download` on to the remote, so the save comes back as an attachment", () => {
-    expect(decideForward("GET", "/api/files/raw", { cwd: "/srv/p", path: "dist/app.zip", download: "1" }, REMOTE_BYTE_ROUTES)).toMatchObject({
+describe("decideForward: a file as a save", () => {
+  const query = { cwd: "/srv/p", path: "dist/app.zip", download: "1" };
+
+  it("passes `download` on to the remote", () => {
+    expect(decideForward("GET", "/api/files/raw", query, REMOTE_BYTE_ROUTES)).toMatchObject({
       kind: "forward",
       path: "/api/files/raw?cwd=%2Fsrv%2Fp&path=dist%2Fapp.zip&download=1",
     });
+  });
+
+  it("still refuses a path outside the cell's directory", () => {
+    expect(decideForward("GET", "/api/files/raw", { ...query, path: "../x" }, REMOTE_BYTE_ROUTES)).toMatchObject({ kind: "refuse" });
   });
 });

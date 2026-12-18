@@ -48,7 +48,7 @@ import { setPrWorkdirFooter } from "./prWorkdirFooter";
 import { setAppendSystemPrompt } from "./appendSystemPrompt";
 import { setDecisionDigest } from "./decisionDigest";
 import { setWorklogEnabled, setWorklogIntervalHours } from "./worklog";
-import { setFeedRefreshEnabled, setCalendarSyncEnabled } from "./systemTasks";
+import { setFeedRefreshEnabled, setCalendarSyncEnabled, setRepoInsightsRefreshEnabled } from "./systemTasks";
 import { setSessionIdleReapDays, setSessionReapIntervalHours } from "./sessionReap";
 import { setHeaderConfigSummary } from "./headerConfigSummary";
 import { setGlobalHeaderChips } from "./headerChipsConfig";
@@ -583,6 +583,7 @@ function adoptServerSideSettings(c: Record<string, unknown>): void {
   setWorklogIntervalHours(c.worklogIntervalHours);
   setFeedRefreshEnabled(c.feedRefreshEnabled);
   setCalendarSyncEnabled(c.calendarSyncEnabled);
+  setRepoInsightsRefreshEnabled(c.repoInsightsRefreshEnabled);
   setSessionIdleReapDays(c.sessionIdleReapDays);
   setSessionReapIntervalHours(c.sessionReapIntervalHours);
 }

@@ -1,59 +1,96 @@
-import { describe, it, expect, vi } from "vitest";
-import { downloadFile, downloadName, fileDownloadUrl } from "../../../src/components/filesDownload";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { downloadFile, fileDownloadUrl, saveThroughLink } from "../../../src/components/filesDownload";
+
+const answerWith = (answer: () => Promise<Response>) => vi.stubGlobal("fetch", vi.fn<typeof fetch>(answer));
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe("fileDownloadUrl", () => {
-  it("asks the raw route for the file as a save", () => {
-    expect(fileDownloadUrl("/proj", "dist/app.zip")).toBe("/api/files/raw?cwd=%2Fproj&path=dist%2Fapp.zip&download=1");
+  it("asks the raw route for a save", () => {
+    expect(fileDownloadUrl("/proj", "dist/a&b.zip", null)).toBe("/api/files/raw?cwd=%2Fproj&path=dist%2Fa%26b.zip&download=1");
   });
 
-  it("goes through the byte proxy for a file on a remote host", () => {
-    const url = fileDownloadUrl("/srv/p", "a.zip", "lx");
-    expect(url.startsWith("/remote/lx/bytes/api/files/raw?")).toBe(true);
-    expect(url.endsWith("&download=1")).toBe(true);
+  it("goes through the byte proxy on a remote host", () => {
+    expect(fileDownloadUrl("/srv/p", "a.zip", "lx")).toBe("/remote/lx/bytes/api/files/raw?cwd=%2Fsrv%2Fp&path=a.zip&download=1");
   });
 });
 
-describe("downloadName", () => {
-  it("is the path's last segment, either separator", () => {
-    expect(downloadName("dist/app.zip")).toBe("app.zip");
-    expect(downloadName("dist\\win\\a.exe")).toBe("a.exe");
-  });
-  it("falls back to a name when the path has none", () => {
-    expect(downloadName("")).toBe("download");
+describe("saveThroughLink", () => {
+  it("clicks a download link, which names no file, and leaves nothing behind", () => {
+    const clicked: { href: string | null; download: string | null }[] = [];
+    const listen = (event: MouseEvent): void => {
+      event.preventDefault();
+      if (event.target instanceof HTMLAnchorElement) clicked.push({ href: event.target.getAttribute("href"), download: event.target.getAttribute("download") });
+    };
+    document.addEventListener("click", listen);
+    saveThroughLink("/u");
+    document.removeEventListener("click", listen);
+    expect(clicked).toEqual([{ href: "/u", download: "" }]);
+    expect(document.querySelector("a")).toBeNull();
   });
 });
 
 describe("downloadFile", () => {
-  it("starts the save once the server says the file is there, and drops the first body unread", async () => {
-    const cancel = vi.fn(async () => undefined);
-    const res = { ok: true, status: 200, body: { cancel } } as unknown as Response;
+  it("drops the checked body unread, and only then saves", async () => {
+    let finishCancelling: () => void = () => {};
+    const cancelled = vi.fn(() => new Promise<void>((resolve) => (finishCancelling = resolve)));
+    answerWith(async () => new Response(new ReadableStream({ cancel: cancelled })));
     const save = vi.fn();
-    const outcome = await downloadFile("/u", "a.zip", { fetch: async () => res, save });
-    expect(outcome).toEqual({ ok: true });
-    expect(cancel).toHaveBeenCalled();
-    expect(save).toHaveBeenCalledWith("/u", "a.zip");
+    const outcome = downloadFile("/u", save);
+    await vi.waitFor(() => expect(cancelled).toHaveBeenCalledOnce());
+    expect(save).not.toHaveBeenCalled();
+    finishCancelling();
+    expect(await outcome).toBeNull();
+    expect(save).toHaveBeenCalledExactlyOnceWith("/u");
   });
 
-  it("does not save a refusal, which would land on disk under the file's name", async () => {
+  it("asks for the first byte only", async () => {
+    answerWith(async () => new Response("b", { status: 206 }));
     const save = vi.fn();
-    const res = new Response(JSON.stringify({ error: "path escapes the serving root" }), { status: 403 });
-    const outcome = await downloadFile("/u", "a.zip", { fetch: async () => res, save });
-    expect(outcome).toEqual({ ok: false, error: "path escapes the serving root" });
+    expect(await downloadFile("/u", save)).toBeNull();
+    expect(new Headers(vi.mocked(fetch).mock.calls[0]?.[1]?.headers).get("range")).toBe("bytes=0-0");
+    expect(save).toHaveBeenCalledExactlyOnceWith("/u");
+  });
+
+  it("saves an empty file, which has no first byte to answer with", async () => {
+    answerWith(async () => new Response(JSON.stringify({ error: "range not satisfiable" }), { status: 416 }));
+    const save = vi.fn();
+    expect(await downloadFile("/u", save)).toBeNull();
+    expect(save).toHaveBeenCalledExactlyOnceWith("/u");
+  });
+
+  it.each([
+    ["the server's reason", JSON.stringify({ error: "path escapes the serving root" }), 403, "path escapes the serving root"],
+    ["the status when the body is not JSON", "bad gateway", 502, "HTTP 502"],
+  ])("saves nothing on a refusal and answers %s", async (_what, body, status, reason) => {
+    answerWith(async () => new Response(body, { status }));
+    const save = vi.fn();
+    expect(await downloadFile("/u", save)).toBe(reason);
     expect(save).not.toHaveBeenCalled();
   });
 
-  it("names the status when the refusal is not JSON", async () => {
-    const res = new Response("bad gateway", { status: 502 });
-    expect(await downloadFile("/u", "a.zip", { fetch: async () => res, save: vi.fn() })).toEqual({ ok: false, error: "HTTP 502" });
+  it("answers why a request failed", async () => {
+    answerWith(async () => {
+      throw new Error("network down");
+    });
+    const save = vi.fn();
+    expect(await downloadFile("/u", save)).toBe("network down");
+    expect(save).not.toHaveBeenCalled();
   });
 
-  it("reports a request that never got an answer", async () => {
-    const outcome = await downloadFile("/u", "a.zip", {
-      fetch: async () => {
-        throw new Error("network down");
-      },
-      save: vi.fn(),
-    });
-    expect(outcome).toEqual({ ok: false, error: "network down" });
+  it("gives up on a server that never answers", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>((_url, init) => new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)))),
+    );
+    const save = vi.fn();
+    const outcome = downloadFile("/u", save);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await outcome).toEqual(expect.any(String));
+    expect(save).not.toHaveBeenCalled();
   });
 });

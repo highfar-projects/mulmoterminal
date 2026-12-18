@@ -15,6 +15,7 @@ import AccountingOverlay from "./components/AccountingOverlay.vue";
 import WikiBrowseOverlay from "./components/WikiBrowseOverlay.vue";
 import GithubOverlay from "./components/GithubOverlay.vue";
 import GithubBoardOverlay from "./components/GithubBoardOverlay.vue";
+import RepoInsightsOverlay from "./components/RepoInsightsOverlay.vue";
 import RoomsOverlay from "./components/RoomsOverlay.vue";
 import BlueprintsOverlay from "./components/blueprints/BlueprintsOverlay.vue";
 import SkillsOverlay from "./components/SkillsOverlay.vue";
@@ -33,6 +34,7 @@ import ServerRestartingOverlay from "./components/ServerRestartingOverlay.vue";
 import WhatsNewDialog from "./components/WhatsNewDialog.vue";
 import GridView from "./components/GridView.vue";
 import RestoreLayoutBar from "./components/RestoreLayoutBar.vue";
+import GridDeepLinkNotice from "./components/GridDeepLinkNotice.vue";
 import { useSessions } from "./composables/useSessions";
 import { useAppConfig } from "./composables/useAppConfig";
 import { useFaviconState } from "./composables/useFaviconState";
@@ -100,6 +102,8 @@ const { whatsNew, dismiss: dismissWhatsNew } = useWhatsNew(useI18n().locale.valu
   <GridView />
   <!-- The last layout, offered back when this browser came up without one (#3427). -->
   <RestoreLayoutBar />
+  <!-- A link into the grid named a cell it does not hold (#4123). -->
+  <GridDeepLinkNotice />
   <!-- The full-screen overlays, on TOP of the grid rather than instead of it. Each is route-driven
        and starts below the header (`--screen-top`), so the toolbar stays on screen and the view beneath
        one does not change while it is open (#1193). -->
@@ -115,6 +119,7 @@ const { whatsNew, dismiss: dismissWhatsNew } = useWhatsNew(useI18n().locale.valu
   <!-- Full-screen cross-repo PR list; opened by the toolbar's Pull requests button. -->
   <GithubOverlay />
   <GithubBoardOverlay />
+  <RepoInsightsOverlay />
   <!-- The conversation rooms a round table writes to; opened by the toolbar's forum button, or
        from a cell's round-table menu on the room that table is filling. -->
   <RoomsOverlay />

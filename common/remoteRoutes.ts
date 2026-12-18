@@ -11,6 +11,7 @@ import { AGENT_SESSION_LIST_PATHS } from "./agentSessionList.js";
 import { DROP_FILENAME_HEADER } from "./dropUpload.js";
 import { MD_PREVIEW_EMBED_PARAM, MD_PREVIEW_TOKEN_PARAM } from "./mdPreviewMessage.js";
 import { PREVIEW_THEME_PARAMS } from "./previewTheme.js";
+import { RAW_DOWNLOAD_PARAM } from "./rawDownload.js";
 
 export type RemoteRouteMethod = "GET" | "POST" | "PUT" | "DELETE";
 
@@ -231,8 +232,7 @@ const rendered = (route: string): RemoteRoute => ({
  *  or media, which the remote serves unsandboxed because a browser cannot open them sandboxed
  *  (server/backends/files). */
 export const REMOTE_BYTE_ROUTES = {
-  // `download` asks the remote for the file as a save (common/rawDownload.ts, fork-only).
-  filesRaw: { method: "GET", path: "/api/files/raw", key: "cwd", access: "read", query: ["cwd", "path", "download"], within: ["path"] },
+  filesRaw: { method: "GET", path: "/api/files/raw", key: "cwd", access: "read", query: ["cwd", "path", RAW_DOWNLOAD_PARAM], within: ["path"] },
   filesMd: rendered("md"),
   filesTable: rendered("table"),
   filesJson: rendered("json"),

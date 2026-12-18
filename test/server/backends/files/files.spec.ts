@@ -5,6 +5,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { appRequest } from "../../../helpers/appRequest.js";
+import { mountArtifactImagesRoute } from "../../../../server/backends/files/artifactImages.js";
 import { mountFilesRoutes } from "../../../../server/backends/files/files.js";
 import { makeTempDir } from "../../../support/tempDir";
 import { canSymlink } from "../../../support/canSymlink";
@@ -222,41 +223,111 @@ describe("GET /api/files/raw?cwd= (session-scoped serving)", () => {
   });
 });
 
-// Download (fork-only): the Files pane's way to bring a file to the device the app is open on, when
-// it lives on a remote host, in a devcontainer, or on the desktop seen from a phone.
 describe("GET /api/files/raw?download=1", () => {
-  let bigDir: string;
+  const OVER_CAP_BYTES = 25 * 1024 * 1024 + 1;
+  let ask: ReturnType<typeof appRequest>;
   beforeAll(() => {
-    bigDir = makeTempDir("mt-files-download-");
-    // One byte over the cap a tab is held to (rawServingPlan's 25 MiB), as a kind that is capped.
-    writeFileSync(path.join(bigDir, "big.txt"), Buffer.alloc(25 * 1024 * 1024 + 1, 0x61));
-    writeFileSync(path.join(bigDir, "note.txt"), "hello");
+    const ws = makeTempDir("mt-files-download-");
+    mkdirSync(path.join(ws, "artifacts", "images"), { recursive: true });
+    writeFileSync(path.join(ws, "note.txt"), "hello");
+    writeFileSync(path.join(ws, "page.html"), "<p>hi</p>");
+    writeFileSync(path.join(ws, "月次 レポート.txt"), "x");
+    writeFileSync(path.join(ws, "empty.bin"), "");
+    writeFileSync(path.join(ws, "artifacts", "~"), "tilde");
+    if (path.sep === "/") writeFileSync(path.join(ws, "a\\b.txt"), "x");
+    writeFileSync(path.join(ws, "big.txt"), Buffer.alloc(OVER_CAP_BYTES, 0x61));
+    writeFileSync(path.join(ws, "artifacts", "images", "big.png"), Buffer.alloc(OVER_CAP_BYTES));
     const app = express();
-    mountFilesRoutes(app, { workspace: bigDir, sessionCwds: () => [] });
-    request = appRequest(app);
+    mountFilesRoutes(app, { workspace: ws, sessionCwds: () => [] });
+    mountArtifactImagesRoute(app, { workspace: ws });
+    ask = appRequest(app);
   });
 
   it("serves the file as an attachment under its own name", async () => {
-    const res = await request("/api/files/raw?path=note.txt&download=1");
+    const res = await ask("/api/files/raw?path=note.txt&download=1");
     expect(res.status).toBe(200);
     expect(res.headers.get("content-disposition")).toBe("attachment; filename=note.txt");
     expect(await res.text()).toBe("hello");
   });
 
-  it("stays inline without it, so the app's own rendering is unchanged", async () => {
-    const res = await request("/api/files/raw?path=note.txt");
-    expect(res.headers.get("content-disposition")).toBe("inline; filename=note.txt");
+  it("encodes a non-ASCII name", async () => {
+    const res = await ask(`/api/files/raw?path=${encodeURIComponent("月次 レポート.txt")}&download=1`);
+    expect(res.headers.get("content-disposition")).toContain(`filename*=UTF-8''${encodeURIComponent("月次 レポート.txt")}`);
   });
 
-  it("lifts the tab's size cap, since a download is streamed to disk rather than rendered", async () => {
-    expect((await request("/api/files/raw?path=big.txt")).status).toBe(413);
-    const res = await request("/api/files/raw?path=big.txt&download=1");
+  it.each(["", "&download=", "&download=0", "&download=true", "&download=1&download=1"])("stays inline for %o", async (query) => {
+    expect((await ask(`/api/files/raw?path=note.txt${query}`)).headers.get("content-disposition")).toBe("inline; filename=note.txt");
+  });
+
+  it("keeps the sandbox and nosniff, which the gateway requires of a remote's bytes", async () => {
+    const res = await ask("/api/files/raw?path=page.html&download=1");
+    expect(res.headers.get("content-security-policy")).toBe("sandbox");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+  });
+
+  it("serves an empty file", async () => {
+    const res = await ask("/api/files/raw?path=empty.bin&download=1");
     expect(res.status).toBe(200);
-    expect(res.headers.get("content-length")).toBe(String(25 * 1024 * 1024 + 1));
-    await res.arrayBuffer();
+    expect((await res.arrayBuffer()).byteLength).toBe(0);
   });
 
-  it("still refuses a path that escapes the root", async () => {
-    expect((await request("/api/files/raw?path=../secret.txt&download=1")).status).toBe(403);
+  it("lifts the size cap only for the save", async () => {
+    expect((await ask("/api/files/raw?path=big.txt")).status).toBe(413);
+    const res = await ask("/api/files/raw?path=big.txt&download=1");
+    expect(res.status).toBe(200);
+    expect((await res.arrayBuffer()).byteLength).toBe(OVER_CAP_BYTES);
+  });
+
+  it("resumes an over-cap save from a range", async () => {
+    const res = await ask("/api/files/raw?path=big.txt&download=1", { headers: { range: `bytes=${OVER_CAP_BYTES - 2}-` } });
+    expect(res.status).toBe(206);
+    expect(res.headers.get("content-disposition")).toBe("attachment; filename=big.txt");
+    expect(await res.text()).toBe("aa");
+  });
+
+  it("does not name the file on a range it cannot satisfy", async () => {
+    const res = await ask("/api/files/raw?path=note.txt&download=1", { headers: { range: "bytes=5-" } });
+    expect(res.status).toBe(416);
+    expect(res.headers.get("content-disposition")).toBeNull();
+  });
+
+  it("names a nested file called `~`", async () => {
+    const res = await ask(`/api/files/raw?path=${encodeURIComponent("artifacts/~")}&download=1`);
+    expect(res.headers.get("content-disposition")).toContain("attachment; filename");
+    expect(await res.text()).toBe("tilde");
+  });
+
+  it.runIf(path.sep === "/")("keeps a backslash that is part of a POSIX name", async () => {
+    const res = await ask(`/api/files/raw?path=${encodeURIComponent("a\\b.txt")}&download=1`);
+    expect(res.headers.get("content-disposition")).toBe('attachment; filename="a\\\\b.txt"');
+  });
+
+  it("leaves the other routes that share the sender capped", async () => {
+    expect((await ask("/artifacts/images/big.png?download=1")).status).toBe(413);
+  });
+
+  it.each([
+    ["../secret.txt", 403],
+    ["gone.txt", 404],
+    ["artifacts", 404],
+  ])("refuses %s with a JSON error", async (rel, status) => {
+    const res = await ask(`/api/files/raw?path=${encodeURIComponent(rel)}&download=1`);
+    expect(res.status).toBe(status);
+    expect(res.headers.get("content-disposition")).toBeNull();
+    expect(await res.json()).toHaveProperty("error");
+  });
+
+  // The session here is the server's own directory, where `.` would otherwise lead.
+  it("refuses a relative directory, which the tree reads from somewhere else", async () => {
+    const app = express();
+    mountFilesRoutes(app, { workspace: makeTempDir("mt-files-relative-"), sessionCwds: () => [process.cwd()] });
+    const askHere = appRequest(app);
+    expect((await askHere("/api/files/raw?cwd=.&path=package.json")).status).toBe(200);
+    expect((await askHere("/api/files/raw?cwd=.&path=package.json&download=1")).status).toBe(400);
+    expect((await askHere(`/api/files/raw?cwd=${encodeURIComponent(process.cwd())}&path=package.json&download=1`)).status).toBe(200);
+  });
+
+  it("refuses a directory no session is in", async () => {
+    expect((await ask(`/api/files/raw?cwd=${encodeURIComponent(tmpdir())}&path=note.txt&download=1`)).status).toBe(403);
   });
 });

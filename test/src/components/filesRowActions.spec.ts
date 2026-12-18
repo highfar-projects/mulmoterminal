@@ -16,8 +16,8 @@ type Target = Omit<Parameters<typeof filesRowActions>[0], "isDir"> & { isDir?: b
 const call = (t: Target) => filesRowActions({ isDir: false, ...t });
 // The new-tab entry is left out of `ids`: it leads every FILE row's menu, and the cases below are
 // about what follows it. Its own block pins where it goes and where it does not. So are the tree's
-// file operations (#2578), which close every menu and have a block of their own at the end. And so is
-// the SHA-256 and Download entries (fork-only), offered on every file row whatever the rest is; their blocks pin them.
+// file operations (#2578), which close every menu and have a block of their own at the end. And so are
+// the SHA-256 entry (fork-only) and Download, offered on every file row whatever the rest is.
 const FILE_OPS = ["new-file", "new-folder", "rename", "trash"];
 const ids = (t: Target) =>
   call(t)
@@ -261,7 +261,7 @@ describe("filesRowActions — opening a file in a new tab (#2267)", () => {
   });
 
   it("is not offered where no row path can be resolved", () => {
-    expect(allIds({ ...here, pathRel: "src/index.ts", cwd: null })).toEqual([]);
+    expect(allIds({ ...here, pathRel: "src/index.ts", cwd: null })).not.toContain("open-tab");
   });
 });
 
@@ -345,33 +345,6 @@ describe("filesRowActions — words", () => {
 
 // "Open as a spreadsheet" (CSV / TSV): a copy on the Canvas of the cell beside the pane, so it is
 // offered only where there is such a cell, and only on the files the table Preview reads.
-describe("filesRowActions — the Download entry (fork-only)", () => {
-  const here = { cwd: "/proj", terminal: { cwd: "/proj" }, canvas: null };
-  const allIds = (t: Target) => call(t).map((a) => a.id);
-
-  it("follows the hash on a file row, carrying the row's relative path", () => {
-    expect(allIds({ ...here, pathRel: "dist/app.zip" }).slice(0, 4)).toEqual(["open-tab", "reveal", "sha256", "download"]);
-    expect(call({ ...here, pathRel: "dist/app.zip" }).find((a) => a.id === "download")).toEqual({
-      id: "download",
-      labelKey: "filesRowMenu.download",
-      icon: "download",
-      pathRel: "dist/app.zip",
-    });
-  });
-
-  it("is offered on a remote host, where the file manager has nothing to show", () => {
-    expect(allIds({ ...here, pathRel: "dist/app.zip", onThisMachine: false })).toContain("download");
-  });
-
-  it("is offered with no terminal beside the pane", () => {
-    expect(allIds({ ...here, pathRel: "dist/app.zip", terminal: null })).toContain("download");
-  });
-
-  it("is not offered on a folder, which is not one file to save", () => {
-    expect(allIds({ ...here, pathRel: "dist", isDir: true })).not.toContain("download");
-  });
-});
-
 describe("filesRowActions — the SHA-256 entry (fork-only)", () => {
   const here = { cwd: "/proj", terminal: { cwd: "/proj" }, canvas: null };
   const allIds = (t: Target) => call(t).map((a) => a.id);
@@ -391,7 +364,7 @@ describe("filesRowActions — the SHA-256 entry (fork-only)", () => {
   });
 
   it("is not offered where no row path can be resolved", () => {
-    expect(allIds({ ...here, pathRel: "dist/app.zip", cwd: null })).toEqual([]);
+    expect(allIds({ ...here, pathRel: "dist/app.zip", cwd: null })).not.toContain("sha256");
   });
 });
 
@@ -428,13 +401,34 @@ describe("filesRowActions — the spreadsheet entry", () => {
 
 // #3506. A root on a remote host: its rows still open, insert and change files there, but this
 // machine's file manager cannot show them, and the gallery lists and loads through this machine's routes.
+describe("filesRowActions — Download", () => {
+  const here = { cwd: "/proj", terminal: null, canvas: null, pathRel: "dist/app.zip" };
+  const download = (t: Target) => call(t).find((a) => a.id === "download");
+
+  it("is on a file row, with or without this machine's file manager", () => {
+    const entry = { id: "download", labelKey: "filesRowMenu.download", icon: "download", pathRel: "dist/app.zip" };
+    expect(download(here)).toEqual(entry);
+    expect(download({ ...here, onThisMachine: false })).toEqual(entry);
+  });
+
+  it("is the only entry on a file of the server's default folder, whose path the tree does not know", () => {
+    expect(call({ ...here, cwd: null }).map((a) => a.id)).toEqual(["download"]);
+  });
+
+  it("is not on a folder or on the root", () => {
+    expect(download({ ...here, isDir: true })).toBeUndefined();
+    expect(call({ ...here, cwd: null, isDir: true })).toEqual([]);
+    expect(call({ ...here, cwd: null, pathRel: "", isDir: true })).toEqual([]);
+  });
+});
+
 describe("filesRowActions — a root on a remote host", () => {
   const remote = { cwd: "/srv/proj", terminal: { cwd: "/srv/proj" }, canvas: null, trash: true, onThisMachine: false };
   it("offers no reveal on a file or a folder, and no gallery", () => {
     expect(ids({ ...remote, pathRel: "a.md" })).toEqual(["insert-relative", "insert-absolute"]);
     expect(ids({ ...remote, pathRel: "shots", isDir: true })).toEqual(["insert-relative", "insert-absolute"]);
   });
-  it("keeps the new tab, the hash (fork-only, forwarded) and the file operations", () => {
+  it("keeps the new tab, the hash (fork-only, forwarded), the download and the file operations", () => {
     expect(call({ ...remote, pathRel: "a.md" }).map((a) => a.id)).toEqual([
       "open-tab",
       "sha256",

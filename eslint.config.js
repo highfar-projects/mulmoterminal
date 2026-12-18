@@ -429,7 +429,7 @@ export default [
       "src/components/TerminalCell.vue", // 1078 — the launch form is out (#1122); the running cell's chrome (header chips, diff panel, close confirm, handoff menu) is what's left
       "server/config/app-config.ts", //  the config key list: every key adds a line to each of its five places, and it reached the limit with #confetti
       "src/components/TerminalGrid.vue", //  815 — layout state machine + its documented <style> exception (#1125)
-      "src/components/FilesPane.vue", //  610 — the fork's SHA-256 row action and its dialog, and its Download (row and toolbar), on top of upstream's growth to 598 by 17.1.0
+      "src/components/FilesPane.vue", //  603 — the fork's SHA-256 row action and its dialog, on top of upstream's growth to 598 by 17.1.0
       "src/composables/useTerminalConnections.ts", //  606 — upstream reached 600 by 17.1.0 (sort-entrant focus); the fork's devcontainer placement frame (slotProcessFacts.ts) had no slack left
       // The specs that were already over the limit when it stopped being a warning. Splitting one
       // moves assertions away from each other, so these are carried as debt rather than cut up —
