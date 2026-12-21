@@ -353,7 +353,7 @@ $servers = @(foreach ($kind in $kinds) {
         Exe = $null; Args = @(); Dir = $null; StartedAt = $null
         # Windows 側だけ: Local = 前回の版を node で直接動かすコマンド、Npx = npx で取りにいくコマンド。
         # Mode は今動かしている方（'local' / 'npx'）。Pinned = Package にフォルダが書いてある（更新しない）
-        Local = $null; Npx = $null; Mode = $null; Pinned = $false
+        Local = $null; Npx = $null; Mode = $null; Pinned = $false; NpxCache = $null
     }
 })
 $primary = $servers | Where-Object Primary | Select-Object -First 1
@@ -420,11 +420,16 @@ function Set-WslCommand($s) {
 # 前回 npx が $Package を取ってきたフォルダ（npm-cache\_npx\<hash>\node_modules\<名前>）を探す。
 # <hash> は npx に渡した指定から決まるので、更新しても同じフォルダに上書きされる。どのフォルダが $Package の分かは
 # そこの package.json の _npx.packages に書いてある（npm 11）。見つからなければ $null（npx で取りにいく）
+# 更新は毎回、$npxCacheBase の下に作る新しいキャッシュに取ってくる（Start-Server）。動いている版のフォルダは
+# 動いているサーバー・tmux・セルのシェルがカレントディレクトリにしていて、Windows では npx がそれをリネームできず
+# EBUSY（-4082）で失敗するため。なので探す先は、既定のキャッシュと、その新しいキャッシュ全部（新しい方が勝つ）
+$npxCacheBase = Join-Path $appDir 'npx-cache'
 function Find-NpxCache {
-    $cache = if ($env:npm_config_cache) { $env:npm_config_cache } else { Join-Path $env:LOCALAPPDATA 'npm-cache' }
-    $root = Join-Path $cache '_npx'
-    if (-not (Test-Path $root)) { return $null }
-    $hits = foreach ($d in Get-ChildItem $root -Directory -ErrorAction SilentlyContinue) {
+    $default = if ($env:npm_config_cache) { $env:npm_config_cache } else { Join-Path $env:LOCALAPPDATA 'npm-cache' }
+    $roots = @(Join-Path $default '_npx') + @(Get-ChildItem $npxCacheBase -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName '_npx' })
+    $hits = foreach ($root in $roots) {
+    if (-not (Test-Path $root)) { continue }
+    foreach ($d in Get-ChildItem $root -Directory -ErrorAction SilentlyContinue) {
         $pj = Join-Path $d.FullName 'package.json'
         if (-not (Test-Path $pj)) { continue }
         try { $j = [IO.File]::ReadAllText($pj) | ConvertFrom-Json } catch { continue }
@@ -434,7 +439,17 @@ function Find-NpxCache {
             if (Test-Path (Join-Path $dir 'bin\mulmoterminal.js')) { [pscustomobject]@{ Dir = $dir; Time = $d.LastWriteTime } }
         }
     }
+    }
     $hits | Sort-Object Time -Descending | Select-Object -First 1 -ExpandProperty Dir
+}
+# 古い更新用キャッシュを消す。いま使う版（$keepDir）のキャッシュだけ残す。まだ誰かが掴んでいて消せないものは
+# 次回に回す（cmd に任せるので、ここは待たない）
+function Remove-OldNpxCaches([string]$keepDir) {
+    $keep = if ($keepDir) { Split-Path (Split-Path (Split-Path (Split-Path $keepDir))) } else { $null }
+    foreach ($d in Get-ChildItem $npxCacheBase -Directory -ErrorAction SilentlyContinue) {
+        if ($keep -and $d.FullName -eq $keep) { continue }
+        Start-Process cmd.exe -ArgumentList '/c', 'rmdir', '/s', '/q', "`"$($d.FullName)`"" -WindowStyle Hidden
+    }
 }
 
 function Set-WindowsCommand($s) {
@@ -507,8 +522,16 @@ function Start-Server($s, [string]$mode = '') {
         Write-LauncherLog $(if ($mode -eq 'local') { "$($s.Label) 側: 前回の版 $($s.Local.Version) を直接起動（$($s.Local.Dir)）" }
                             else { "$($s.Label) 側: npx で最新版を取りにいく（$Package）" })
     }
-    $p = Start-Process $s.Exe -ArgumentList $s.Args -WorkingDirectory $s.Dir -WindowStyle Hidden -PassThru `
-        -RedirectStandardOutput $s.OutLog -RedirectStandardError $s.ErrLog
+    # npx で取りにいくときは、毎回新しいキャッシュを渡す（Find-NpxCache の上の説明を参照）。環境変数は起動の間だけ
+    $savedCache = $env:npm_config_cache
+    if ($s.Kind -eq 'windows' -and $s.Mode -eq 'npx') {
+        $s.NpxCache = Join-Path $npxCacheBase (Get-Date -Format 'yyyyMMdd-HHmmss')
+        $env:npm_config_cache = $s.NpxCache
+    }
+    try {
+        $p = Start-Process $s.Exe -ArgumentList $s.Args -WorkingDirectory $s.Dir -WindowStyle Hidden -PassThru `
+            -RedirectStandardOutput $s.OutLog -RedirectStandardError $s.ErrLog
+    } finally { $env:npm_config_cache = $savedCache }
     $null = $p.Handle   # これを読んでおかないと、終了後に ExitCode が取れない
     $s.Proc = $p
     $s.StartedAt = Get-Date
@@ -628,6 +651,7 @@ function Invoke-Fallback($s, [string]$why) {
     if ($s.Kind -ne 'windows' -or $s.Mode -ne 'npx' -or -not $s.Local) { return $false }
     Write-LauncherLog "$($s.Label) 側: $why。前回の版 $($s.Local.Version) で起動し直す"
     if (-not $s.Proc.HasExited) { taskkill /PID $s.Proc.Id /T /F 2>$null | Out-Null }
+    if ($s.NpxCache) { Remove-OldNpxCaches $s.Local.Dir }   # 途中までの更新用キャッシュを捨てる（前回の版が入っているものは残す）
     Start-Server $s 'local'
     if ($s.Primary -and $script:state -eq 'starting') { $script:startedAt = Get-Date }
     $tray.ShowBalloonTip(8000, $appName, "最新版を取ってこられませんでした（$why）。前回の版 $($s.Local.Version) で起動します。", 'Warning')
@@ -805,6 +829,17 @@ $timer.Add_Tick({
             $s.State = 'running'
             Write-LauncherLog "$($s.Label) 側が応答（ポート $($s.Port)、$(if ($s.Role -eq 'own') { '起動したもの' } else { '起動済みのものを使う' })）"
             if ($s.Primary -and $wasRestarting) { $script:missingSince = $null }
+            if ($s.Kind -eq 'windows' -and $s.Role -eq 'own') {
+                # 更新が済んだ（または前回の版で起動した）。次に更新が失敗したときに戻る先を、いま動いている版にして、
+                # 使わなくなった更新用キャッシュを消す
+                $now = Find-NpxCache
+                if ($now -and $s.Local -and -not $s.Pinned) {
+                    $s.Local.Dir = $now
+                    $s.Local.Args = @("`"$(Join-Path $now 'bin\mulmoterminal.js')`"") + @($s.Local.Args | Select-Object -Skip 1)
+                    $s.Local.Version = try { ([IO.File]::ReadAllText((Join-Path $now 'package.json')) | ConvertFrom-Json).version } catch { '?' }
+                }
+                if (-not $s.Pinned) { Remove-OldNpxCaches $now }
+            }
         } elseif ($s.Role -eq 'own' -and $s.Mode -eq 'npx' -and $s.Local -and
                   ((Get-Date) - $s.StartedAt).TotalSeconds -ge $updateLimit) {
             [void](Invoke-Fallback $s "更新が $updateLimit 秒で終わらなかった")
