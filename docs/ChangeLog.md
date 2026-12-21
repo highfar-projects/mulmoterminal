@@ -8,6 +8,91 @@ This file records **what changed and why**. For **how to actually use** a new fe
 
 Entries here are folded into the next release's heading when it ships.
 
+## mulmoterminal@17.5.0 — 2026-12-21
+
+> **Setup guide:** [17.5.0 — Filter the directory chips as you type; cells come back after sleep with psmux](https://receptron.github.io/mulmoterminal/guide/en/v17.5.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v17.5.0.html))
+
+A filter for the launch screen's directory chips, and a Windows fix for psmux sessions that stop answering after a long sleep. Nothing to configure.
+
+### Features
+
+- [#4190](https://github.com/receptron/mulmoterminal/pull/4190) — from `PRESET_FILTER_MIN_CHIPS` (8) recent-directory chips, the workspace chip counted, the launch form shows a filter box above them that narrows the chips on every key (#4189). Every space-separated word must appear in the chip's label or in its path, in any order, ignoring case, as plain text; `\` and `/` are read alike. The rule is a pure function, `filterPresetChips`. The box is read on `input`, so it follows an IME composition; Escape in a non-empty box empties it without closing the launch panel. "No directory matches" is announced through a `role="status"` region, and the resume filter's no-match line gets the same treatment. Three strings in each of the five locales.
+
+### Fixes
+
+- [#4188](https://github.com/receptron/mulmoterminal/pull/4188) — on Windows with psmux, a session's server that survived a long sleep accepting connections but never answering left its cell at `psmux: can't find session` / `[session ended — exit 1]` until the process was ended by hand (#4187). When a cell connects to such a session, its server is now ended before the session is resolved, so the cell starts again as a cold start: codex resumes its rollout, a gone workspace is refused, a launcher runs its own command, and the worktree env is reserved. Only on psmux 3.3.8 and later (the first to read `=` in an exact target), only for a well-formed id no pty in this process holds, and only after two completed silent reads (`display-message`, an empty answer at exit 0, or psmux's `no reply from server`). Before `taskkill /T /F`, the wrong-agent guard must let the cell through, the `.pid` file must be unchanged, the process's creation time must equal the one psmux recorded, and the socket must still be open. On psmux, connections to one session run one at a time from this step until the cell is placed, so one connection never acts on a server another ended since it looked. `tmuxHasSession` is unchanged, and close, terminate, reap, the pty exit handler and scheduled sweeps never end a session. Real tmux is untouched.
+
+## mulmoterminal@17.4.0 — 2026-12-21
+
+> **Setup guide:** [17.4.0 — MulmoOffice shows where to start, and takes a file you drop](https://receptron.github.io/mulmoterminal/guide/en/v17.4.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v17.4.0.html))
+
+A way into MulmoOffice besides a blank message box: a first visit opens on examples, an empty chat shows them as cards, and a file dropped on an office chat becomes the starting point, with a `.pptx` also saved as a PDF when LibreOffice is installed. Nothing to configure.
+
+### Features
+
+- [#4181](https://github.com/receptron/mulmoterminal/pull/4181) — a first MulmoOffice visit with no documents and no collections opens **Documents**, where the examples are drawn as cards, instead of an empty chat (#4178). A list with something in it still decides first; when neither has anything and a list could not be read, the office stays in the chat, since not knowing is not "empty". Anything the user does while the lists load (a key, a press, IME composition, a paste) keeps them where they are. The rule is a pure function, `firstOfficePlace`. An office chat with nothing said shows the document examples as cards while its message box is empty (`OfficeChatExamples.vue`, through `ChatView`'s `start` slot); choosing one writes its request in the box, never over typed text.
+- [#4183](https://github.com/receptron/mulmoterminal/pull/4183) — a file dropped on an office chat, or chosen with **Choose a file**, is copied into the workspace under `data/attachments/` (#4179), and the chat offers what to do with it by its kind: a chart, a summary of the figures or a tidied table for a spreadsheet; a summary, a report or action items for a document; a summary or a new deck for slides; a description or a table for an image; **Ask about this file** otherwise. A choice puts a request naming the saved file in the message box after anything typed. Failures (too large, not confirmed saved, not saved) are said on the card.
+- [#4184](https://github.com/receptron/mulmoterminal/pull/4184) — a dropped `.pptx` is also saved as a PDF beside it when LibreOffice is installed, and the answer names the PDF, as MulmoClaude does (#4182). LibreOffice is found on `PATH` (absolute entries only), in the macOS app, or under `%ProgramFiles%`, and runs headless on a profile of its own per conversion, so a desktop instance does not take the job. The conversion runs under a two-minute deadline in a process group of its own, killed outright at the deadline; its working directory is removed once it has exited, and its stderr is kept only up to a limit. On Windows the tree is killed at the deadline only. With no LibreOffice, a failed or late conversion, or a PDF that cannot be saved, the drop still succeeds with the `.pptx` (MulmoClaude answers a server error for the last), and the card says no PDF was made. `.docx` and `.xlsx` are not converted.
+
+### Tests
+
+- [#4185](https://github.com/receptron/mulmoterminal/pull/4185) — pins the whole argument list the converter hands LibreOffice, so dropping the profile argument at the call fails a test.
+
+## mulmoterminal@17.3.1 — 2026-12-20
+
+> **Setup guide:** [17.3.1 — Starting MulmoTerminal from inside psmux works on Windows](https://receptron.github.io/mulmoterminal/guide/en/v17.3.1.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v17.3.1.html))
+
+A Windows fix for a server started inside a psmux pane, and a spreadsheet plugin update. Nothing to configure.
+
+### Fixes
+
+- [#4177](https://github.com/receptron/mulmoterminal/pull/4177) — on Windows, a MulmoTerminal started from inside a psmux pane opened every cell to `psmux: sessions should be nested with care, unset PSMUX_SESSION to force` and `[session ended]` (#4175). The server inherited the pane's `PSMUX_SESSION` / `TMUX` / `TMUX_PANE`, the cell's tmux client inherited them in turn, and psmux refuses an attaching `new-session` from what looks like one of its panes, whichever server `-L` names. On psmux those names (plus `PSMUX_ACTIVE` and the routing names `PSMUX_SESSION_NAME` / `PSMUX_TARGET_SESSION`) are now removed from the client's final environment, after the directory's reserved values are merged and matched without case. The pane's own `-e` environment is untouched; a real tmux client keeps `TMUX` as before.
+
+### Dependencies
+
+- [#4174](https://github.com/receptron/mulmoterminal/pull/4174) — `@gui-chat-plugin/spreadsheet` 6.2.1, whose bundled agentcalc 1.4.1 carries accuracy fixes only.
+
+## mulmoterminal@17.3.0 — 2026-12-19
+
+> **Setup guide:** [17.3.0 — Document tabs, and screens that come back at once](https://receptron.github.io/mulmoterminal/guide/en/v17.3.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v17.3.0.html))
+
+Tabs for the documents open in MulmoOffice, insights in a tab per repository, GitHub screens and a cell's Run / Skill buttons that show their last answer at once, mermaid 13, and a series of fixes for a remote cell whose session id equals a local one's. Nothing to configure.
+
+### Features
+
+- [#4150](https://github.com/receptron/mulmoterminal/pull/4150) — MulmoOffice tabs (#4148): a strip above the office chat with one tab per conversation on the grid that is about a document, named after the document shown there last, with its kind's icon. Choosing a tab enlarges that conversation; × closes the conversation (the same close as the grid's), and the office then shows the next tab or picks as it does on entry. Plain chats and remote terminals get no tab. The document list is read again when an office conversation's turn ends, so a document the agent made gets its tab, and the server's list now answers after writes already queued. The grid's page-number nav moved unchanged into `GridPageTabs.vue`.
+- [#4139](https://github.com/receptron/mulmoterminal/pull/4139) — a **Pull requests & issues** button on the insights repo picker and on a repository's dashboard opens the PR/issue list; Close on the list still returns to where GitHub was first opened (#4138, part 1).
+- [#4141](https://github.com/receptron/mulmoterminal/pull/4141) — a repository's insights open in a tab of their own, labelled `owner/repo`, after the GitHub tab, so a second repository no longer replaces the first (#4138, part 2).
+- [#4143](https://github.com/receptron/mulmoterminal/pull/4143) — the PR/issue list, the insights repo picker and a repository's insights show the answer this page last had at once and read again behind it (memory only; a reload starts empty). The automatic `gh` sync of insights runs only when due (no report, never synced, ten minutes or more since the last, an untrusted time, or a failed read); Refresh always syncs. A failed reload keeps the rows beside the error. Start on an issue waits for this visit's clone list, which also briefly disables the board's Start. The board is not cached (#4138, part 3).
+
+### Fixes
+
+- [#4142](https://github.com/receptron/mulmoterminal/pull/4142) — switching cells no longer makes the header's **Run** and **Skill** buttons vanish and return (#4135). Each directory's list is remembered and shown at once; until the fresh answer lands, the buttons, the palette rows and the launch form's script chips are disabled, because a script runs by its index in `script.json`. Only a read that started later may replace a remembered entry, and a failed read clears it.
+- [#4145](https://github.com/receptron/mulmoterminal/pull/4145) — `GET /api/skills` reads a skills root's entries in parallel, keeping `readdir`'s order, under one concurrency ceiling shared by every scan so a refused read (`EMFILE`) cannot silently drop a skill (#4136). The per-entry rule is unchanged, proved by running the old and new code side by side over generated roots.
+- [#4151](https://github.com/receptron/mulmoterminal/pull/4151) — a worktree launch claim whose socket closed during an earlier await of the same connect was never released, so every later fresh launch in that worktree was refused until a restart (#4149). `releaseOnClose` releases at once on a socket that is already closed.
+- [#4155](https://github.com/receptron/mulmoterminal/pull/4155) — a remote terminal carrying a local office conversation's session id no longer counts as its holder: in the office chat list, in adopting the earlier office-only grid, and in restoring the conversation the office last showed (#4152). `office_shown_v1` now stores `host/id` for a remote cell.
+- [#4158](https://github.com/receptron/mulmoterminal/pull/4158), [#4159](https://github.com/receptron/mulmoterminal/pull/4159), [#4160](https://github.com/receptron/mulmoterminal/pull/4160), [#4161](https://github.com/receptron/mulmoterminal/pull/4161) — the same mix-up across the grid (#4157), now decided by the host-qualified key (`activityKeyOf`):
+  - the layout save from an out-of-date tab could drop a local cell from storage or bring back a closed one, and the restore offer hid a saved remote cell (#4158);
+  - lookups that start from this machine's session id — the board's jump, an agent's pane command, placing a spawned chat and its Canvas, adopting unplaced sessions, a collection chat's claim — skip remote cells (`localSessionCell.ts`, #4159);
+  - the resume lists of the launch form, palette and Library, recently closed, and a file clicked in a tiled cell (#4160);
+  - per-session caches: roster details, the closed-cell title, remembered pane stacks, unsent chat text, the agent-restart note, and Canvas and Tools (#4161). A pane stack an earlier version saved for a remote cell is not read back, so that cell opens with its panes closed once.
+- [#4164](https://github.com/receptron/mulmoterminal/pull/4164) — the cockpit roster's three per-cell caches could apply an answer to a request sent before a cell left as the newest (#4162); their freshness numbers now come from one counter that never restarts. Phase and header colour are fetched and kept for this machine's directories only, so a remote row no longer shows a local directory's.
+- [#4165](https://github.com/receptron/mulmoterminal/pull/4165) — a remote cell's directory no longer tints a local launch chip as running (#4163).
+- [#4167](https://github.com/receptron/mulmoterminal/pull/4167) — the priority order ranks a remote cell as unset rather than by this machine's priority for the same path (#4166).
+- [#4169](https://github.com/receptron/mulmoterminal/pull/4169) — relative images in a Markdown document outside the workspace show on the Canvas (#4168): `/api/files/raw` serves an absolute `path` from whichever served directory holds it (the workspace or a live session's directory), and `@mulmoclaude/markdown-utils` 4.0.1 keeps the leading `/`.
+- [#4171](https://github.com/receptron/mulmoterminal/pull/4171) — `@mulmoclaude/markdown-utils` 4.0.2: an image in a directory whose name has a quote (`O'Brien/`) is no longer lost (receptron/mulmoclaude#3897).
+
+### Dependencies
+
+- [#4154](https://github.com/receptron/mulmoterminal/pull/4154) — mermaid 13 (#4144), with `@mulmoclaude/markdown-utils` 4, `markdown-plugin` 9 and `core` 7.15. The Preview's asset allowlist accepts 13's chunk layout; diagrams in Preview, PDF and Canvas draw with 13's own look; the PDF export turns off 13's start-on-load before it runs, which would otherwise have failed every diagram in a PDF under 13 ("No diagram type detected").
+- [#4140](https://github.com/receptron/mulmoterminal/pull/4140) — routine dependency update (typescript held at 6).
+- [#4156](https://github.com/receptron/mulmoterminal/pull/4156) — `@mulmoclaude/mulmoscript-plugin` 8.1.0.
+
+### Other
+
+- [#4146](https://github.com/receptron/mulmoterminal/pull/4146) — a test that the PR/issue list keeps a replacing answer for the next visit.
+- [#4153](https://github.com/receptron/mulmoterminal/pull/4153), [#4170](https://github.com/receptron/mulmoterminal/pull/4170) — comment and plan corrections after #4142 and #4164.
+
 ## mulmoterminal@17.2.0 — 2026-12-18
 
 > **Setup guide:** [17.2.0 — A repository's development, on one screen](https://receptron.github.io/mulmoterminal/guide/en/v17.2.0.html) ([日本語](https://receptron.github.io/mulmoterminal/guide/ja/v17.2.0.html))

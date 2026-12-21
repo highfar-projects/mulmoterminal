@@ -208,6 +208,27 @@ describe("a grid that loads with none", () => {
     expect(opened.cells).toEqual([expect.objectContaining({ session: A })]);
   });
 
+  // A remote cell with the same session id is another conversation (#4157). The server reports this
+  // machine's attached sessions, so a local one attached elsewhere leaves the remote cell offered.
+  it("restores a remote cell whose session id a local one attached elsewhere shares", async () => {
+    serverCopy = {
+      cells: [
+        { uid: 0, session: A, cwd: "/a", remoteHost: "box" },
+        { uid: 1, session: A, cwd: "/a" },
+      ],
+      expanded: null,
+      page: 0,
+      nextUid: 2,
+      sortMode: "manual",
+    };
+    const mirror = await load();
+    mirror.loadGridState();
+    await settle();
+    attached = [A];
+    await mirror.restoreOfferedCells();
+    expect(opened.cells).toEqual([expect.objectContaining({ session: A, remoteHost: "box" })]);
+  });
+
   // ...or closes one: restoring it would bring back what was closed.
   it("leaves out on Restore a session the server's copy no longer holds", async () => {
     serverCopy = JSON.parse(
@@ -401,6 +422,40 @@ describe("the office's view of the grid", () => {
     const state = mirror.loadGridState();
     expect(state.cells.map((cell) => cell.session)).toEqual([A, B]);
     expect(state.expanded).toBe(1);
+  });
+
+  // A remote terminal carrying the same session id is another conversation (#4152), wherever it sits.
+  const remoteFirst = (shown: number | null) =>
+    JSON.stringify({
+      cells: [
+        { uid: 0, session: B, cwd: "/w", remoteHost: "box" },
+        { uid: 1, session: A, cwd: "/a" },
+        { uid: 2, session: B, cwd: "/w" },
+      ],
+      expanded: shown,
+      page: 0,
+      nextUid: 3,
+      sortMode: "manual",
+    });
+
+  it("comes back to the local conversation it showed, not a remote cell with the same id", async () => {
+    localStorage.setItem("grid_v2", remoteFirst(null));
+    localStorage.setItem("office_shown_v1", B);
+    const mirror = await enter();
+    expect(mirror.loadGridState().expanded).toBe(2);
+  });
+
+  it("keeps a remote cell it showed apart from the local one across a reload", async () => {
+    localStorage.setItem("grid_v2", remoteFirst(null));
+    const first = await enter();
+    const state = first.loadGridState();
+    first.saveGridState({ ...state, expanded: 0 });
+    expect(localStorage.getItem("office_shown_v1")).toBe(`box/${B}`);
+    first.saveGridState({ ...state, expanded: 2 });
+    expect(localStorage.getItem("office_shown_v1")).toBe(B);
+    first.saveGridState({ ...state, expanded: 0 });
+    const second = await enter();
+    expect(second.loadGridState().expanded).toBe(0);
   });
 
   it("enlarges nothing when the conversation it showed last is gone", async () => {

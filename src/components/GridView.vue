@@ -7,6 +7,8 @@ import { placeUnplacedRow } from "./placeUnplacedRow";
 import { loadGridState, saveGridState } from "../composables/gridLayoutMirror";
 import { cellForAgent, cellForPanelResume, cellForPanelStart, cellForRemoteResume, cellForRemoteStart, type PanelResume, type PanelStart } from "./launchCell";
 import AppToolbar from "./AppToolbar.vue";
+import OfficeDocumentTabs from "./OfficeDocumentTabs.vue";
+import GridPageTabs from "./GridPageTabs.vue";
 import GuideLinks from "./GuideLinks.vue";
 import { startCollectionChat } from "../composables/useChatLauncher";
 import { skillSeed } from "./skillSeed";
@@ -61,7 +63,7 @@ import { useCaptureKeydown } from "../composables/useCaptureKeydown";
 import { getActiveKeymap } from "../composables/activeKeymap";
 import { preferredLaunchDir } from "./launchDir";
 import * as conn from "../composables/useTerminalConnections";
-import { rosterCellsKey, staleCacheKeys } from "./rosterCache";
+import { latestRequests, rosterCellsKey, staleCacheKeys } from "./rosterCache";
 import type { RunCommand } from "./runCommand";
 import { recordClosedCellOf } from "../composables/useRecentlyClosed";
 import { becameCiFailing, EMPTY_SESSION_META, isPrPhase, mergeSessionMeta, type PrPhase, type SessionMetaView } from "./rosterPhase";
@@ -78,7 +80,7 @@ import { reportActiveTerminals } from "../composables/useUnloadGuard";
 import { useAppConfig } from "../composables/useAppConfig";
 import { useGridOrder } from "../composables/useGridOrder";
 import { fetchDirConfig, invalidateDirConfig } from "../composables/useDirConfig";
-import { asTerminalAgent, type TerminalAgent } from "../../common/sessionAgent";
+import { asTerminalAgent } from "../../common/sessionAgent";
 import { router } from "../router";
 import { usePubSub } from "../composables/usePubSub";
 import { useCellCloseNotice } from "../composables/useCellCloseNotice";
@@ -90,7 +92,8 @@ import { isRecord } from "../../common/isRecord";
 import { isDrawnResult } from "../utils/drawnResult";
 import { fetchWithTimeout, SLOW_COMMAND_TIMEOUT_MS } from "../utils/fetchWithTimeout";
 import { isFilesPaneAction } from "./filesPaneActions";
-import { actionAllowedOn, drawChannelOf, isRemoteHost, sessionDetailPath } from "./remoteCell";
+import { actionAllowedOn, activityKeyOf, drawChannelOf, isRemoteHost, sessionDetailPath } from "./remoteCell";
+import { localCellOf, localOpenCwds, localSessionIds } from "./localSessionCell";
 import { REMOTE_UNPLACED_CHANNEL } from "../../common/remoteUnplaced";
 
 // The multi-terminal grid view, shown at /terminals. Leaving the grid is just a
@@ -148,11 +151,12 @@ const expandedUid = computed(() => zoomedUid(state.value));
 const displayCells = computed(() => cellsToDisplay(orderedCells.value, state.value.page, expandedUid.value !== null, collectionTerminalClaim.value?.sessionId));
 // What the grid holds, for the collection pane: a chat filed under a collection whose cell is gone
 // has nothing to be shown IN, and the pane borrows cells rather than owning terminals (#2001).
-watch(() => state.value.cells.map((cell) => cell.session).filter((id): id is string => !!id), publishGridSessions, { immediate: true });
+watch(() => localSessionIds(state.value.cells), publishGridSessions, { immediate: true });
 
 // The zoomed grid's cockpit roster: a text row per cell — status + dir + the user's memo +
 // AI summary + current prompt + the agent's latest reply — so many parallel agents can be
 // supervised past the 9-thumbnail grid, and the enlarged terminal is switched by picking a row.
+// Keyed by `activityKeyOf`, not the bare id: a remote cell can carry a local session's id (#4157).
 const sessionMeta = reactive(new Map<string, SessionMetaView>());
 // Single source of truth for the roster's prompt / summary / reply: each cell's on-disk
 // transcript, read via GET /api/session/:id (always current, and works for sessions this
@@ -163,41 +167,41 @@ const sessionMeta = reactive(new Map<string, SessionMetaView>());
 // The roster polls every few seconds, so a slow answer can still be in flight when the next
 // one goes out. Only the newest may be applied: an older one describes a moment already
 // overtaken, and its fields would put back what the newer answer replaced (#620).
-const latestMetaSeed = new Map<string, number>();
-async function seedMeta(id: string, cwd: string | null, agent: TerminalAgent, remoteHost: string | undefined) {
-  const seed = (latestMetaSeed.get(id) ?? 0) + 1;
-  latestMetaSeed.set(id, seed);
+const metaRequests = latestRequests();
+async function seedMeta(cell: GridState["cells"][number]) {
+  const key = activityKeyOf(cell);
+  if (key === null || !cell.session) return;
+  const seed = metaRequests.begin(key);
   try {
     // The agent names the LOG the row's prompt and reply are read from, not just the badges
     // (#2121): a codex cell's are in its rollout, and a request that omits this is answered from
     // claude's transcript — where that session has no file, so both lines read empty.
-    const res = await fetchWithTimeout(sessionDetailPath(id, agent, cwd, remoteHost));
-    if (!res.ok || latestMetaSeed.get(id) !== seed) return;
+    const res = await fetchWithTimeout(sessionDetailPath(cell.session, asTerminalAgent(cell.agent), cell.cwd, cell.remoteHost));
+    if (!res.ok || !metaRequests.isLatest(key, seed)) return;
     const d: unknown = await res.json();
-    if (latestMetaSeed.get(id) !== seed) return;
-    sessionMeta.set(id, mergeSessionMeta(sessionMeta.get(id) ?? EMPTY_SESSION_META, isRecord(d) ? d : {}));
+    if (!metaRequests.isLatest(key, seed)) return;
+    sessionMeta.set(key, mergeSessionMeta(sessionMeta.get(key) ?? EMPTY_SESSION_META, isRecord(d) ? d : {}));
   } catch {
     // best-effort — the next poll retries
   }
 }
-// `asTerminalAgent`, not `c.agent`: the field is absent for claude (the default is stored as the
+// `asTerminalAgent`, not `cell.agent`: the field is absent for claude (the default is stored as the
 // absence of the key) and equally absent on a launcher cell, which is not an agent session at all —
 // both mean claude to this route, which is what they were already getting.
 // A remote cell's detail comes through the gateway (#3506), so every cell is asked about here.
-const refreshAllMeta = () => state.value.cells.forEach((c) => c.session && void seedMeta(c.session, c.cwd, asTerminalAgent(c.agent), c.remoteHost));
+const refreshAllMeta = () => state.value.cells.forEach((c) => void seedMeta(c));
 // The PR workflow phase per directory (GET /api/pr-phase), shown in the roster beside the
 // agent status. Keyed by cwd, not session — the phase is the branch's, so cells sharing a dir
 // share one fetch. Best-effort and cached server-side, so the roster poll can re-fetch cheaply.
 const phaseByCwd = reactive(new Map<string, PrPhase>());
-const latestPhaseSeed = new Map<string, number>();
+const phaseRequests = latestRequests();
 async function seedPhase(cwd: string) {
-  const seed = (latestPhaseSeed.get(cwd) ?? 0) + 1;
-  latestPhaseSeed.set(cwd, seed);
+  const seed = phaseRequests.begin(cwd);
   try {
     const res = await fetchWithTimeout(`/api/pr-phase?cwd=${encodeURIComponent(cwd)}`, undefined, SLOW_COMMAND_TIMEOUT_MS);
-    if (!res.ok || latestPhaseSeed.get(cwd) !== seed) return;
+    if (!res.ok || !phaseRequests.isLatest(cwd, seed)) return;
     const d: unknown = await res.json();
-    if (latestPhaseSeed.get(cwd) !== seed) return;
+    if (!phaseRequests.isLatest(cwd, seed)) return;
     const phase = isRecord(d) ? d.phase : undefined;
     if (isPrPhase(phase)) {
       // Before the set, so the previous value is still the one to compare against.
@@ -214,21 +218,20 @@ async function seedPhase(cwd: string) {
 // a row reads as the same directory as its terminal's header. Keyed by cwd (the config is
 // the directory's, like the phase), fetched through the shared dir-config cache.
 const chromeByCwd = reactive(new Map<string, RowChrome>());
-// A freshness token per cwd, exactly like latestPhaseSeed: two rapid dir-config edits can
+// A freshness token per cwd, exactly like phaseRequests: two rapid dir-config edits can
 // leave fetches resolving out of order, and without this a stale one would overwrite the
 // newer colour.
-const latestChromeSeed = new Map<string, number>();
+const chromeRequests = latestRequests();
 async function seedChrome(cwd: string) {
-  const seed = (latestChromeSeed.get(cwd) ?? 0) + 1;
-  latestChromeSeed.set(cwd, seed);
+  const seed = chromeRequests.begin(cwd);
   const config = await fetchDirConfig(cwd);
-  if (latestChromeSeed.get(cwd) !== seed) return; // a newer seed for this cwd already won
+  if (!chromeRequests.isLatest(cwd, seed)) return; // a newer seed for this cwd already won
   chromeByCwd.set(cwd, { headerColor: config.headerColor, headerTextColor: config.headerTextColor, iconUrl: config.iconUrl });
 }
-const refreshAllChrome = () => {
-  const cwds = new Set(localCells.value.map((c) => c.cwd).filter((c): c is string => c !== null));
-  cwds.forEach((cwd) => void seedChrome(cwd));
-};
+// The directories both per-directory caches describe: this machine's. A remote cell's cwd names a
+// directory on its host, so it neither asks for these nor keeps them.
+const localCwds = computed(() => new Set(localCells.value.map((c) => c.cwd).filter((c): c is string => c !== null)));
+const refreshAllChrome = () => localCwds.value.forEach((cwd) => void seedChrome(cwd));
 // A user editing .mulmoterminal.json is announced on the dir-config channel; re-fetch that
 // directory's chrome so an open roster recolours without a reload. The unsubscribe is kept
 // and called on unmount so a remounted grid doesn't stack duplicate handlers.
@@ -237,26 +240,20 @@ const unsubscribeDirConfig = usePubSub().subscribe("dir-config", (data) => {
   const cwd = cwdOf(data);
   if (cwd) {
     invalidateDirConfig(cwd);
-    void seedChrome(cwd);
+    if (localCwds.value.has(cwd)) void seedChrome(cwd);
   }
 });
 onBeforeUnmount(unsubscribeDirConfig);
 
 const forgetClosedCells = () => {
-  const sessions = new Set(state.value.cells.map((c) => c.session).filter((s): s is string => !!s));
-  const cwds = new Set(state.value.cells.map((c) => c.cwd).filter((c): c is string => c !== null));
-  staleCacheKeys(sessionMeta.keys(), sessions).forEach((id) => {
-    sessionMeta.delete(id);
-    latestMetaSeed.delete(id);
-  });
-  staleCacheKeys(phaseByCwd.keys(), cwds).forEach((cwd) => {
-    phaseByCwd.delete(cwd);
-    latestPhaseSeed.delete(cwd);
-  });
-  staleCacheKeys(chromeByCwd.keys(), cwds).forEach((cwd) => {
-    chromeByCwd.delete(cwd);
-    latestChromeSeed.delete(cwd);
-  });
+  const sessions = new Set(state.value.cells.flatMap((c) => activityKeyOf(c) || []));
+  const cwds = localCwds.value;
+  staleCacheKeys(sessionMeta.keys(), sessions).forEach((id) => sessionMeta.delete(id));
+  staleCacheKeys(phaseByCwd.keys(), cwds).forEach((cwd) => phaseByCwd.delete(cwd));
+  staleCacheKeys(chromeByCwd.keys(), cwds).forEach((cwd) => chromeByCwd.delete(cwd));
+  metaRequests.retain(sessions);
+  phaseRequests.retain(cwds);
+  chromeRequests.retain(cwds);
 };
 
 // This watch runs whether or not the roster is on screen, and it is what fills sessionMeta,
@@ -273,10 +270,7 @@ watch(
   { immediate: true },
 );
 
-const refreshAllPhases = () => {
-  const cwds = new Set(localCells.value.map((c) => c.cwd).filter((c): c is string => c !== null));
-  cwds.forEach((cwd) => void seedPhase(cwd));
-};
+const refreshAllPhases = () => localCwds.value.forEach((cwd) => void seedPhase(cwd));
 
 const refreshRoster = () => {
   forgetClosedCells();
@@ -291,7 +285,7 @@ const { listModeOn, toggleListMode } = useRosterPoll(refreshRoster, expandedUid,
 // DIFFERENT key — session, directory, directory, cell — which is why they go in separately rather
 // than as one "row state" object.
 const rosterLookups = (): RosterLookups => ({
-  meta: (session) => sessionMeta.get(session),
+  meta: (key) => sessionMeta.get(key),
   chrome: (cwd) => chromeByCwd.get(cwd),
   phase: (cwd) => phaseByCwd.get(cwd),
   status: (uid) => statusForSort.value[uid],
@@ -304,15 +298,12 @@ const listRows = computed(() => {
 // Session ids currently held by cells (across all pages — off-page cells stay
 // live as background PTYs). A launcher uses this to warn before resuming a
 // session that's already open, since attaching would detach the other cell.
-const openSessionIds = computed(() => state.value.cells.map((c) => c.session).filter((s): s is string => s !== null));
-// Directories that already have a running session (a launched cell), so the launcher
-// can flag preset chips whose dir is in use elsewhere.
-const openCwds = computed(() =>
-  state.value.cells
-    .filter((c) => c.session)
-    .map((c) => c.cwd)
-    .filter((c): c is string => c !== null),
-);
+// Resuming reads THIS machine's session lists, so only local cells occupy a session there (#4157).
+const openSessionIds = computed(() => localSessionIds(state.value.cells));
+const openKeys = computed(() => state.value.cells.flatMap((cell) => activityKeyOf(cell) ?? []));
+// Directories on THIS machine that already have a running session (a launched cell), so the
+// launcher can flag preset chips whose dir is in use elsewhere.
+const openCwds = computed(() => localOpenCwds(state.value.cells));
 
 // The toolbar's `+`. It opens the panel rather than appending an empty cell (#1867): one form, one
 // place it appears, whatever the grid is showing. With no cell in view it starts on the default
@@ -357,7 +348,7 @@ const onClose = (uid: number) => {
 // The local half of a close, which the server's cell-close push takes too (#4073): it must not reap,
 // because by the time the push lands the id may already be resumed somewhere else.
 function dropCell(closing: GridState["cells"][number]): void {
-  recordClosedCellOf(closing, closing.session ? sessionMeta.get(closing.session) : undefined);
+  recordClosedCellOf(closing, sessionMeta.get(activityKeyOf(closing) ?? ""));
   const onScreenOrder = displayCells.value.map((c) => c.uid);
   state.value = closeCell(state.value, closing.uid, onScreenOrder);
 }
@@ -370,7 +361,7 @@ function enlargeForPane(uid: number): void {
   if (gridRef.value) gridRef.value.enlargeForPane(uid);
   else onToggleExpand(uid);
 }
-useRevealOnPaneCommand({ expandedUid, uidOfSession: (id) => state.value.cells.find((c) => c.session === id)?.uid, onTerminalsRoute, enlarge: enlargeForPane });
+useRevealOnPaneCommand({ expandedUid, uidOfSession: (id) => localCellOf(state.value.cells, id)?.uid, onTerminalsRoute, enlarge: enlargeForPane });
 const onRun = (uid: number, command: RunCommand) => (state.value = runCommand(state.value, uid, command));
 // A running cell's header Run menu: launch in a spare cell (next to it) so the session survives.
 const onRunSpare = (uid: number, command: RunCommand) => (state.value = runScriptInNewCell(state.value, uid, command));
@@ -436,7 +427,9 @@ const { defaultCwd, storiesRoots, home, presets, configUnavailable, launchers, c
 const showSettings = settingsOpen;
 onMounted(config.loadConfigThenPruneMissing);
 // Office mode's one cell (officeCell.ts).
-useOfficeCell(state, defaultCwd, onClose, () => router.currentRoute.value.name === OFFICE_ROUTE);
+// Mounted only there, the document tabs keep no watchers and no rows from before.
+const onOfficeChat = computed(() => router.currentRoute.value.name === OFFICE_ROUTE);
+useOfficeCell(state, defaultCwd, onClose, () => onOfficeChat.value);
 onBeforeUnmount(closeSettings);
 
 // Page Up / Page Down walk the zoom between terminals (#829). Listened for on `window` in the
@@ -464,7 +457,13 @@ function gridHasKeyboard(): boolean {
 // Single keys, two-key sequences (#2265) and the command palette's picks (#2266) — see useGridKeys.
 const filesPaneOpen = (): boolean => gridRef.value?.filesOpen() ?? false;
 const keys = useGridKeys(runShortcut, () => expandedUid.value !== null, gridHasKeyboard, reorderable, filesPaneOpen);
-usePaletteTerminals(() => listRows.value, home, jumps, { presets, defaultCwd, openSessionIds, full: () => runningCount(state.value.cells) >= MAX_TERMINALS });
+usePaletteTerminals(() => listRows.value, home, jumps, {
+  presets,
+  defaultCwd,
+  openSessionIds,
+  openKeys,
+  full: () => runningCount(state.value.cells) >= MAX_TERMINALS,
+});
 
 // gridShortcutFor has already refused the actions that need a terminal to act ON while
 // un-zoomed. The ones that reach here un-zoomed are the ways IN: `terminal-new`, plus
@@ -648,7 +647,7 @@ const placeChat = ({ id, agent, canvas }: SpawnedChatRequest): boolean => {
   // Two cells for one session fight over its socket: the server supersedes the prior one, so the
   // older cell goes dead while still looking live.
   closeNotice.forget(id);
-  if (state.value.cells.some((cell) => cell.session === id)) return true;
+  if (localCellOf(state.value.cells, id)) return true;
   // Seeded with the directory the server spawns these in (CLAUDE_CWD, which /api/config reports as
   // `cwd`); the cell adopts whatever the PTY reports anyway. sessionCell carries the agent, which
   // matters because a spawn follows the Agent Picker's choice.
@@ -673,7 +672,7 @@ const placeChat = ({ id, agent, canvas }: SpawnedChatRequest): boolean => {
   // from here. Deliberately NOT done for an unseeded spawn: taking the screen to show an empty
   // pane is worse than leaving the grid as the user arranged it.
   if (canvas) {
-    const uid = placed.cells.find((cell) => cell.session === id)?.uid;
+    const uid = localCellOf(placed.cells, id)?.uid;
     // After the state renders: the grid has to be showing the cell before it can enlarge it.
     if (uid !== undefined) void nextTick(() => gridRef.value?.openCanvasFor(uid));
   }
@@ -715,7 +714,7 @@ async function adoptUnplacedSessions(): Promise<void> {
       // Already here: the server clears the mark when a cell attaches, but this tab may still be
       // holding a cell whose attach has not landed yet — and adopting twice would give one session
       // two cells fighting over the same socket.
-      if (state.value.cells.some((cell) => cell.session === row.id) || closedMeanwhile.has(row.id)) continue;
+      if (localCellOf(state.value.cells, row.id) || closedMeanwhile.has(row.id)) continue;
       const placed = placeUnplacedRow(state.value, NO_ORIGIN_UID, { ...row, id: row.id }, defaultCwd.value);
       // A full grid drops the cell and hands the state straight back. Nothing to fall back to
       // here — this session has been waiting, and it can keep waiting: the mark is only cleared
@@ -866,21 +865,8 @@ onBeforeUnmount(detachSpawnedChat);
       @toggle-layout="toggleArrangement"
       @settings="showSettings = true"
     />
-    <nav
-      v-if="pages > 1 && expandedUid === null"
-      class="flex-none flex items-center gap-1 h-[30px] px-4 bg-panel border-b border-border"
-      :aria-label="$t('tips.overlays.gridTabs')"
-    >
-      <button
-        v-for="p in pages"
-        :key="p"
-        class="border border-border bg-base text-muted font-mono text-xs min-w-[28px] py-[3px] px-2 rounded-md cursor-pointer hover:bg-hover hover:text-fg aria-pressed:bg-hover aria-pressed:text-fg aria-pressed:border-accent"
-        :aria-pressed="p - 1 === state.page"
-        @click="switchTo(p - 1)"
-      >
-        {{ p }}
-      </button>
-    </nav>
+    <GridPageTabs v-if="pages > 1 && expandedUid === null" :pages="pages" :page="state.page" @switch="switchTo" />
+    <OfficeDocumentTabs v-if="onOfficeChat" :statuses="statusForSort" :in-background="inBackground" />
     <TerminalGrid
       ref="gridRef"
       class="flex-1 min-h-0 min-w-0"

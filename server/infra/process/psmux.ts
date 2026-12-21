@@ -9,8 +9,18 @@ export type PsmuxVersion = readonly [number, number, number];
 // The first release with PSMUX_VT_INPUT (psmux#766).
 export const PSMUX_VT_INPUT_SINCE: PsmuxVersion = [3, 4, 0];
 
+// The first release that strips a target's leading `=`. Before it, `=mt-…:` names no session, and a
+// read that names nothing must never be taken for a server that answers nothing.
+export const PSMUX_EXACT_TARGET_SINCE: PsmuxVersion = [3, 3, 8];
+
 // The first release with the `warm` option (psmux#120); 3.3.0 does not know it.
 export const PSMUX_WARM_OPTION_SINCE: PsmuxVersion = [3, 3, 1];
+
+// A server started inside a psmux pane inherits that pane's PSMUX_SESSION, TMUX and TMUX_PANE, and
+// can carry psmux's own state besides. Its client refuses to start or attach a session while
+// PSMUX_SESSION or PSMUX_ACTIVE says "already in a pane", whichever server `-L` names (#4175); the
+// routing names, if inherited, describe the OUTER server and never ours.
+export const PSMUX_PANE_ENV_NAMES: readonly string[] = ["PSMUX_SESSION", "PSMUX_ACTIVE", "PSMUX_SESSION_NAME", "PSMUX_TARGET_SESSION", "TMUX", "TMUX_PANE"];
 
 export type PsmuxGlobalOption = { readonly name: string; readonly value: string };
 

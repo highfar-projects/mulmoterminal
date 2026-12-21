@@ -1,5 +1,6 @@
 import { closeCell, insertCellAfter, isOccupied, MAX_TERMINALS, runningCount, type Cell, type GridState, type NewCell } from "./gridTabs";
 import { cellForAgent, cellForPanelResume } from "./launchCell";
+import { activityKeyOf } from "./remoteCell";
 
 /** The cell office mode shows: a Claude session in the workspace directory, on this machine.
  *
@@ -10,9 +11,15 @@ import { cellForAgent, cellForPanelResume } from "./launchCell";
 const isOfficeCell = (cell: Cell, workspace: string): boolean =>
   isOccupied(cell) && cell.cwd === workspace && cell.agent === undefined && !cell.command && !cell.launcher && !cell.remoteHost && !cell.customAgent;
 
+/** The office conversations on the grid that have a session yet, in grid order. Decide from these cells,
+ *  not by matching their session ids: a remote cell can carry the same id as a local one. */
+export function officeCells(cells: readonly Cell[], workspace: string): (Cell & { session: string })[] {
+  return cells.flatMap((cell) => (cell.session && isOfficeCell(cell, workspace) ? [{ ...cell, session: cell.session }] : []));
+}
+
 /** The sessions office mode is showing: every conversation in the workspace that has one yet. */
 export function officeSessionIds(cells: readonly Cell[], workspace: string): string[] {
-  return cells.filter((cell) => isOfficeCell(cell, workspace)).flatMap((cell) => (cell.session ? [cell.session] : []));
+  return officeCells(cells, workspace).map((cell) => cell.session);
 }
 
 export function officeCellUid(cells: readonly Cell[], workspace: string): number | null {
@@ -88,8 +95,12 @@ export interface OfficeChatSource {
   runningKey?: string | null;
 }
 
+/** The listed conversations are this machine's, so a remote cell carrying the same id is another one. */
 function chatOf(row: OfficeChatSource, grid: Pick<GridState, "cells" | "expanded">): OfficeChat {
-  const holder = grid.cells.find((cell) => cell.session !== null && (cell.session === row.id || cell.session === row.runningKey));
+  const holder = grid.cells.find((cell) => {
+    const key = activityKeyOf(cell);
+    return key !== null && (key === row.id || key === row.runningKey);
+  });
   const base = { id: row.runningKey ?? row.id, title: row.title, mtime: row.mtime, account: row.account ?? null };
   if (holder) return { ...base, state: holder.uid === grid.expanded ? "current" : "open", uid: holder.uid };
   return { ...base, state: row.attached === true ? "busy" : "free", uid: null };

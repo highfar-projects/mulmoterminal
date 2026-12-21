@@ -123,6 +123,10 @@ import { canStartTalk } from "./cellTalkStart";
 import { connView, focus as focusTerminal, sendAttention } from "../composables/useTerminalConnections";
 import ChatView from "./ChatView.vue";
 import OfficeChatStart from "./OfficeChatStart.vue";
+import OfficeChatExamples from "./OfficeChatExamples.vue";
+import OfficeChatDrop from "./OfficeChatDrop.vue";
+import { withRequest } from "./officeDropSuggestions";
+import { useOfficeChatDrop } from "../composables/useOfficeChatDrop";
 import { router } from "../router";
 import { chatOfferedFor, chatStatusOf } from "./chatStop";
 import { focusChatOnMount } from "./chatFocus";
@@ -1304,7 +1308,8 @@ async function restartWith(reap: (sessionId: string) => Promise<boolean>): Promi
         cancelClearBox();
         // And the replacement has not started yet, whatever the old process had reported: the chat
         // asks the host again, and holds its window onto the terminal open until it says so.
-        if (id) noteAgentRestarted(id);
+        // Under the key the chat looks the session up by: a remote cell can carry a local one's id (#4157).
+        if (id) noteAgentRestarted(activityKeyOf({ session: id, remoteHost: props.remoteHost ?? undefined }) ?? id);
         connectKey.value++;
         void refreshUsage();
       },
@@ -1601,7 +1606,7 @@ const chatWanted = computed(() => (officeView.value ? !officeTerminal.value : ch
 // or Collections, officeDocuments.ts) is there to be read and sent: the chat comes back with it.
 // Nothing is written in the box while the terminal covers it, so text arriving is always a request.
 watch(
-  () => heldChatDraft(sessionId.value),
+  () => heldChatDraft(localSession.value),
   (text, before) => {
     if (officeTerminal.value && before === "" && text !== "") officeTerminal.value = false;
   },
@@ -1750,19 +1755,28 @@ function onChatDisplayed(): void {
 // box when the cell arrives.
 // The box shows the session's text and nothing of its own, so text put there after this cell
 // came up is shown too, in either order of arrival.
+// By THIS machine's session only: the store is keyed by bare id, and a remote cell can carry a local
+// one's (#4157). A remote cell's box is its own, as a cell with no session yet is.
 const draftWithoutSession = ref("");
+// A word being composed with an IME is in the box before the draft sees it. A box torn down or left
+// mid-word may never say the word ended (imeComposition.ts), so leaving or closing the chat ends it.
+const chatComposing = ref(false);
+const officeDrop = useOfficeChatDrop(props.uid);
+watch(chatShown, (shown) => {
+  if (!shown) chatComposing.value = false;
+});
 const chatDraft = computed({
-  get: () => (sessionId.value === null ? draftWithoutSession.value : heldChatDraft(sessionId.value)),
+  get: () => (localSession.value === null ? draftWithoutSession.value : heldChatDraft(localSession.value)),
   set: (text: string) => {
-    if (sessionId.value === null) draftWithoutSession.value = text;
-    else holdChatDraft(sessionId.value, text);
+    if (localSession.value === null) draftWithoutSession.value = text;
+    else holdChatDraft(localSession.value, text);
   },
 });
 // The session's id arrives after the cell, or moves under a chat that stays open: what is in the
 // box goes with it, and an empty box takes what is waiting for the session. At once, so the box
 // never shows the new session's text and then the carried one.
 watch(
-  sessionId,
+  localSession,
   (id, was) => {
     const carried = was === null ? draftWithoutSession.value : heldChatDraft(was);
     if (was === null) draftWithoutSession.value = "";
@@ -2736,15 +2750,33 @@ onUnmounted(() => document.removeEventListener("keydown", onDiffKey));
           :panel-over="chatCovered"
           :interrupt="interruptChat"
           @displayed="onChatDisplayed"
+          @compositionstart="chatComposing = true"
+          @compositionend="chatComposing = false"
+          @focusout="chatComposing = false"
+          v-on="officeView ? officeDrop.handlers : {}"
           @terminal-needed="onTerminalNeeded"
           @terminal="setChatMode(false)"
         >
           <!-- In the office a conversation about a document begins with what the one before it left
-               off with (OfficeChatStart.vue). -->
-          <template v-if="officeView" #start="{ startedAt }">
+               off with (OfficeChatStart.vue); one with nothing said offers examples (OfficeChatExamples.vue).
+               A chosen example takes the focus to the box: the button that put it there is gone. -->
+          <template v-if="officeView" #start="{ startedAt, empty, focusInput }">
             <OfficeChatStart :session-id="sessionId" :started-at="startedAt" />
+            <OfficeChatExamples
+              :empty="empty && !chatComposing"
+              :draft="chatDraft"
+              @start="
+                (request: string) => {
+                  chatDraft = request;
+                  focusInput();
+                }
+              "
+              @choose="officeDrop.choose()"
+            />
           </template>
         </ChatView>
+        <!-- A file dropped on the office chat, or chosen, is put into the workspace (OfficeChatDrop.vue). -->
+        <OfficeChatDrop v-if="chatShown && officeView" :drop="officeDrop" @start="(request: string) => (chatDraft = withRequest(chatDraft, request))" />
         <!-- The frame around the terminal window opened for a dialog. The terminal itself is lifted
              above the chat by dialogPeek.ts; this only marks where it is and takes no clicks. -->
         <div

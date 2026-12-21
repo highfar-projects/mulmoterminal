@@ -210,6 +210,17 @@ describe("rosterRow", () => {
     expect(asked).toEqual([]);
   });
 
+  // A remote cell's cwd is a path on its host; this machine's phase and colour for the same path are
+  // not its directory's.
+  it("looks no directory up for a remote cell, and still does for a local one with an empty host", () => {
+    const asked: string[] = [];
+    const look = lookups({ chrome: (cwd) => (asked.push(cwd), CHROME), phase: (cwd) => (asked.push(cwd), "ready") });
+    expect(rosterRow(cell({ remoteHost: "box" }), look)).toMatchObject({ headerColor: null, iconUrl: null, phase: "none" });
+    expect(asked).toEqual([]);
+    expect(rosterRow(cell({ remoteHost: "" }), look)).toMatchObject({ iconUrl: CHROME.iconUrl, phase: "ready" });
+    expect(asked).toEqual(["/a", "/a"]);
+  });
+
   it("looks nothing up for a cell holding no session", () => {
     const asked: string[] = [];
     const look = lookups({ meta: (session) => (asked.push(session), META) });
@@ -278,5 +289,23 @@ describe("rosterRow — the title a compact row keeps (#3270)", () => {
   it("falls back to what the cell runs, skipping empty tiers", () => {
     expect(titleOf({ memo: "", aiTitle: "", lastPrompt: null })).toBe("starting…");
     expect(rosterRow(cell({ session: null }), lookups()).title).toBe("empty");
+  });
+});
+
+// A session id is unique only on its host (#4157): the row asks for its details by host and session.
+describe("rosterRow — the key its details are looked up by", () => {
+  const askedFor = (c: Cell): string[] => {
+    const asked: string[] = [];
+    rosterRow(c, lookups({ meta: (key) => (asked.push(key), undefined) }));
+    return asked;
+  };
+
+  it("is the bare session for a local cell, and host/session for a remote one", () => {
+    expect(askedFor(cell())).toEqual(["s1"]);
+    expect(askedFor(cell({ remoteHost: "box" }))).toEqual(["box/s1"]);
+  });
+
+  it("asks nothing for a cell with no session yet", () => {
+    expect(askedFor(cell({ session: null }))).toEqual([]);
   });
 });

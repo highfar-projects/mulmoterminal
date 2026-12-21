@@ -8,8 +8,7 @@ description: A browser-terminal cockpit for running several AI coding agents in 
 
 # MulmoTerminal Guide (English)
 
-> **17.2.0 is out.** Insights shows how a GitHub repository has been developed, a link brings a
-> cell forward, and the Files pane downloads a file. [Setup guide](v17.2.0.html) · 17.1.0: a bathhouse and a steam locomotive behind a busy terminal ([guide](v17.1.0.html))
+> **17.5.0 is out.** The launch screen filters its directory chips as you type, and on Windows a cell whose psmux session stopped answering after sleep starts again. [Setup guide](v17.5.0.html) · 17.4.0: MulmoOffice opens on examples to start from, and a file dropped on its chat becomes the starting point ([guide](v17.4.0.html))
 
 ## What is MulmoTerminal? {#what-is}
 

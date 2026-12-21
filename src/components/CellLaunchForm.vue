@@ -195,26 +195,26 @@ const chips = computed(() =>
 // The workspace is coloured like any other directory — it has a `.mulmoterminal.json` too, and the
 // stripe means the same thing there as everywhere else.
 const presetPaths = computed(() => chips.value.map((p) => p.path));
-const { colors: presetColors } = useDirColors(presetPaths);
-const { icons: presetIcons } = useDirIcons(presetPaths);
 
-// Fork-only: what the person typed to narrow the directory chips. Read on every `input` event, not
-// through v-model, which waits for an IME composition to end: the chips follow each key, kana
-// included. The colours and icons stay keyed on every chip, so a chip keeps its stripe as it
-// leaves and comes back.
+// What the person typed to narrow the chips. Only applied while the box is on show: a list that
+// shrank under the minimum has no box to clear a query with.
 const presetQuery = ref("");
 const showPresetFilter = computed(() => chips.value.length >= PRESET_FILTER_MIN_CHIPS);
-// Only while the box is on show: a row that shrank under the minimum has no box to clear a query with.
 const shownChips = computed(() => filterPresetChips(chips.value, showPresetFilter.value ? presetQuery.value : ""));
-function onPresetQueryInput(event: Event): void {
+// Read on `input` rather than through v-model, which holds the value back until an IME
+// composition ends — the chips should follow each key while typing Japanese too.
+function onPresetFilterInput(event: Event): void {
   if (event.target instanceof HTMLInputElement) presetQuery.value = event.target.value;
 }
-// Escape empties a non-empty box first; only an empty one lets the panel close, as it would anywhere.
-function onPresetQueryEscape(event: KeyboardEvent): void {
+// A non-empty box is emptied and the key stops here, so the launch panel's window-level Escape
+// does not close the panel with it. An empty box lets it through, which closes the panel as before.
+function onPresetFilterEscape(event: KeyboardEvent): void {
   if (event.isComposing || presetQuery.value === "") return;
   event.stopPropagation();
   presetQuery.value = "";
 }
+const { colors: presetColors } = useDirColors(presetPaths);
+const { icons: presetIcons } = useDirIcons(presetPaths);
 
 // A preset dir that already has a running session in another cell — the launcher tints its chip
 // so the user can tell it's in use before double-launching there.
@@ -523,7 +523,9 @@ function launchProgram(index: number): void {
   if (launcher) emit("launch", { launcher: { index, label: launcher.label }, cwd: targetDir.value });
 }
 
-const scriptChips = computed(() => scriptList.value.scripts.map((s) => ({ key: s.index, label: s.label, title: s.command })));
+// Not while the list is loading: a remembered chip names a script by an index that an edit to
+// script.json may have given to another one.
+const scriptChips = computed(() => (scriptsLoading.value ? [] : scriptList.value.scripts).map((s) => ({ key: s.index, label: s.label, title: s.command })));
 const launchConfigChips = computed(() => launchConfigList.value.configs.map((c) => ({ key: c.index, label: c.label, title: c.command })));
 const launcherChips = computed(() => (props.launchers ?? []).map((l) => ({ key: l.label, label: l.label, title: l.command })));
 
@@ -845,21 +847,29 @@ async function requestRemove(repoDir: string | null, w: Worktree): Promise<void>
       Couldn't reach the server, so your saved directories aren't listed.
       <button type="button" class="underline underline-offset-2 hover:opacity-100" @click="emit('retry-config')">Try again</button>
     </p>
-    <input
-      v-if="showPresetFilter"
-      :value="presetQuery"
-      data-testid="cell-chip-filter"
-      class="w-full rounded-md border border-border bg-input px-2.5 py-[5px] font-sans text-[12px] text-fg focus:border-accent focus:outline-none"
-      type="text"
-      :placeholder="t('launch.presetFilterPlaceholder')"
-      :aria-label="t('launch.presetFilterAria')"
-      spellcheck="false"
-      @input="onPresetQueryInput"
-      @keydown.esc="onPresetQueryEscape"
-    />
-    <span v-if="showPresetFilter && shownChips.length === 0" data-testid="cell-chip-nomatch" class="font-sans text-[12px] text-dim">{{
-      t("launch.presetNoMatch")
-    }}</span>
+    <!-- A control, so it takes the controls' width rather than the chips' (launchFormClasses). The
+         panel's close button sits over the form's top-right corner, and this is the row that reaches
+         it: the right padding keeps the box out from under it, so a click there places the caret. -->
+    <div v-if="showPresetFilter" data-testid="cell-chip-filter-row" class="flex flex-col items-center gap-1.5" :class="[LAUNCH_ROW, { 'pr-8': cancellable }]">
+      <input
+        :value="presetQuery"
+        data-testid="cell-chip-filter"
+        class="w-full rounded-md border border-border bg-input px-2.5 py-[5px] font-sans text-[12px] text-fg focus:border-accent focus:outline-none"
+        type="text"
+        :placeholder="t('launch.presetFilterPlaceholder')"
+        :aria-label="t('launch.presetFilterAria')"
+        spellcheck="false"
+        @input="onPresetFilterInput"
+        @keydown.esc="onPresetFilterEscape"
+      />
+      <!-- The visible line is hidden from a screen reader, which hears the same words from the status
+           region instead: a region mounted with its text already in it is not announced, so it stays
+           mounted while the box is on show and only its text changes. -->
+      <span v-if="shownChips.length === 0" data-testid="cell-chip-nomatch" class="font-sans text-[12px] text-dim" aria-hidden="true">{{
+        t("launch.presetNoMatch")
+      }}</span>
+      <span data-testid="cell-chip-status" role="status" class="sr-only">{{ shownChips.length === 0 ? t("launch.presetNoMatch") : "" }}</span>
+    </div>
     <div v-if="shownChips.length" class="flex w-full flex-wrap justify-center gap-1.5">
       <span
         v-for="p in shownChips"
@@ -1270,8 +1280,15 @@ async function requestRemove(repoDir: string | null, w: Worktree): Promise<void>
         :aria-label="t('launch.resumeFilterAria')"
         spellcheck="false"
       />
-      <span v-if="showResumeFilter && shownResumable.length === 0" data-testid="cell-resume-nomatch" class="font-sans text-[12px] text-dim">{{
-        t("launch.resumeNoMatch")
+      <span
+        v-if="showResumeFilter && shownResumable.length === 0"
+        data-testid="cell-resume-nomatch"
+        class="font-sans text-[12px] text-dim"
+        aria-hidden="true"
+        >{{ t("launch.resumeNoMatch") }}</span
+      >
+      <span v-if="showResumeFilter" data-testid="cell-resume-status" role="status" class="sr-only">{{
+        shownResumable.length === 0 ? t("launch.resumeNoMatch") : ""
       }}</span>
       <div class="flex w-full flex-col gap-1">
         <div v-for="s in shownResumable" :key="s.id" class="flex w-full items-center gap-1.5">
