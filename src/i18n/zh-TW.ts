@@ -542,9 +542,6 @@ export const zhTW: Messages = {
     resumeFilterAria: "篩選對話",
     resumeFilterPlaceholder: "依標題篩選",
     resumeNoMatch: "沒有符合的對話",
-    presetFilterAria: "篩選資料夾",
-    presetFilterPlaceholder: "依資料夾名稱或路徑篩選",
-    presetNoMatch: "沒有符合的資料夾",
     ...launchMcpGroupsZhTW,
     mcpGroupsNextStart: "從此目錄下次啟動的終端機開始生效。已開啟的儲存格仍使用啟動時的工具，請重新啟動它。",
     agentUnavailable: {

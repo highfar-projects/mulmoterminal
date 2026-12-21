@@ -574,9 +574,6 @@ export const en = {
     resumeFilterAria: "Filter the conversations",
     resumeFilterPlaceholder: "Filter by title",
     resumeNoMatch: "No conversation matches",
-    presetFilterAria: "Filter the directories",
-    presetFilterPlaceholder: "Filter by folder name or path",
-    presetNoMatch: "No directory matches",
     ...launchMcpGroupsEn,
     mcpGroupsNextStart:
       "Takes effect for the next terminal started in this directory — a cell already open here keeps the tools it started with, so restart it.",
