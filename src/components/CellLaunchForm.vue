@@ -10,6 +10,7 @@ import { CHIP_IDLE, CHIP_RUNNING, CHIP_DOT_RUNNING } from "./dirChipColor";
 import { relativeTime as relativeTimeFrom } from "./cellDisplay";
 import { agentPickerOptions } from "./agentPicker";
 import { filterResumable, RESUME_FILTER_MIN_ROWS } from "./resumeFilter";
+import { filterPresetChips, PRESET_FILTER_MIN_CHIPS } from "./presetFilter";
 import { useI18n } from "vue-i18n";
 import { useAgentAvailability } from "../composables/useAgentAvailability";
 import type { AgentUnavailableReason } from "../../common/agentAvailability";
@@ -196,6 +197,24 @@ const chips = computed(() =>
 const presetPaths = computed(() => chips.value.map((p) => p.path));
 const { colors: presetColors } = useDirColors(presetPaths);
 const { icons: presetIcons } = useDirIcons(presetPaths);
+
+// Fork-only: what the person typed to narrow the directory chips. Read on every `input` event, not
+// through v-model, which waits for an IME composition to end: the chips follow each key, kana
+// included. The colours and icons stay keyed on every chip, so a chip keeps its stripe as it
+// leaves and comes back.
+const presetQuery = ref("");
+const showPresetFilter = computed(() => chips.value.length >= PRESET_FILTER_MIN_CHIPS);
+// Only while the box is on show: a row that shrank under the minimum has no box to clear a query with.
+const shownChips = computed(() => filterPresetChips(chips.value, showPresetFilter.value ? presetQuery.value : ""));
+function onPresetQueryInput(event: Event): void {
+  if (event.target instanceof HTMLInputElement) presetQuery.value = event.target.value;
+}
+// Escape empties a non-empty box first; only an empty one lets the panel close, as it would anywhere.
+function onPresetQueryEscape(event: KeyboardEvent): void {
+  if (event.isComposing || presetQuery.value === "") return;
+  event.stopPropagation();
+  presetQuery.value = "";
+}
 
 // A preset dir that already has a running session in another cell — the launcher tints its chip
 // so the user can tell it's in use before double-launching there.
@@ -826,9 +845,24 @@ async function requestRemove(repoDir: string | null, w: Worktree): Promise<void>
       Couldn't reach the server, so your saved directories aren't listed.
       <button type="button" class="underline underline-offset-2 hover:opacity-100" @click="emit('retry-config')">Try again</button>
     </p>
-    <div v-if="chips.length" class="flex w-full flex-wrap justify-center gap-1.5">
+    <input
+      v-if="showPresetFilter"
+      :value="presetQuery"
+      data-testid="cell-chip-filter"
+      class="w-full rounded-md border border-border bg-input px-2.5 py-[5px] font-sans text-[12px] text-fg focus:border-accent focus:outline-none"
+      type="text"
+      :placeholder="t('launch.presetFilterPlaceholder')"
+      :aria-label="t('launch.presetFilterAria')"
+      spellcheck="false"
+      @input="onPresetQueryInput"
+      @keydown.esc="onPresetQueryEscape"
+    />
+    <span v-if="showPresetFilter && shownChips.length === 0" data-testid="cell-chip-nomatch" class="font-sans text-[12px] text-dim">{{
+      t("launch.presetNoMatch")
+    }}</span>
+    <div v-if="shownChips.length" class="flex w-full flex-wrap justify-center gap-1.5">
       <span
-        v-for="p in chips"
+        v-for="p in shownChips"
         :key="p.label + p.path"
         data-testid="cell-chip"
         class="inline-flex items-stretch overflow-hidden rounded-[14px] border"
