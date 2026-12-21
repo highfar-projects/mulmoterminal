@@ -14,6 +14,7 @@ import { dirKeyOf } from "../composables/dirAddress";
 import { isTerminalAgent, type TerminalAgent } from "../../common/sessionAgent";
 import { LAUNCH_ROW } from "./launchFormClasses";
 import RemoteWorktrees from "./RemoteWorktrees.vue";
+import { filterPresetChips, PRESET_FILTER_MIN_CHIPS } from "./presetFilter";
 import type { RemoteHostSummary } from "../../common/remoteHosts";
 
 const { t } = useI18n();
@@ -38,6 +39,27 @@ const chips = computed(() => {
   const workspace = answer.cwd ? [{ label: t("tips.launch.remote.workspace"), path: answer.cwd }] : [];
   return [...workspace, ...answer.presets.filter((preset) => preset.path !== answer.cwd)];
 });
+// Fork-only: the host's chips narrowed as the local form's are (CellLaunchForm, #4189), with the same
+// minimum and matching. Read on `input`, not v-model, so the chips follow each key during an IME
+// composition too.
+const chipQuery = ref("");
+const showChipFilter = computed(() => chips.value.length >= PRESET_FILTER_MIN_CHIPS);
+// Only while the box is on show: a list that shrank under the minimum has no box to clear a query with.
+const shownChips = computed(() => filterPresetChips(chips.value, showChipFilter.value ? chipQuery.value : ""));
+function onChipFilterInput(event: Event): void {
+  if (event.target instanceof HTMLInputElement) chipQuery.value = event.target.value;
+}
+// A non-empty box is emptied and the key stops here, so the panel's window-level Escape does not
+// close the panel with it; an empty box lets it through.
+function onChipFilterEscape(event: KeyboardEvent): void {
+  if (event.isComposing || chipQuery.value === "") return;
+  event.stopPropagation();
+  chipQuery.value = "";
+}
+// Not while an IME composition is open: that Enter confirms the text, and holding it back would too.
+function holdEnter(event: KeyboardEvent): void {
+  if (!event.isComposing) event.preventDefault();
+}
 const agent = ref<LaunchAgent>("claude");
 const startable = computed(() => remoteDirOf(dir.value) !== null);
 const showDirHint = computed(() => dir.value.trim() !== "" && !startable.value);
@@ -109,9 +131,30 @@ function resume(session: ResumableSession): void {
         t("tips.launch.remote.dirNeedsAbsolute", { label: host.label })
       }}</span>
     </label>
-    <div v-if="chips.length" class="flex w-full flex-wrap justify-center gap-1.5">
+    <!-- Enter is held back: this box sits inside the form, whose submit would start a session in
+         whatever the directory field holds. Filtering needs no Enter. -->
+    <div v-if="showChipFilter" data-testid="remote-dir-filter-row" class="flex flex-col items-center gap-1.5" :class="LAUNCH_ROW">
+      <input
+        :value="chipQuery"
+        data-testid="remote-dir-filter"
+        class="box-border w-full rounded-md border border-border bg-input px-2.5 py-[5px] font-sans text-[12px] text-fg focus:border-accent focus:outline-none"
+        type="text"
+        :placeholder="t('launch.presetFilterPlaceholder')"
+        :aria-label="t('launch.presetFilterAria')"
+        spellcheck="false"
+        autocomplete="off"
+        @input="onChipFilterInput"
+        @keydown.esc="onChipFilterEscape"
+        @keydown.enter="holdEnter"
+      />
+      <span v-if="shownChips.length === 0" data-testid="remote-dir-nomatch" class="font-sans text-[12px] text-dim" aria-hidden="true">{{
+        t("launch.presetNoMatch")
+      }}</span>
+      <span role="status" class="sr-only">{{ shownChips.length === 0 ? t("launch.presetNoMatch") : "" }}</span>
+    </div>
+    <div v-if="shownChips.length" class="flex w-full flex-wrap justify-center gap-1.5">
       <button
-        v-for="chip in chips"
+        v-for="chip in shownChips"
         :key="chip.path"
         type="button"
         data-testid="remote-dir-chip"
