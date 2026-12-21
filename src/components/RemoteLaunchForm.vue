@@ -20,8 +20,13 @@ import type { RemoteHostSummary } from "../../common/remoteHosts";
 const { t } = useI18n();
 
 // `initialDir` (fork-only): the directory of the remote cell the panel was opened from.
-// `cancellable` (fork-only): false in a cell's own form, which has no panel to close.
-const props = defineProps<{ host: RemoteHostSummary; initialDir?: string | null | undefined; cancellable?: boolean | undefined }>();
+// `cancellable` (fork-only): false in a cell's own form, which has no panel to close. Defaulted to
+// true: Vue reads an absent boolean prop as false, so without the default the launch panel (which
+// passes nothing) lost its close button whenever a remote host was picked.
+const props = withDefaults(defineProps<{ host: RemoteHostSummary; initialDir?: string | null | undefined; cancellable?: boolean }>(), {
+  initialDir: null,
+  cancellable: true,
+});
 const emit = defineEmits<{ (e: "start", value: RemoteStart): void; (e: "resume", value: RemoteResume): void; (e: "close"): void }>();
 
 const AGENTS = AGENT_PICKER_OPTIONS.flatMap((option) => (isLaunchAgent(option.agent) ? [{ agent: option.agent, label: option.label }] : []));
@@ -107,7 +112,7 @@ function resume(session: ResumableSession): void {
 <template>
   <form data-testid="remote-launch" class="flex flex-col items-center gap-3 p-4" @submit.prevent="start">
     <button
-      v-if="cancellable !== false"
+      v-if="cancellable"
       type="button"
       data-testid="cell-launch-cancel"
       class="absolute right-1.5 top-1.5 inline-flex h-[26px] w-7 cursor-pointer items-center justify-center rounded-md border-none bg-transparent text-[16px] leading-none text-secondary hover:bg-[var(--err-hover-bg)] hover:text-err-text"
@@ -117,23 +122,9 @@ function resume(session: ResumableSession): void {
     >
       <span class="material-symbols-outlined" aria-hidden="true">close</span>
     </button>
-    <label :class="LAUNCH_ROW" class="flex flex-col gap-1 text-[12px] text-secondary">
-      {{ t("tips.launch.remote.dirLabel", { label: host.label }) }}
-      <input
-        v-model="dir"
-        data-testid="cell-dir-input"
-        class="box-border w-full rounded-md border border-border bg-input px-2.5 py-[7px] font-mono text-[12px] text-fg focus:border-accent focus:outline-none"
-        :placeholder="t('tips.launch.remote.dirPlaceholder')"
-        spellcheck="false"
-        autocomplete="off"
-      />
-      <span v-if="showDirHint" data-testid="remote-dir-hint" class="font-sans text-[11px] leading-snug text-amber">{{
-        t("tips.launch.remote.dirNeedsAbsolute", { label: host.label })
-      }}</span>
-    </label>
     <!-- Enter is held back: this box sits inside the form, whose submit would start a session in
          whatever the directory field holds. Filtering needs no Enter. -->
-    <div v-if="showChipFilter" data-testid="remote-dir-filter-row" class="flex flex-col items-center gap-1.5" :class="LAUNCH_ROW">
+    <div v-if="showChipFilter" data-testid="remote-dir-filter-row" class="flex flex-col items-center gap-1.5" :class="[LAUNCH_ROW, { 'pr-8': cancellable }]">
       <input
         :value="chipQuery"
         data-testid="remote-dir-filter"
@@ -184,6 +175,21 @@ function resume(session: ResumableSession): void {
         {{ option.label }}
       </button>
     </div>
+    <!-- After the chips and the agents, as the local form orders them: pick, then confirm where. -->
+    <label :class="LAUNCH_ROW" class="flex flex-col gap-1 text-[12px] text-secondary">
+      {{ t("tips.launch.remote.dirLabel", { label: host.label }) }}
+      <input
+        v-model="dir"
+        data-testid="cell-dir-input"
+        class="box-border w-full rounded-md border border-border bg-input px-2.5 py-[7px] font-mono text-[12px] text-fg focus:border-accent focus:outline-none"
+        :placeholder="t('tips.launch.remote.dirPlaceholder')"
+        spellcheck="false"
+        autocomplete="off"
+      />
+      <span v-if="showDirHint" data-testid="remote-dir-hint" class="font-sans text-[11px] leading-snug text-amber">{{
+        t("tips.launch.remote.dirNeedsAbsolute", { label: host.label })
+      }}</span>
+    </label>
     <button
       type="submit"
       data-testid="remote-start"
