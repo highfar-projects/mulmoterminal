@@ -17,6 +17,7 @@ import { isRecord } from "../../../common/isRecord.js";
 import { describeValue, readString } from "../../../common/readString.js";
 import { turnOpeningPrompt, userPromptText } from "./transcript.js";
 import { emptyTurnBoundary, type TurnBoundaryState } from "./turn-boundary.js";
+import { interruptionText } from "./interruption-record.js";
 import type { TranscriptRow, TranscriptRowKind, TranscriptTurn, TranscriptView } from "../../../common/transcriptView.js";
 
 /** How many LOGICAL lines (newline-separated) the view carries before the oldest turns are dropped.
@@ -149,13 +150,15 @@ function renderBlock(part: unknown, speaker: TranscriptRowKind): TranscriptRow[]
     // like prose rather than discarded by name, so the day upstream writes a body it appears.
     case "thinking":
       return proseRows(part.thinking, speaker);
-    case "tool_use": {
+    case "tool_use":
+    case "mcp_tool_use": {
       // The name only — arguments are what make a tool call long, and the result below says what it
       // did. A tool_use with no usable name is a shape change, so it says so.
       const name = readString(part.name).trim();
       return name ? [{ kind: "tool", text: name, call: true }] : [unknownRow(part)];
     }
-    case "tool_result": {
+    case "tool_result":
+    case "mcp_tool_result": {
       const text = resultText(part.content);
       return text === null ? [] : [toolResultRow(text)];
     }
@@ -164,10 +167,30 @@ function renderBlock(part: unknown, speaker: TranscriptRowKind): TranscriptRow[]
   }
 }
 
+// Records that carry a `message` and are not the conversation. `api-request-blob` is Claude Code's
+// copy of what it sent to the API — system prompt, reminders, CLAUDE.md — so rendering it put the
+// system prompt on screen under the unknown speaker. Named, so any OTHER new type still shows.
+const NOT_CONVERSATION_RECORDS: ReadonlySet<string> = new Set(["api-request-blob"]);
+
+// A message the user typed while Claude was working is written as an attachment, not a user record,
+// and its only other copy is inside the api-request-blob skipped above. Task notifications and peer
+// messages arrive under the same attachment type and are not something the user said.
+function queuedHumanPrompt(record: Record<string, unknown>): string | null {
+  if (record.type !== "attachment" || !isRecord(record.attachment)) return null;
+  const queued = record.attachment;
+  if (queued.type !== "queued_command" || queued.commandMode !== "prompt") return null;
+  return isRecord(queued.origin) && queued.origin.kind === "human" ? readString(queued.prompt) : null;
+}
+
 /** One record's rows, in the order its content blocks appear — never merged, never reordered, since
- *  the order is what makes "it said this, then ran that" readable. A record with no message or no
- *  usable content contributes nothing. */
+ *  the order is what makes "it said this, then ran that" readable. A record with no usable content
+ *  contributes nothing; the one without a message that does is a human queued prompt. */
 export function renderRecord(record: Record<string, unknown>): TranscriptRow[] {
+  if (NOT_CONVERSATION_RECORDS.has(readString(record.type))) return [];
+  const queued = queuedHumanPrompt(record);
+  if (queued !== null) return proseRows(queued, "user");
+  const interruption = interruptionText(record);
+  if (interruption !== null) return [{ kind: "user", text: interruption, interruption: true }];
   const message = isRecord(record.message) ? record.message : null;
   const blocks = message ? contentBlocks(message.content) : null;
   if (!blocks) return [];
@@ -198,7 +221,10 @@ export const isTurnBoundary = (record: Record<string, unknown>): boolean => turn
 /** Claude Code's own UI does not show a meta record — and one that opens no turn is a skill's body or
  *  an image note, which shown here reads as something the user said. */
 const isHiddenMeta = (record: Record<string, unknown>, prompt: string | null): boolean =>
-  record.isMeta === true && prompt === null && userPromptText(isRecord(record.message) ? record.message.content : undefined) !== null;
+  record.isMeta === true &&
+  prompt === null &&
+  interruptionText(record) === null &&
+  userPromptText(isRecord(record.message) ? record.message.content : undefined) !== null;
 
 /** How much of `timestamp` is carried as a turn's `at`. An ISO-8601 instant is 24 characters, 29
  *  with an offset; past 64 bytes it is not a timestamp, and this field is read by a machine — so an
@@ -395,21 +421,33 @@ export function clipToEncodedBytes(text: string, maxBytes: number): string {
 // ROWS pay instead: spent from the start, because a turn opens with the prompt that asked for it and
 // nothing after that reads without it. The row the budget runs out inside is cut and marked rather
 // than removed, so the view shows where it stops.
+//
+// A trailing interruption row is kept whole and paid for first: it is the only thing that tells
+// either client the turn stopped, and a turn the user interrupted in the terminal has no other.
 function clipTurn(turn: TranscriptTurn): TranscriptTurn {
-  const rows: TranscriptRow[] = [];
-  let remaining = CONTENT_BYTE_CAP - TURN_OVERHEAD_BYTES - encodedBytes(turn.at ?? "");
-  turn.rows.forEach((row) => {
+  const last = turn.rows.at(-1);
+  const stop = last?.interruption === true ? last : null;
+  const body = stop ? turn.rows.slice(0, -1) : turn.rows;
+  const budget = CONTENT_BYTE_CAP - TURN_OVERHEAD_BYTES - encodedBytes(turn.at ?? "") - (stop ? rowBytes(stop) : 0);
+  const rows = clipRows(body, budget);
+  return { ...turn, rows: stop ? [...rows, stop] : rows };
+}
+
+function clipRows(rows: readonly TranscriptRow[], budget: number): TranscriptRow[] {
+  const kept: TranscriptRow[] = [];
+  let remaining = budget;
+  rows.forEach((row) => {
     if (remaining <= 0) return;
     const size = rowBytes(row);
     if (size <= remaining) {
-      rows.push(row);
+      kept.push(row);
       remaining -= size;
       return;
     }
-    rows.push({ ...row, text: clipToEncodedBytes(row.text, remaining - ROW_OVERHEAD_BYTES), clipped: true });
+    kept.push({ ...row, text: clipToEncodedBytes(row.text, remaining - ROW_OVERHEAD_BYTES), clipped: true });
     remaining = 0;
   });
-  return { ...turn, rows };
+  return kept;
 }
 
 // The newest turns that fit, stopped at the first that does not — the same rule the screen path's
