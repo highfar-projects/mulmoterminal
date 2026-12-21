@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { cellSlotKey } from "../../../src/components/cellSlotKey";
 import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
 import { router } from "../../../src/router";
+import { PANE_COMMAND_CHANNEL } from "../../../common/paneCommand";
 import { gridDeepLinkMissed } from "../../../src/composables/useGridDeepLink";
 import { defineComponent, h, KeepAlive, type Component } from "vue";
 
@@ -1161,6 +1162,46 @@ const SkillSettingsStub = {
 };
 const CellsStub = { name: "TerminalGrid", props: ["cells"], template: '<div class="cells-stub" />' };
 
+// A remote cell and a local one carrying the same session id (#4157).
+const seedRemoteAndLocalPair = (): void =>
+  localStorage.setItem(
+    "grid_v2",
+    JSON.stringify({
+      cells: [
+        { uid: 0, session: IDS.idleA, cwd: "/w", remoteHost: "box" },
+        { uid: 1, session: IDS.idleA, cwd: "/w" },
+      ],
+      expanded: null,
+      page: 0,
+      sortMode: "manual",
+    }),
+  );
+type PairGrid = { props: (name: string) => unknown };
+const pairUid = (grid: PairGrid, remote: boolean): number | undefined =>
+  (grid.props("cells") as Array<{ uid: number; remoteHost?: string }>).find((c) => (c.remoteHost !== undefined) === remote)?.uid;
+const pairSummary = (grid: PairGrid, remote: boolean): string | null | undefined =>
+  (grid.props("listRows") as Array<{ uid: number; summary: string | null }>).find((row) => row.uid === pairUid(grid, remote))?.summary;
+const detailAnswer = (body: Record<string, string> | null): Response => ({ ok: body !== null, json: async () => body ?? {} }) as Response;
+/** Each machine's detail for that session: this one's from `local`, the host's from `remote`, called once per request. */
+const stubSessionDetails = (
+  remote: () => Response | Promise<Response> = () => detailAnswer({ aiTitle: "on box" }),
+  local: Record<string, string> = { aiTitle: "here" },
+): void => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (url: FetchUrl, init?: RequestInit) => {
+    const path = String(url);
+    if (path.startsWith(`/api/remote-hosts/box/session/${IDS.idleA}?`)) return remote();
+    if (path.startsWith(`/api/session/${IDS.idleA}?`)) return detailAnswer(local);
+    return realFetch(url, init);
+  }) as typeof fetch;
+};
+/** An answer that arrives when the test calls the resolver it queued on `pending`. */
+const heldAnswer = (pending: ((body: Record<string, string>) => void)[]): Promise<Response> =>
+  new Promise<Response>((resolve) => pending.push((body) => resolve(detailAnswer(body))));
+/** The roster row's field for the pair's remote (true) or local cell. */
+const pairRowField = (grid: PairGrid, remote: boolean, field: "summary" | "prompt"): string | null | undefined =>
+  (grid.props("listRows") as Array<{ uid: number; summary: string | null; prompt: string | null }>).find((row) => row.uid === pairUid(grid, remote))?.[field];
+
 describe("GridView skill launch (#1111)", () => {
   const SPAWNED = "cccccccc-cccc-cccc-cccc-cccccccccccc";
 
@@ -1298,6 +1339,198 @@ describe("GridView skill launch — capacity and placement (#1111)", () => {
     expect(adopted?.agent).toBe("codex");
     expect(adopted?.cwd).toBe("/proj");
     w.unmount();
+  });
+
+  // The sessions placed here are this machine's (#4157): a remote cell carrying the same id is another
+  // conversation, so it neither counts as the session's cell nor stops the local one being placed.
+  describe("a remote cell with the session's id", () => {
+    const remoteHolding = (session: string) =>
+      JSON.stringify({ cells: [{ uid: 0, session, cwd: "/w", remoteHost: "box" }], expanded: null, page: 0, sortMode: "manual" });
+    const localCellsOf = (w: ReturnType<typeof mount>, session: string) =>
+      (w.findComponent(CellsStub).props("cells") as Array<{ session: string | null; remoteHost?: string }>).filter(
+        (c) => c.session === session && c.remoteHost === undefined,
+      );
+
+    it("does not stop a spawned chat being placed", async () => {
+      const w = await launchFrom(remoteHolding(SPAWNED));
+      expect(localCellsOf(w, SPAWNED)).toHaveLength(1);
+      w.unmount();
+    });
+
+    it("does not stop a session the server spawned being adopted", async () => {
+      const UNPLACED = "44444444-4444-4444-4444-444444444444";
+      localStorage.setItem("grid_v2", remoteHolding(UNPLACED));
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn(async (url: FetchUrl, init?: RequestInit) => {
+        if (String(url).includes("/api/sessions/unplaced"))
+          return { ok: true, json: async () => ({ sessions: [{ id: UNPLACED, agent: "claude", cwd: "/w" }] }) } as Response;
+        return realFetch(url, init);
+      }) as typeof fetch;
+      const w = mountActivated(GridView, {
+        global: { stubs: { TerminalGrid: CellsStub, AppToolbar: ToolbarStub, SettingsModal: SkillSettingsStub } },
+      });
+      await flushPromises();
+      expect(localCellsOf(w, UNPLACED)).toHaveLength(1);
+      w.unmount();
+    });
+
+    // What the grid says it holds is read by the collection chats, which are this machine's.
+    it("is not among the sessions the grid says it holds", async () => {
+      const w = await launchFrom(remoteHolding(SPAWNED));
+      const { gridSessionIds } = await import("../../../src/composables/collectionTerminalClaim");
+      expect(gridSessionIds.value?.filter((id) => id === SPAWNED)).toEqual([SPAWNED]);
+      w.unmount();
+    });
+
+    // Resuming checks THIS machine's session list against what the grid has open, so a remote cell
+    // carrying the id must not make the local conversation look taken. The closed list, which holds
+    // entries from both, matches by host as well.
+    it("does not make the local session look open, and is open under its host", async () => {
+      const w = await launchFrom(remoteHolding(IDS.idleA));
+      const { paletteTerminals } = await import("../../../src/composables/commandPalette");
+      expect(paletteTerminals.value?.openSessionIds()).not.toContain(IDS.idleA);
+      expect(paletteTerminals.value?.openKeys()).toContain(`box/${IDS.idleA}`);
+      expect(paletteTerminals.value?.openKeys()).not.toContain(IDS.idleA);
+      w.unmount();
+    });
+
+    // A launch chip is a directory on THIS machine; a remote cell's cwd is a path on its host, so the
+    // same path there must not tint the chip as running here.
+    it("does not make its directory look in use on this machine", async () => {
+      localStorage.setItem(
+        "grid_v2",
+        JSON.stringify({
+          cells: [
+            { uid: 0, session: IDS.idleA, cwd: "/w", remoteHost: "box" },
+            { uid: 1, session: IDS.idleB, cwd: "/here" },
+            { uid: 2, session: null, cwd: "/not-started" },
+          ],
+        }),
+      );
+      const CwdsStub = { name: "TerminalGrid", props: ["cells", "openCwds"], template: '<div class="cwds-stub" />' };
+      const w = mountActivated(GridView, { global: { stubs: { TerminalGrid: CwdsStub, AppToolbar: ToolbarStub, SettingsModal: SkillSettingsStub } } });
+      await flushPromises();
+      expect(w.findComponent(CwdsStub).props("openCwds")).toEqual(["/here"]);
+      w.unmount();
+    });
+
+    // The roster's per-session details are cached by host and session: each terminal shows what its
+    // own host said about it, not the other one's title.
+    it("keeps its own roster details, apart from the local cell's", async () => {
+      seedRemoteAndLocalPair();
+      stubSessionDetails();
+      const w = mountActivated(GridView, { global: { stubs: { TerminalGrid: OrderStub, AppToolbar: ToolbarStub, SettingsModal: SkillSettingsStub } } });
+      await flushPromises();
+      const grid = w.findComponent(OrderStub);
+      expect(pairSummary(grid, true)).toBe("on box");
+      expect(pairSummary(grid, false)).toBe("here");
+      w.unmount();
+    });
+
+    // Pruning and closing read the same keys: closing the LOCAL cell must not drop the remote cell's
+    // details (they are not fetched again here), and the remote cell closes under its own title.
+    it("keeps its details when the local cell closes, and is recorded closed under its own title", async () => {
+      seedRemoteAndLocalPair();
+      let remoteAnswers = true;
+      stubSessionDetails(() => detailAnswer(remoteAnswers ? { aiTitle: "on box" } : null));
+      const ClosingStub = {
+        name: "TerminalGrid",
+        props: ["cells", "listRows"],
+        emits: ["close"],
+        setup(_props: unknown, { expose }: { expose: (exposed: Record<string, unknown>) => void }) {
+          expose({ requestClose: () => false });
+        },
+        template: '<div class="closing-stub" />',
+      };
+      const w = mountActivated(GridView, { global: { stubs: { TerminalGrid: ClosingStub, AppToolbar: ToolbarStub, SettingsModal: SkillSettingsStub } } });
+      await flushPromises();
+      const grid = () => w.findComponent(ClosingStub);
+      remoteAnswers = false;
+      grid().vm.$emit("close", pairUid(grid(), false));
+      await flushPromises();
+      expect(pairSummary(grid(), true)).toBe("on box");
+      grid().vm.$emit("close", pairUid(grid(), true));
+      await flushPromises();
+      const stored: unknown = JSON.parse(localStorage.getItem("mt-recently-closed") ?? "[]");
+      expect(Array.isArray(stored) ? stored.map((entry: { title?: string }) => entry.title) : null).toEqual(["on box", "here"]);
+      w.unmount();
+    });
+
+    const ClosablePairStub = {
+      name: "TerminalGrid",
+      props: ["cells", "listRows"],
+      emits: ["close"],
+      setup(_props: unknown, { expose }: { expose: (exposed: Record<string, unknown>) => void }) {
+        expose({ requestClose: () => false });
+      },
+      template: '<div class="closable-pair-stub" />',
+    };
+    // Closing the local cell is what makes the grid ask for every remaining cell's details again.
+    const mountPairThenCloseLocal = async (beforeClose: () => void = () => {}) => {
+      const w = mountActivated(GridView, { global: { stubs: { TerminalGrid: ClosablePairStub, AppToolbar: ToolbarStub, SettingsModal: SkillSettingsStub } } });
+      await flushPromises();
+      const grid = () => w.findComponent(ClosablePairStub);
+      beforeClose();
+      grid().vm.$emit("close", pairUid(grid(), false));
+      await flushPromises();
+      return { w, grid };
+    };
+
+    // A later answer that leaves a field out keeps what the SAME cell had: not the local cell's.
+    it("keeps its own earlier prompt when a later answer leaves it out", async () => {
+      seedRemoteAndLocalPair();
+      const remoteAnswers = [{ aiTitle: "on box", lastPrompt: "asked on box" }, { aiTitle: "on box" }];
+      stubSessionDetails(() => detailAnswer(remoteAnswers.shift() ?? null), { aiTitle: "here", lastPrompt: "asked here" });
+      const { w, grid } = await mountPairThenCloseLocal();
+      expect(remoteAnswers).toEqual([]);
+      expect(pairRowField(grid(), true, "prompt")).toBe("asked on box");
+      w.unmount();
+    });
+
+    // Two requests for the remote cell overlap and the newer answers first: the older is dropped.
+    it("drops an older answer that arrives after a newer one", async () => {
+      seedRemoteAndLocalPair();
+      const pending: ((body: Record<string, string>) => void)[] = [];
+      stubSessionDetails(() => heldAnswer(pending));
+      const { w, grid } = await mountPairThenCloseLocal();
+      expect(pending).toHaveLength(2);
+      pending[1]({ aiTitle: "newer" });
+      await flushPromises();
+      pending[0]({ aiTitle: "older" });
+      await flushPromises();
+      expect(pairRowField(grid(), true, "summary")).toBe("newer");
+      w.unmount();
+    });
+
+    it("is not the cell an agent's pane command enlarges", async () => {
+      const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+      localStorage.setItem(
+        "grid_v2",
+        JSON.stringify({
+          cells: [
+            { uid: 0, session: B, cwd: "/w", remoteHost: "box" },
+            { uid: 1, session: B, cwd: "/w" },
+          ],
+          expanded: null,
+          page: 0,
+          sortMode: "manual",
+        }),
+      );
+      const enlarged: number[] = [];
+      const PaneStub = {
+        name: "TerminalGrid",
+        props: ["cells"],
+        methods: { enlargeForPane: (uid: number) => enlarged.push(uid) },
+        template: '<div class="cells-stub" />',
+      };
+      const w = mountActivated(GridView, { global: { stubs: { TerminalGrid: PaneStub, AppToolbar: ToolbarStub, SettingsModal: SkillSettingsStub } } });
+      await flushPromises();
+      const cells = w.findComponent(PaneStub).props("cells") as Array<{ uid: number; remoteHost?: string }>;
+      pubsub.handlers.get(PANE_COMMAND_CHANNEL)?.forEach((cb) => cb({ kind: "show", sessionId: B, cwd: "/w", path: "a.md", view: "preview" }));
+      await flushPromises();
+      expect(enlarged).toEqual([cells.find((c) => c.remoteHost === undefined)?.uid]);
+      w.unmount();
+    });
   });
 
   // #4046: a coordinator's worker spawned with `reveal: false` gets its cell without taking the
@@ -1643,6 +1876,37 @@ describe("GridView skill launch — capacity and placement (#1111)", () => {
     const placedUid = cells.find((c) => c.session === SPAWNED)?.uid;
     expect(placedUid).toBeDefined();
     expect(opened).toEqual([placedUid]);
+    w.unmount();
+  });
+
+  // The placed chat is this machine's (#4157): a remote cell carrying its id is not the one whose
+  // Canvas opens.
+  it("opens the Canvas of the placed cell, not a remote cell with the same session", async () => {
+    localStorage.setItem(
+      "grid_v2",
+      JSON.stringify({ cells: [{ uid: 0, session: SPAWNED, cwd: "/w", remoteHost: "box" }], expanded: null, page: 0, sortMode: "manual" }),
+    );
+    const { placeSpawnedChat } = await import("../../../src/composables/useSpawnedChat");
+    const opened: number[] = [];
+    const CanvasGridStub = {
+      name: "TerminalGrid",
+      props: ["cells", "expandedUid"],
+      template: '<div class="canvas-stub" />',
+      setup: (_: unknown, { expose }: { expose: (api: Record<string, unknown>) => void }) => {
+        expose({ openCanvasFor: (uid: number) => opened.push(uid) });
+        return () => {};
+      },
+    };
+    const w = mountActivated(GridView, {
+      global: { stubs: { TerminalGrid: CanvasGridStub, AppToolbar: ToolbarStub, SettingsModal: SkillSettingsStub } },
+    });
+    await flushPromises();
+    placeSpawnedChat({ id: SPAWNED, agent: "claude", draft: false, canvas: true });
+    await flushPromises();
+    const cells = w.findComponent(CanvasGridStub).props("cells") as Array<{ uid: number; session: string | null; remoteHost?: string }>;
+    const local = cells.find((c) => c.session === SPAWNED && c.remoteHost === undefined)?.uid;
+    expect(local).toBeDefined();
+    expect(opened).toEqual([local]);
     w.unmount();
   });
 
@@ -2122,6 +2386,168 @@ describe("GridView — the server's cell-close push", () => {
     expect(savedSessions()).not.toContain(S);
     expect(terminateCalls()).toBe(0);
     expect(slots.terminated).toEqual([]);
+    w.unmount();
+  });
+});
+
+// Off the chat, the strip is not kept alive: its watchers stop, and coming back starts it again with
+// no rows from before (a document removed meanwhile is not offered).
+describe("GridView and the office's document tabs", () => {
+  it("mounts the strip only on the office's chat", async () => {
+    const TabsStub = { name: "OfficeDocumentTabs", template: '<div class="office-tabs-stub" />' };
+    await router.push("/office");
+    const w = mount(GridView, { global: { stubs: { TerminalGrid: true, AppToolbar: ToolbarStub, OfficeDocumentTabs: TabsStub } } });
+    await flushPromises();
+    expect(w.find(".office-tabs-stub").exists()).toBe(true);
+    await router.push("/office/documents");
+    await flushPromises();
+    expect(w.find(".office-tabs-stub").exists()).toBe(false);
+    await router.push("/terminals");
+    await flushPromises();
+    expect(w.find(".office-tabs-stub").exists()).toBe(false);
+    w.unmount();
+  });
+});
+
+// A detail request outlives the cell that sent it. When the cell leaves the roster and the same
+// session comes back, an answer to a request sent BEFORE it left must not be taken as the newest.
+describe("GridView roster detail requests across a cell leaving and coming back", () => {
+  const OTHER = "dddddddd-dddd-dddd-dddd-dddddddddddd";
+  const RelaunchStub = {
+    name: "TerminalGrid",
+    props: ["cells", "listRows"],
+    emits: ["session", "cwd"],
+    template: '<div class="relaunch-stub" />',
+  };
+  const heldDetails = (): ((body: Record<string, string>) => void)[] => {
+    const pending: ((body: Record<string, string>) => void)[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url: FetchUrl, init?: RequestInit) => {
+      const path = String(url);
+      if (path.startsWith(`/api/session/${IDS.idleA}?`)) return heldAnswer(pending);
+      if (path.startsWith(`/api/session/${OTHER}?`)) return detailAnswer({});
+      return realFetch(url, init);
+    }) as typeof fetch;
+    return pending;
+  };
+  const rowSummary = (grid: PairGrid): string | null | undefined => (grid.props("listRows") as Array<{ summary: string | null }>)[0]?.summary;
+
+  it("drops an answer to a request sent before the cell left", async () => {
+    localStorage.setItem("grid_v2", JSON.stringify({ cells: [{ uid: 0, session: IDS.idleA, cwd: "/w" }] }));
+    const pending = heldDetails();
+    const w = mountActivated(GridView, { global: { stubs: { TerminalGrid: RelaunchStub, AppToolbar: ToolbarStub, SettingsModal: SkillSettingsStub } } });
+    await flushPromises();
+    const grid = () => w.findComponent(RelaunchStub);
+    pending[0]({ aiTitle: "first" });
+    await flushPromises();
+    grid().vm.$emit("cwd", 0, "/w2"); // asks again; this answer is held
+    await flushPromises();
+    grid().vm.$emit("session", 0, OTHER); // the session leaves the roster
+    await flushPromises();
+    grid().vm.$emit("session", 0, IDS.idleA); // and comes back
+    await flushPromises();
+    grid().vm.$emit("cwd", 0, "/w3");
+    await flushPromises();
+    expect(pending).toHaveLength(4);
+    pending[3]({ aiTitle: "fresh" });
+    await flushPromises();
+    pending[1]({ aiTitle: "from before it left" });
+    await flushPromises();
+    expect(rowSummary(grid())).toBe("fresh");
+    w.unmount();
+  });
+
+  // An answer that lands while the session is away must not be kept for when it comes back.
+  it("drops an answer that lands while the session is away", async () => {
+    localStorage.setItem("grid_v2", JSON.stringify({ cells: [{ uid: 0, session: IDS.idleA, cwd: "/w" }] }));
+    const pending = heldDetails();
+    const w = mountActivated(GridView, { global: { stubs: { TerminalGrid: RelaunchStub, AppToolbar: ToolbarStub, SettingsModal: SkillSettingsStub } } });
+    await flushPromises();
+    const grid = () => w.findComponent(RelaunchStub);
+    grid().vm.$emit("session", 0, OTHER);
+    await flushPromises();
+    pending[0]({ aiTitle: "while away" });
+    await flushPromises();
+    grid().vm.$emit("session", 0, IDS.idleA);
+    await flushPromises();
+    expect(pending).toHaveLength(2);
+    pending[1]({});
+    await flushPromises();
+    expect(rowSummary(grid())).toBeNull();
+    w.unmount();
+  });
+
+  // The PR phase is this machine's directory's. A remote cell at the same path neither keeps a
+  // departed local directory's request alive nor shows its answer.
+  it("drops a phase answer that lands while no local cell is in the directory", async () => {
+    localStorage.setItem(
+      "grid_v2",
+      JSON.stringify({
+        cells: [
+          { uid: 0, session: IDS.idleA, cwd: "/w" },
+          { uid: 1, session: IDS.idleB, cwd: "/w", remoteHost: "box" },
+        ],
+        expanded: 0,
+      }),
+    );
+    const phases: ((phase: string) => void)[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url: FetchUrl, init?: RequestInit) => {
+      const path = String(url);
+      if (path.startsWith("/api/pr-phase?cwd=%2Fw"))
+        return new Promise<Response>((resolve) => phases.push((phase) => resolve({ ok: true, json: async () => ({ phase }) } as Response)));
+      if (path.startsWith("/api/pr-phase") || path.startsWith("/api/session/") || path.startsWith("/api/remote-hosts/")) return detailAnswer({});
+      return realFetch(url, init);
+    }) as typeof fetch;
+    const w = mountActivated(GridView, { global: { stubs: { TerminalGrid: RelaunchStub, AppToolbar: ToolbarStub, SettingsModal: SkillSettingsStub } } });
+    await flushPromises();
+    const grid = () => w.findComponent(RelaunchStub);
+    const phaseOf = (uid: number) => (grid().props("listRows") as Array<{ uid: number; phase: string }>).find((row) => row.uid === uid)?.phase;
+    expect(phases).toHaveLength(1);
+    grid().vm.$emit("cwd", 0, "/v");
+    await flushPromises();
+    phases[0]("ready");
+    await flushPromises();
+    expect(phaseOf(1)).toBe("none");
+    grid().vm.$emit("cwd", 0, "/w");
+    await flushPromises();
+    expect(phaseOf(0)).toBe("none");
+    w.unmount();
+  });
+
+  // A settings edit announced for a directory no local cell is in fetches nothing: its colour would
+  // be cached for no cell, with nothing left to retire it.
+  it("fetches the colours of an edited directory only while a local cell is in it", async () => {
+    localStorage.setItem(
+      "grid_v2",
+      JSON.stringify({
+        cells: [
+          { uid: 0, session: IDS.idleA, cwd: "/w" },
+          { uid: 1, session: IDS.idleB, cwd: "/far", remoteHost: "box" },
+        ],
+      }),
+    );
+    const asked: string[] = [];
+    let edited = false;
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url: FetchUrl, init?: RequestInit) => {
+      const path = String(url);
+      if (path.includes("/api/dir-config")) {
+        asked.push(path);
+        return detailAnswer(edited ? { headerColor: "#123456" } : {});
+      }
+      return realFetch(url, init);
+    }) as typeof fetch;
+    const w = mountActivated(GridView, { global: { stubs: { TerminalGrid: RelaunchStub, AppToolbar: ToolbarStub, SettingsModal: SkillSettingsStub } } });
+    await flushPromises();
+    asked.length = 0;
+    edited = true;
+    ["/gone", "/far", "/w"].forEach((cwd) => pubsub.handlers.get("dir-config")?.forEach((cb) => cb({ cwd })));
+    await flushPromises();
+    expect([...new Set(asked.map((path) => new URLSearchParams(path.slice(path.indexOf("?") + 1)).get("cwd")))]).toEqual(["/w"]);
+    const colourOf = (uid: number) =>
+      (w.findComponent(RelaunchStub).props("listRows") as Array<{ uid: number; headerColor: string | null }>).find((row) => row.uid === uid)?.headerColor;
+    expect(colourOf(0)).toBe("#123456");
     w.unmount();
   });
 });

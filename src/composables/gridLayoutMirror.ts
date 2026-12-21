@@ -13,6 +13,7 @@ import { isUnknownArray } from "../../common/isUnknownArray";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { officeMode } from "./officeMode";
 import { adoptOfficeGrid, viewOf, withView, type PlaceView } from "../components/officePlace";
+import { activityKeyOf } from "../components/remoteCell";
 
 // The grid and the office show one set of cells, and each has its own view of them (officePlace.ts).
 // What is stored, here and on the server, is the cells with the GRID's view: the office's enlarged
@@ -28,21 +29,23 @@ let gridView: PlaceView | null = null;
 const stored = (state: GridState): GridState => (officeMode.value && gridView ? { ...state, ...gridView } : state);
 
 // The conversation the office has on screen. By cell number while the page lives, and by session
-// in storage: a grid read back from storage numbers its cells again from their position.
+// in storage: a grid read back from storage numbers its cells again from their position. The
+// session is stored with its host, so a remote terminal carrying the same id is not taken for it.
 let shownUid: number | null = null;
 
 /** The cell holding the conversation the office had on screen when it was last left. */
 export function officeShownLast(state: GridState): number | null {
   if (state.cells.some((cell) => cell.uid === shownUid)) return shownUid;
-  const session = localStorage.getItem(OFFICE_SHOWN_KEY);
-  return state.cells.find((cell) => session !== null && cell.session === session)?.uid ?? null;
+  const key = localStorage.getItem(OFFICE_SHOWN_KEY);
+  return state.cells.find((cell) => key !== null && activityKeyOf(cell) === key)?.uid ?? null;
 }
 
 function keepOfficeShown(state: GridState, uid: number | null): void {
   shownUid = uid;
-  const session = state.cells.find((cell) => cell.uid === uid)?.session ?? null;
-  if (session === null) localStorage.removeItem(OFFICE_SHOWN_KEY);
-  else localStorage.setItem(OFFICE_SHOWN_KEY, session);
+  const shown = state.cells.find((cell) => cell.uid === uid);
+  const key = shown ? activityKeyOf(shown) : null;
+  if (key === null) localStorage.removeItem(OFFICE_SHOWN_KEY);
+  else localStorage.setItem(OFFICE_SHOWN_KEY, key);
 }
 
 /** The office is coming on screen over `state`: the grid's view of it is kept to come back to. */
@@ -171,7 +174,7 @@ function release(): void {
   if (unsent) schedule();
 }
 
-const openSessionIds = (): string[] => [...memory.mineBefore];
+const openKeys = (): string[] => [...memory.mineBefore];
 const stringsIn = (value: unknown): string[] => (isUnknownArray(value) ? value.filter((id): id is string => typeof id === "string") : []);
 
 async function readCopy(): Promise<Record<string, unknown> | null> {
@@ -183,7 +186,7 @@ async function readCopy(): Promise<Record<string, unknown> | null> {
 async function readOffer(): Promise<void> {
   try {
     const answer = await readCopy();
-    const cells = answer ? cellsToOffer(answer.layout, openSessionIds(), stringsIn(answer.attached)) : [];
+    const cells = answer ? cellsToOffer(answer.layout, openKeys(), stringsIn(answer.attached)) : [];
     if (cells.length > 0) offeredCells.value = cells;
     else release();
   } catch (err) {
@@ -243,8 +246,8 @@ async function offeredNow(): Promise<Set<string> | null> {
     const answer = await readCopy();
     // A copy the server could not read comes back as no layout; it is not a copy now empty.
     if (!answer || parseGridState(JSON.stringify(answer.layout ?? null)) === null) return null;
-    const offered = cellsToOffer(answer.layout, openSessionIds(), stringsIn(answer.attached));
-    return new Set(offered.flatMap((cell) => (cell.session === null ? [] : [cell.session])));
+    const offered = cellsToOffer(answer.layout, openKeys(), stringsIn(answer.attached));
+    return new Set(offered.flatMap((cell) => activityKeyOf(cell) ?? []));
   } catch {
     return null;
   }
@@ -260,7 +263,7 @@ export async function restoreOfferedCells(): Promise<void> {
     offeredCells.value = offered;
     return;
   }
-  offered.filter((cell) => cell.session !== null && still.has(cell.session)).forEach((cell) => openCellAt(cell, null));
+  offered.filter((cell) => still.has(activityKeyOf(cell) ?? "")).forEach((cell) => openCellAt(cell, null));
   release();
 }
 
