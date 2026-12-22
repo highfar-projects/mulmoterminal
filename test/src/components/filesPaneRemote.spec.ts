@@ -190,11 +190,17 @@ describe("the Files pane on a remote cell's host (#3506)", () => {
     expect(await rowMenu(w, "README.md")).not.toContain("open-canvas");
   });
 
-  // A one-file grant and a tab of its own are this server's: a remote file gets neither.
-  it("asks this server for no grant and offers no tab of a remote file", async () => {
+  // A one-file grant is this server's: a remote file gets none. Fork: its tab is the Preview's own
+  // document through the byte proxy, without `embed` (remotePreviewTabUrl); upstream offers none.
+  it("asks this server for no grant, and opens a remote file's tab through the byte proxy", async () => {
     const w = await mountPane("lx");
     await openRow(w, "README.md");
-    expect(w.find('[data-testid="files-preview-tab"]').exists()).toBe(false);
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    await w.get('[data-testid="files-preview-tab"]').trigger("click");
+    const opened = String(open.mock.calls[0]?.[0]);
+    expect(opened).toMatch(/^\/remote\/lx\/bytes\/api\/files\/browse\/md\?/);
+    expect([...new URL(opened, "https://x").searchParams.keys()].sort()).toEqual(["cwd", "path"]);
+    open.mockRestore();
     await openRow(w, "linked.png");
     expect(asked.some((request) => request.url.startsWith("/api/files/grant"))).toBe(false);
     expect(w.html()).not.toMatch(/src="\/api\//);
