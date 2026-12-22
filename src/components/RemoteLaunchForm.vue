@@ -21,7 +21,11 @@ const { t } = useI18n();
 
 // `initialDir` (fork-only): the directory of the remote cell the panel was opened from.
 // `cancellable` (fork-only): false in a cell's own form, which has no panel to close.
-const props = defineProps<{ host: RemoteHostSummary; initialDir?: string | null | undefined; cancellable?: boolean | undefined }>();
+// Defaults to true: Vue casts an absent boolean prop to false, which hid the button in the panel.
+const props = withDefaults(defineProps<{ host: RemoteHostSummary; initialDir?: string | null | undefined; cancellable?: boolean }>(), {
+  initialDir: null,
+  cancellable: true,
+});
 const emit = defineEmits<{ (e: "start", value: RemoteStart): void; (e: "resume", value: RemoteResume): void; (e: "close"): void }>();
 
 const AGENTS = AGENT_PICKER_OPTIONS.flatMap((option) => (isLaunchAgent(option.agent) ? [{ agent: option.agent, label: option.label }] : []));
@@ -92,7 +96,7 @@ function resume(session: ResumableSession): void {
 <template>
   <form data-testid="remote-launch" class="flex flex-col items-center gap-3 p-4" @submit.prevent="start">
     <button
-      v-if="cancellable !== false"
+      v-if="cancellable"
       type="button"
       data-testid="cell-launch-cancel"
       class="absolute right-1.5 top-1.5 inline-flex h-[26px] w-7 cursor-pointer items-center justify-center rounded-md border-none bg-transparent text-[16px] leading-none text-secondary hover:bg-[var(--err-hover-bg)] hover:text-err-text"
@@ -104,7 +108,7 @@ function resume(session: ResumableSession): void {
     </button>
     <!-- The panel's close button sits over the form's top-right corner, and this is the first row under
          it: the right padding keeps the box out from under it. -->
-    <div v-if="showPresetFilter" data-testid="remote-chip-filter-row" class="flex flex-col items-center gap-1.5 pr-8" :class="LAUNCH_ROW">
+    <div v-if="showPresetFilter" data-testid="remote-chip-filter-row" class="flex flex-col items-center gap-1.5" :class="[LAUNCH_ROW, { 'pr-8': cancellable }]">
       <input
         :value="presetQuery"
         data-testid="remote-chip-filter"
