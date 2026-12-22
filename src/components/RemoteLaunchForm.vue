@@ -13,16 +13,15 @@ import { useResumableSessions, type ResumableSession } from "../composables/useD
 import { dirKeyOf } from "../composables/dirAddress";
 import { isTerminalAgent, type TerminalAgent } from "../../common/sessionAgent";
 import { LAUNCH_ROW } from "./launchFormClasses";
+import { usePresetChipFilter } from "../composables/usePresetChipFilter";
 import RemoteWorktrees from "./RemoteWorktrees.vue";
-import { filterPresetChips, PRESET_FILTER_MIN_CHIPS } from "./presetFilter";
 import type { RemoteHostSummary } from "../../common/remoteHosts";
 
 const { t } = useI18n();
 
 // `initialDir` (fork-only): the directory of the remote cell the panel was opened from.
-// `cancellable` (fork-only): false in a cell's own form, which has no panel to close. Defaulted to
-// true: Vue reads an absent boolean prop as false, so without the default the launch panel (which
-// passes nothing) lost its close button whenever a remote host was picked.
+// `cancellable` (fork-only): false in a cell's own form, which has no panel to close.
+// Defaults to true: Vue casts an absent boolean prop to false, which hid the button in the panel.
 const props = withDefaults(defineProps<{ host: RemoteHostSummary; initialDir?: string | null | undefined; cancellable?: boolean }>(), {
   initialDir: null,
   cancellable: true,
@@ -44,25 +43,10 @@ const chips = computed(() => {
   const workspace = answer.cwd ? [{ label: t("tips.launch.remote.workspace"), path: answer.cwd }] : [];
   return [...workspace, ...answer.presets.filter((preset) => preset.path !== answer.cwd)];
 });
-// Fork-only: the host's chips narrowed as the local form's are (CellLaunchForm, #4189), with the same
-// minimum and matching. Read on `input`, not v-model, so the chips follow each key during an IME
-// composition too.
-const chipQuery = ref("");
-const showChipFilter = computed(() => chips.value.length >= PRESET_FILTER_MIN_CHIPS);
-// Only while the box is on show: a list that shrank under the minimum has no box to clear a query with.
-const shownChips = computed(() => filterPresetChips(chips.value, showChipFilter.value ? chipQuery.value : ""));
-function onChipFilterInput(event: Event): void {
-  if (event.target instanceof HTMLInputElement) chipQuery.value = event.target.value;
-}
-// A non-empty box is emptied and the key stops here, so the panel's window-level Escape does not
-// close the panel with it; an empty box lets it through.
-function onChipFilterEscape(event: KeyboardEvent): void {
-  if (event.isComposing || chipQuery.value === "") return;
-  event.stopPropagation();
-  chipQuery.value = "";
-}
-// Not while an IME composition is open: that Enter confirms the text, and holding it back would too.
-function holdEnter(event: KeyboardEvent): void {
+const { presetQuery, showPresetFilter, shownChips, onPresetFilterInput, onPresetFilterEscape } = usePresetChipFilter(chips);
+// This form is a <form>, so Enter in the filter would submit it and start a cell in the prefilled
+// directory. An Enter that confirms an IME conversion is left alone.
+function onPresetFilterEnter(event: KeyboardEvent): void {
   if (!event.isComposing) event.preventDefault();
 }
 const agent = ref<LaunchAgent>("claude");
@@ -122,26 +106,26 @@ function resume(session: ResumableSession): void {
     >
       <span class="material-symbols-outlined" aria-hidden="true">close</span>
     </button>
-    <!-- Enter is held back: this box sits inside the form, whose submit would start a session in
-         whatever the directory field holds. Filtering needs no Enter. -->
-    <div v-if="showChipFilter" data-testid="remote-dir-filter-row" class="flex flex-col items-center gap-1.5" :class="[LAUNCH_ROW, { 'pr-8': cancellable }]">
+    <!-- The panel's close button sits over the form's top-right corner, and this is the first row under
+         it: the right padding keeps the box out from under it. -->
+    <div v-if="showPresetFilter" data-testid="remote-chip-filter-row" class="flex flex-col items-center gap-1.5" :class="[LAUNCH_ROW, { 'pr-8': cancellable }]">
       <input
-        :value="chipQuery"
-        data-testid="remote-dir-filter"
-        class="box-border w-full rounded-md border border-border bg-input px-2.5 py-[5px] font-sans text-[12px] text-fg focus:border-accent focus:outline-none"
+        :value="presetQuery"
+        data-testid="remote-chip-filter"
+        class="w-full rounded-md border border-border bg-input px-2.5 py-[5px] font-sans text-[12px] text-fg focus:border-accent focus:outline-none"
         type="text"
         :placeholder="t('launch.presetFilterPlaceholder')"
         :aria-label="t('launch.presetFilterAria')"
         spellcheck="false"
-        autocomplete="off"
-        @input="onChipFilterInput"
-        @keydown.esc="onChipFilterEscape"
-        @keydown.enter="holdEnter"
+        @input="onPresetFilterInput"
+        @keydown.esc="onPresetFilterEscape"
+        @keydown.enter="onPresetFilterEnter"
       />
-      <span v-if="shownChips.length === 0" data-testid="remote-dir-nomatch" class="font-sans text-[12px] text-dim" aria-hidden="true">{{
+      <!-- Hidden from a screen reader, which hears the same words from the status region instead. -->
+      <span v-if="shownChips.length === 0" data-testid="remote-chip-nomatch" class="font-sans text-[12px] text-dim" aria-hidden="true">{{
         t("launch.presetNoMatch")
       }}</span>
-      <span role="status" class="sr-only">{{ shownChips.length === 0 ? t("launch.presetNoMatch") : "" }}</span>
+      <span data-testid="remote-chip-status" role="status" class="sr-only">{{ shownChips.length === 0 ? t("launch.presetNoMatch") : "" }}</span>
     </div>
     <div v-if="shownChips.length" class="flex w-full flex-wrap justify-center gap-1.5">
       <button
@@ -175,7 +159,6 @@ function resume(session: ResumableSession): void {
         {{ option.label }}
       </button>
     </div>
-    <!-- After the chips and the agents, as the local form orders them: pick, then confirm where. -->
     <label :class="LAUNCH_ROW" class="flex flex-col gap-1 text-[12px] text-secondary">
       {{ t("tips.launch.remote.dirLabel", { label: host.label }) }}
       <input

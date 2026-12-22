@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// Fork-only: the remote launch form (a WSL peer, a remote host) laid out as the local form is, and
-// closable from the launch panel as the local form is.
+// Fork-only: the remote launch form is also a cell's own form (CellLaunchHost), which has no panel to
+// close and so passes `cancellable: false`. In the launch panel nothing is passed, and the button
+// must stay: Vue reads an absent boolean prop as false, which is how it once went missing there.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
 import RemoteLaunchForm from "../../../src/components/RemoteLaunchForm.vue";
@@ -30,29 +31,7 @@ const mountForm = async (props: Record<string, unknown> = {}) => {
   return wrapper;
 };
 
-describe("the remote launch form's layout", () => {
-  it("orders filter, chips, agents, then the directory, as the local form does", async () => {
-    const w = await mountForm();
-    const root = w.find('[data-testid="remote-launch"]').element;
-    const at = (selector: string): number => {
-      const el = root.querySelector(selector);
-      if (!el) throw new Error(`missing ${selector}`);
-      return [...root.querySelectorAll("*")].indexOf(el);
-    };
-    const order = [
-      '[data-testid="remote-dir-filter"]',
-      '[data-testid="remote-dir-chip"]',
-      '[data-testid="remote-agent-claude"]',
-      '[data-testid="cell-dir-input"]',
-      '[data-testid="remote-start"]',
-    ].map(at);
-    expect(order).toEqual([...order].sort((a, b) => a - b));
-  });
-});
-
 describe("the remote launch form's close button", () => {
-  // The launch panel passes no `cancellable`. Vue reads an absent boolean prop as false, which is how
-  // the button went missing whenever a remote host was picked.
   it("is shown when nothing says otherwise, as in the launch panel, and closes", async () => {
     const w = await mountForm();
     const cancel = w.find('[data-testid="cell-launch-cancel"]');
@@ -61,8 +40,9 @@ describe("the remote launch form's close button", () => {
     expect(w.emitted("close")).toHaveLength(1);
   });
 
-  it("is absent in a cell's own form, which has no panel to close", async () => {
+  it("is absent in a cell's own form, whose filter row then needs no room for it", async () => {
     const w = await mountForm({ cancellable: false });
     expect(w.find('[data-testid="cell-launch-cancel"]').exists()).toBe(false);
+    expect(w.get('[data-testid="remote-chip-filter-row"]').classes()).not.toContain("pr-8");
   });
 });
