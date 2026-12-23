@@ -5,6 +5,8 @@ import type { WebSocket } from "ws";
 import { CLAUDE_CWD, PORT } from "../../../config/env.js";
 import { hookSocketPath } from "../../../infra/hook-socket.js";
 import { devcontainerAuthEnv } from "../../../infra/claude-credentials.js";
+import { devcontainerAskKit } from "../../../config/external-ask-devcontainer.js";
+import { mulmoterminalHome } from "../../../infra/fs/mulmoterminal-home.js";
 import { SESSION_DEVCONTAINER_ENV, tmuxSessionInDevcontainer } from "../../../infra/process/tmux.js";
 import { isDevcontainerRunning } from "../../../config/devcontainer-flag.js";
 import { resumeOrNewPrefix } from "../../../config/devcontainer-resume.js";
@@ -225,8 +227,11 @@ function sessionAddDirs(sessionId: string, configured: string[] | null | undefin
  *  `devcontainer exec --remote-env` flag, is what gets the host's Claude Code login there. A host
  *  session is untouched: it already has its own `~/.claude` login. The token rotation chose for this
  *  session wins over the server's own, which stands in for a login only where nothing was chosen. */
-function sessionEnv(chosenEnv: Record<string, string>, useDevcontainer: boolean): Record<string, string> {
-  return useDevcontainer ? { ...devcontainerAuthEnv(), ...chosenEnv } : chosenEnv;
+function sessionEnv(chosenEnv: Record<string, string>, useDevcontainer: boolean, ask: { sessionId: string; cwd: string }): Record<string, string> {
+  if (!useDevcontainer) return chosenEnv;
+  // Fork: what lets the agent in the container ask another session (config/external-ask-devcontainer.ts).
+  const askEnv = devcontainerAskKit({ home: mulmoterminalHome(), ...ask, socketPath: hookSocketPath(PORT), dropsDir: ensureDropsDir(ask.sessionId) });
+  return { ...devcontainerAuthEnv(), ...askEnv, ...chosenEnv };
 }
 
 /** The `--settings` payload's `host`/`env`/socket triple, all three driven by the same
@@ -422,7 +427,7 @@ export function createClaudeSpawner(deps: SpawnDeps) {
     const addDirs = sessionAddDirs(sessionId, dir.addDirs);
     const credential = sessionCredentialFor(deps, sessionId, resolved, customAgentId, canResume);
 
-    const settingsEnv = sessionEnv(credential.env, dir.devcontainer === true);
+    const settingsEnv = sessionEnv(credential.env, dir.devcontainer === true, { sessionId, cwd });
     const hookSettings = sessionHookSettings(deps.hookSettingsJson, sessionId, settingsEnv, dir.devcontainer === true);
     const handedJson = handedGroupsJson(sessionId, restrictedTo, directoryMcpGroups, alwaysOnOnly);
     const { mcpConfig, directoryGroupsJson } = sessionMcpConfig(deps.mcpConfigJson(sessionId, "127.0.0.1"), sessionId, fullGuiMcp, handedJson);

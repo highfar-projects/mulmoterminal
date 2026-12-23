@@ -150,3 +150,14 @@ WSL で動くセルは、WSL 内の別のサーバーのセッションなので
 - claude 以外のエージェントで、さかのぼり読みが効くか。最後の回だけの読み取りは、claude 以外でも効く。
 - `POST /api/terminal/:id/reply` が承認待ちを見ていない点は、別の小さな直しとして出す（今回は既存の口に触れていない）。
 - `mulmoterminal-config` スキルからこの設定ファイルを案内するかは未定。fork のみの機能なので、今はこの plan が説明の置き場所。
+
+## devcontainer のセル
+
+devcontainer の中のエージェントからも、ほかのセッションに依頼できるようにした。コンテナの中では `localhost` がコンテナ自身を指し、HOME も別なので、ホストのセルと同じ方法では届かない。
+
+- 届け先: サーバーの Unix ソケット（`infra/hook-socket.ts`）。そのフォルダは、どの devcontainer にも同じパスで bind mount されている。アプリ全体をこのソケットでも提供していて、スクリプトは Host に `localhost` を付けて送る。
+- token: セッションの `--settings` の env（`MULMOTERMINAL_EXTERNAL_ASK_TOKEN`）。devcontainer のセッションの Claude のログイン情報と同じ 0600 のファイルに入る。ソケットのパスは `MULMOTERMINAL_EXTERNAL_ASK_SOCKET`、自分の id は `MULMOTERMINAL_SESSION_ID`。
+- スキル: clone-ask の SKILL.md とスクリプトを、セッションの drops フォルダの `.claude/skills/clone-ask/` に毎回コピーする。drops フォルダは `--add-dir` で渡され、コンテナにも同じパスで見えるので、Claude Code がそのセッションのスキルとして読む。
+- 渡す条件: 機能が on で、セルの作業フォルダが `allowDirs` に入っているときだけ。token があれば許可したセッションに文字を打ち込めるので、ユーザーが「依頼されてよい」とした場所にだけ、依頼する力も渡す。サーバーが Windows のときはソケットが無いので渡さない。
+- コード: `server/config/external-ask-devcontainer.ts`、呼び出しは `spawn-claude.ts` の `sessionEnv`。スクリプトは `--socket` と環境変数に対応した。
+

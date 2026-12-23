@@ -40,6 +40,20 @@ node ~/.claude/skills/clone-ask/external-ask.mjs --list
 Run inside a MulmoTerminal cell, this lists the sessions on that side and marks the one it runs in
 with `[this session]`. Outside a cell, pass `--port` (the server's port).
 
+## Devcontainer cells
+
+A cell that MulmoTerminal runs inside a devcontainer needs no install. When the server that started it
+runs on Linux or WSL, the feature is on, and the cell's folder is in `allowDirs`, each spawn:
+
+- copies this skill and the script into the session's own directory
+  (`<drops>/<session>/.claude/skills/clone-ask/`), which Claude Code loads through `--add-dir`;
+- hands the session `MULMOTERMINAL_EXTERNAL_ASK_SOCKET` (the server's Unix socket, bind-mounted into
+  the container) and `MULMOTERMINAL_EXTERNAL_ASK_TOKEN` in its `--settings` env.
+
+The container needs `node`. A folder outside `allowDirs` gets neither, so its agent can be asked but
+cannot ask. A server on Windows makes no socket, so its devcontainer cells cannot ask. Details are in
+`server/config/external-ask-devcontainer.ts`.
+
 ## Limits
 
 - A Windows session reaches only Windows sessions and a WSL session only WSL sessions. The two servers

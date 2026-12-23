@@ -12,7 +12,8 @@ session ask another.
 
 ## The script
 
-`external-ask.mjs` sits next to this file (installed from `scripts/external-ask.mjs` of the fork):
+`external-ask.mjs` sits next to this file, in this skill's base directory (installed from
+`scripts/external-ask.mjs` of the fork). On a host that is usually:
 
 ```bash
 node ~/.claude/skills/clone-ask/external-ask.mjs
@@ -22,6 +23,13 @@ Run it with the **Bash** tool, also on Windows: the commands below are bash, and
 expand `~` for a program's arguments. Inside a MulmoTerminal cell nothing else is needed: the port
 comes from `MULMOTERMINAL_PORT` and the token from `~/.mulmoterminal/external-ask-token` of the same
 side. Call it `ASK` below.
+
+**Inside a devcontainer cell** this skill is not in `~/.claude/skills`: MulmoTerminal put it in the
+session's own directory (under `/tmp/mulmoterminal-drops…/<session>/.claude/skills/clone-ask/`), so use
+the base directory this skill was loaded from. The server also handed the session
+`MULMOTERMINAL_EXTERNAL_ASK_SOCKET` and `MULMOTERMINAL_EXTERNAL_ASK_TOKEN`, which the script uses on its
+own. It needs `node` in the container. It reaches the sessions of the server that started the
+container, as a host cell of that server does.
 
 A Windows session can only reach Windows sessions and a WSL session only WSL sessions — the two
 servers are separate, with separate tokens. Do not try to cross.
