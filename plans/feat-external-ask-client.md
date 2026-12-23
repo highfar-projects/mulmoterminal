@@ -71,6 +71,9 @@ edgar のセッションに送った依頼に、約 8 秒で返事が返った�
 | `questionOpen` / `permissionPending` | 質問ダイアログが開いている / 承認待ち。送ると断られる |
 | `allowed` | `allowDirs` の中にある。`false` なら送れない |
 | `replyReadable` | 返事を読めるエージェントか。`false`（shell / muse）なら送れない |
+| `host` | 別のホスト（WSL など）のセッションにだけ付く、そのホストの id。`cwd` はそのホストのパス（`/home/…`）。呼び出し方は同じ |
+
+読めなかったホストがあるときは、応答に `remoteProblems`（`host` / `message`）が付き、そのホストの分は一覧に出ない。
 
 **送れる候補** は `allowed && replyReadable && !working && !questionOpen && !permissionPending` を満たすもの。
 宛先を選ぶ手がかりは `peerName` / `cwd` / `branch` / `memo` / `title`。
