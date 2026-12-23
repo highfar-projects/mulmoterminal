@@ -18,6 +18,8 @@ import { claudePeerName } from "../agents/claude/claude-peer-registry.js";
 import { mulmoterminalHome } from "../infra/fs/mulmoterminal-home.js";
 import { appendExternalAskLog, ensureExternalAskToken, readExternalAskSettings } from "../config/external-ask-files.js";
 import { waitingOnPermission } from "./issueSessionWatch.js";
+import { APP_CONFIG_FILE } from "../config/config-routes.js";
+import { loadRemoteHosts } from "../backends/hostGateway/remoteHostsRoutes.js";
 import { mountExternalAskRoutes } from "./external-ask-routes.js";
 
 const ASK_ID_BYTES = 6;
@@ -62,6 +64,7 @@ export function mountExternalAsk(app: Express, openQuestion: (session: string) =
     nonce: () => randomBytes(ASK_ID_BYTES).toString("hex"),
     sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
     now: () => Date.now(),
+    remote: { hosts: () => loadRemoteHosts(APP_CONFIG_FILE).hosts },
   });
   // Made at startup when the feature is on, so the caller has a token to read before its first request.
   void readExternalAskSettings(home())

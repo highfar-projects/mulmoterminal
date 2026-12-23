@@ -27,8 +27,18 @@ import {
   tokenMatches,
   waitMsOf,
   type ErrorCode,
+  type ExternalAskRemote,
   type ExternalAskSettings,
 } from "./externalAsk.js";
+import {
+  describeProblems,
+  listRemoteSessions,
+  sendToRemote,
+  waitOnRemote,
+  type ExternalAskRemoteDeps,
+  type RemoteOutcome,
+  type RemoteProblem,
+} from "./external-ask-remote.js";
 import type { ExternalReadResult } from "../session/transcript/external-ask-read.js";
 
 export interface ExternalAskSession {
@@ -59,6 +69,8 @@ export interface ExternalAskRouteDeps {
   nonce: () => string;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
+  /** How to reach the remote hosts the settings name; absent means this server's sessions only. */
+  remote?: ExternalAskRemoteDeps;
 }
 
 export const EXTERNAL_POLL_MS = 3000;
@@ -113,9 +125,24 @@ function mountList(app: Express, deps: ExternalAskRouteDeps): void {
         };
       }),
     );
-    res.json({ sessions });
+    if (deps.remote === undefined || !settings.remotes) return res.json({ sessions });
+    const remote = await listRemoteSessions(deps.remote, settings.remotes);
+    res.json({ sessions: [...sessions, ...remote.sessions], ...(remote.problems.length > 0 ? { remoteProblems: remote.problems } : {}) });
   });
 }
+
+/** Passes on what a remote said, or refuses with what none of them could. */
+function relay(res: Response, outcome: RemoteOutcome, unheard: ErrorCode, missing: (problems: readonly RemoteProblem[]) => void): void {
+  if (outcome.kind === "reply") {
+    res.status(outcome.reply.status).json(outcome.reply.body);
+    return;
+  }
+  if (outcome.kind === "lost") return fail(res, unheard, describeProblems([outcome.problem]));
+  missing(outcome.problems);
+}
+
+const noneHave = (session: string, problems: readonly RemoteProblem[]): string =>
+  [`Session ${session} has no live terminal in this MulmoTerminal or its remote hosts.`, describeProblems(problems)].filter(Boolean).join(" ");
 
 /** Why the session cannot take a request right now, or null when it can. */
 async function holdOf(deps: ExternalAskRouteDeps, session: string): Promise<ErrorCode | null> {
@@ -129,15 +156,57 @@ const HOLD_MESSAGE: Partial<Record<ErrorCode, string>> = {
   "question-open": "A question dialog is open in the session; nothing was sent.",
 };
 
+async function offerToRemotes(
+  res: Response,
+  remote: ExternalAskRemoteDeps,
+  remotes: readonly ExternalAskRemote[],
+  session: string,
+  body: unknown,
+): Promise<void> {
+  const outcome = await sendToRemote(remote, remotes, session, body);
+  relay(res, outcome, "send-failed", (problems) => fail(res, "no-session", noneHave(session, problems)));
+}
+
+async function askRemotes(
+  res: Response,
+  remote: ExternalAskRemoteDeps,
+  remotes: readonly ExternalAskRemote[],
+  ask: { session: string; askId: string; waitMs: number },
+): Promise<void> {
+  const gone = new AbortController();
+  res.on("close", () => gone.abort());
+  const outcome = await waitOnRemote(remote, remotes, { ...ask, signal: gone.signal });
+  if (gone.signal.aborted) return;
+  // A remote that is restarting still has the session; `read-failed` is what a caller retries.
+  relay(res, outcome, "read-failed", (problems) => fail(res, problems.length > 0 ? "read-failed" : "no-session", noneHave(ask.session, problems)));
+}
+
+/** What to answer when typing did not finish. Text left in the input box is recorded like a send. */
+async function sendRefused(res: Response, deps: ExternalAskRouteDeps, err: unknown, entry: () => Parameters<ExternalAskRouteDeps["record"]>[0]): Promise<void> {
+  if (!(err instanceof InputBlockedError)) return fail(res, "send-failed", `Could not type into session ${entry().session}: ${messageOf(err)}`);
+  if (err.afterPaste) {
+    const { askId } = entry();
+    await deps.record(entry());
+    res
+      .status(STATUS_OF["typed-not-submitted"])
+      .json({ error: "typed-not-submitted", askId, message: "A dialog opened before Enter: the text is in the session's input box, not submitted." });
+    return;
+  }
+  const code = (await holdOf(deps, entry().session)) ?? "question-open";
+  fail(res, code, HOLD_MESSAGE[code] ?? code);
+}
+
 function mountSend(app: Express, deps: ExternalAskRouteDeps): void {
   app.post("/api/external/sessions/:sessionId/asks", async (req, res) => {
     const settings = await admitted(req, res, deps);
     if (settings === null) return;
     const { sessionId } = req.params;
     if (!SESSION_ID_RE.test(sessionId)) return fail(res, "invalid-request", "invalid sessionId");
+    const live = deps.liveSessions().find((s) => s.id === sessionId);
+    // Before the body is read: a remote's paths are its own platform's, and it validates them itself.
+    if (live === undefined && deps.remote !== undefined && settings.remotes) return offerToRemotes(res, deps.remote, settings.remotes, sessionId, req.body);
     const request = parseAskRequest(req.body);
     if (!request.ok) return fail(res, request.code, request.message);
-    const live = deps.liveSessions().find((s) => s.id === sessionId);
     if (live === undefined) return fail(res, "no-session", `Session ${sessionId} has no live terminal in this MulmoTerminal.`);
     if (!sameDir(live.cwd, request.expectCwd))
       return fail(res, "target-changed", `Session ${sessionId} is in ${live.cwd}, not ${request.expectCwd}. Read the list again.`);
@@ -152,24 +221,26 @@ function mountSend(app: Express, deps: ExternalAskRouteDeps): void {
     const sent = `${request.text}${externalAskTag(settings.label, askId)}`;
     // Asked again inside the sender's chain, before the paste and before the Enter.
     const blocked = async (): Promise<boolean> => (await holdOf(deps, sessionId)) !== null;
+    const entry = () => ({ at: new Date(deps.now()).toISOString(), label: settings.label, askId, session: sessionId, cwd: live.cwd, chars: sent.length });
     try {
       await deps.send(sessionId, sent, { blocked });
     } catch (err) {
-      if (err instanceof InputBlockedError) {
-        if (err.afterPaste) {
-          await deps.record({ at: new Date(deps.now()).toISOString(), label: settings.label, askId, session: sessionId, cwd: live.cwd, chars: sent.length });
-          return res
-            .status(STATUS_OF["typed-not-submitted"])
-            .json({ error: "typed-not-submitted", askId, message: "A dialog opened before Enter: the text is in the session's input box, not submitted." });
-        }
-        const code = (await holdOf(deps, sessionId)) ?? "question-open";
-        return fail(res, code, HOLD_MESSAGE[code] ?? code);
-      }
-      return fail(res, "send-failed", `Could not type into session ${sessionId}: ${messageOf(err)}`);
+      return sendRefused(res, deps, err, entry);
     }
-    await deps.record({ at: new Date(deps.now()).toISOString(), label: settings.label, askId, session: sessionId, cwd: live.cwd, chars: sent.length });
+    await deps.record(entry());
     res.status(202).json({ askId, session: sessionId, cwd: live.cwd, sentText: sent });
   });
+}
+
+/** A wait for a session this server does not have: a remote host's, or nobody's. */
+async function waitElsewhere(
+  res: Response,
+  deps: ExternalAskRouteDeps,
+  settings: ExternalAskSettings,
+  ask: { session: string; askId: string; waitMs: number },
+): Promise<void> {
+  if (deps.remote !== undefined && settings.remotes) return askRemotes(res, deps.remote, settings.remotes, ask);
+  fail(res, "no-session", `Session ${ask.session} is not known to this MulmoTerminal.`);
 }
 
 function mountWait(app: Express, deps: ExternalAskRouteDeps): void {
@@ -179,7 +250,8 @@ function mountWait(app: Express, deps: ExternalAskRouteDeps): void {
     const { sessionId, askId } = req.params;
     if (!SESSION_ID_RE.test(sessionId) || !ASK_ID_RE.test(askId)) return fail(res, "invalid-request", "invalid sessionId or askId");
     const agent = deps.agentOf(sessionId);
-    if (agent === null && !(await deps.sessionExists(sessionId))) return fail(res, "no-session", `Session ${sessionId} is not known to this MulmoTerminal.`);
+    if (agent === null && !(await deps.sessionExists(sessionId)))
+      return waitElsewhere(res, deps, settings, { session: sessionId, askId, waitMs: waitMsOf(req.query.waitSeconds) });
     if (!readableAgent(agent)) return fail(res, "unsupported-agent", `Replies from a ${agent ?? "unknown"} session cannot be read.`);
     // Before a response is written, "close" means the caller hung up.
     let hungUp = false;

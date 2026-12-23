@@ -111,7 +111,24 @@
 - 読めない、または壊れているときは off になる（ログに警告を出す）。
 - token は、機能が on の状態で起動したとき、または on になってから最初の要求のときに作られる。
 
+## 別のホストのセッション（Remote hosts）
+
+WSL で動くセルは、WSL 内の別のサーバーのセッションなので、呼び出し側がつなぐ Windows 側の一覧には、そのままでは出ない。
+親の設定に `remotes` を書くと、親がそのホストの同じ 3 本のルートを中継する。呼び出し側の変更は要らない。
+
+```json
+{ "enabled": true, "allowDirs": ["D:/Users/me/"], "label": "edgar", "remotes": [{ "host": "wsl", "token": "<WSL 側の external-ask-token>" }] }
+```
+
+- `host` は `config.json` の `remoteHosts` の id。`token` は、そのホストの `~/.mulmoterminal/external-ask-token` の中身。
+- 名前を挙げたホストだけを読む（remote host は、別の人のマシンのこともある）。
+- 中継先でも、機能を on にする（中継先の `external-ask.json`）。`allowDirs`・`label`・送信の記録は、中継先のものが使われる。`allowDirs` は中継先のパスで書く。
+- 一覧の各件に `host` が付く。読めなかったホストは `remoteProblems` に出て、手元の一覧はそのまま返る。
+- 送信と返事待ちは、手元に無いセッション ID を各ホストに順に尋ねる。中継先に届いたかもしれない送信の失敗は `send-failed`（再送しない）、返事待ちで中継先に届かないときは `read-failed`（待ち直せる）。
+
 ## ファイル
+
+- `server/routes/external-ask-remote.ts` — 別のホストへの中継
 
 - `server/routes/externalAsk.ts` — 判定だけ（設定、許可リスト、token、要求、待ち時間、返事の判定）
 - `server/routes/external-ask-routes.ts` — 3 本のルート

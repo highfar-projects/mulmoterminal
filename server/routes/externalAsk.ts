@@ -8,6 +8,7 @@
 import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import { isRecord } from "../../common/isRecord.js";
+import { isRemoteHostId } from "../../common/remoteHosts.js";
 import { sanitizeTerminalInput } from "../backends/remoteHost/terminalInput.js";
 import { SEND_MAX_CHARS } from "./sessionAsk.js";
 import { completedCount, type RelayTurn } from "../session/transcript/relay-range.js";
@@ -19,6 +20,25 @@ export interface ExternalAskSettings {
   allowDirs: string[];
   /** The word in the tag appended to every send, so the screen and the log say who sent it. */
   label: string;
+  /** Remote hosts whose sessions are offered too (external-ask-remote.ts). Absent for none. */
+  remotes?: ExternalAskRemote[];
+}
+
+export interface ExternalAskRemote {
+  /** An id in remoteHosts of config.json. */
+  host: string;
+  /** That machine's own external-ask-token. */
+  token: string;
+}
+
+/** Named one by one, never "every remote host": a remote may be another person's machine. */
+function parseRemotes(value: unknown): ExternalAskRemote[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    if (!isRecord(entry) || !isRemoteHostId(entry.host)) return [];
+    const token = typeof entry.token === "string" ? entry.token.trim() : "";
+    return /^\S+$/.test(token) ? [{ host: entry.host, token }] : [];
+  });
 }
 
 export const DEFAULT_LABEL = "external";
@@ -31,7 +51,8 @@ export function parseExternalAskSettings(value: unknown): ExternalAskSettings {
     ? value.allowDirs.filter((dir): dir is string => typeof dir === "string" && dir.trim() !== "" && path.isAbsolute(dir.trim())).map((dir) => dir.trim())
     : [];
   const label = typeof value.label === "string" && LABEL_RE.test(value.label) ? value.label : DEFAULT_LABEL;
-  return { enabled: value.enabled === true, allowDirs, label };
+  const remotes = parseRemotes(value.remotes);
+  return { enabled: value.enabled === true, allowDirs, label, ...(remotes.length > 0 ? { remotes } : {}) };
 }
 
 /** A directory spelled the way two spellings of it compare equal. Windows paths ignore case and
