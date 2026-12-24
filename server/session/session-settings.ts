@@ -20,6 +20,9 @@ import { messageOf } from "../errors.js";
 const SETTINGS_DIR = path.join(os.homedir(), ".mulmoterminal", "settings");
 
 const settingsFile = (sessionId: string): string => path.join(SETTINGS_DIR, `${sessionId}.json`);
+/** Where a session's settings go when they are a file — named in its own env for the devcontainer
+ *  session's `claude` (config/devcontainer-claude-shim.ts). */
+export const sessionSettingsFile = settingsFile;
 const mcpConfigFile = (sessionId: string): string => path.join(SETTINGS_DIR, `${sessionId}-mcp.json`);
 const appendedPromptFile = (sessionId: string): string => path.join(SETTINGS_DIR, `${sessionId}-prompt.txt`);
 const seedPromptFile = (sessionId: string): string => path.join(SETTINGS_DIR, `${sessionId}-seed.txt`);

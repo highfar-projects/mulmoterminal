@@ -41,6 +41,12 @@ let devcontainer = false;
 vi.mock("../../../../server/config/devcontainer-flag.js", () => ({ isDevcontainerRunning: () => true }));
 // Fork: what a devcontainer session gets for asking reads the real ~/.mulmoterminal; not this spec's subject.
 vi.mock("../../../../server/config/external-ask-devcontainer.js", () => ({ devcontainerAskKit: () => ({}) }));
+// Fork: the session's own `claude` is written under the real ~/.mulmoterminal; not this spec's subject either.
+vi.mock("../../../../server/config/devcontainer-claude-shim.js", () => ({
+  claudeShimEnv: () => ({}),
+  claudeShimPrefix: () => [],
+  ensureClaudeShim: () => null,
+}));
 vi.mock("../../../../server/config/dir/dir-config.js", async (original) => {
   const actual = await original<typeof import("../../../../server/config/dir/dir-config.js")>();
   return { ...actual, loadDirConfig: (dir: string) => ({ ...actual.loadDirConfig(dir), devcontainer }) };

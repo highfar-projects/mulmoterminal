@@ -54,7 +54,16 @@ import { workdirFooter } from "../../../git/pr-footer.js";
 import { getProviders } from "../../../config/config-routes.js";
 import { claudeRendererEnv } from "./claude-fullscreen-env.js";
 import { requireResolution, resolveProvider, type DirModelChoice } from "../setup/provider-env.js";
-import { settingsArgument, mcpConfigArgument, appendedPromptArgument, withSettingsCleanup, type AppendedPromptArgument } from "../../session-settings.js";
+import {
+  settingsArgument,
+  mcpConfigArgument,
+  appendedPromptArgument,
+  withSettingsCleanup,
+  sessionSettingsFile,
+  usableSettingsDir,
+  type AppendedPromptArgument,
+} from "../../session-settings.js";
+import { claudeShimEnv, claudeShimPrefix, ensureClaudeShim } from "../../../config/devcontainer-claude-shim.js";
 import { ensureDropsDir } from "../../session-drops.js";
 import { markDropsRootTrusted } from "../../drops-trust.js";
 import { effectiveChoice } from "../launch-choice.js";
@@ -231,7 +240,9 @@ function sessionEnv(chosenEnv: Record<string, string>, useDevcontainer: boolean,
   if (!useDevcontainer) return chosenEnv;
   // Fork: what lets the agent in the container ask another session (config/external-ask-devcontainer.ts).
   const askEnv = devcontainerAskKit({ home: mulmoterminalHome(), ...ask, socketPath: hookSocketPath(PORT), dropsDir: ensureDropsDir(ask.sessionId) });
-  return { ...devcontainerAuthEnv(), ...askEnv, ...chosenEnv };
+  // Fork: a claude this session's processes start reads its token through this (config/devcontainer-claude-shim.ts).
+  const shimEnv = claudeShimEnv(sessionSettingsFile(ask.sessionId));
+  return { ...devcontainerAuthEnv(), ...askEnv, ...shimEnv, ...chosenEnv };
 }
 
 /** The `--settings` payload's `host`/`env`/socket triple, all three driven by the same
@@ -331,7 +342,14 @@ function sessionProgram(
     const command = [inner.file, ...inner.prefixArgs];
     return {
       file: "devcontainer",
-      prefixArgs: ["exec", "--workspace-folder", devcontainer.cwd, ...resumeOrNewPrefix(command, resume, sessionId, devcontainer.unset)],
+      prefixArgs: [
+        "exec",
+        "--workspace-folder",
+        devcontainer.cwd,
+        // Fork: the session's own `claude` first on PATH (config/devcontainer-claude-shim.ts).
+        ...claudeShimPrefix(ensureClaudeShim(usableSettingsDir())),
+        ...resumeOrNewPrefix(command, resume, sessionId, devcontainer.unset),
+      ],
       spawnEnv: env,
       note,
     };
