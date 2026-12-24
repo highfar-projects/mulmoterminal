@@ -37,6 +37,7 @@ import { createAntigravityFold } from "./transcript-view-antigravity.js";
 import { antigravityBrainRoot, isAntigravityConversationId } from "../../agents/antigravity/antigravity-session.js";
 import { antigravityTranscriptPath } from "../../agents/antigravity/antigravity-sessions.js";
 import { claudeTranscriptFile, codexSessionRoot } from "../session-home.js";
+import { devcontainerTranscriptFile } from "../devcontainer-transcript-mirror.js";
 import { codexRolloutPath } from "../../agents/codex/codex-sessions.js";
 import { cursorTranscriptPath } from "../../agents/cursor/cursor-sessions.js";
 import { listCopilotTurns } from "../../agents/copilot/copilot-sessions.js";
@@ -261,12 +262,16 @@ export type TranscriptSource = FileTranscriptSource | QueryTranscriptSource;
 const claudeSource: FileTranscriptSource = {
   kind: "file",
   agent: "claude",
-  locate: (cwd, id) => {
+  locate: async (cwd, id) => {
+    // A devcontainer cell writes its conversation inside the container (fork-only): read the copy
+    // taken out of it, ahead of a host file that stopped when the directory moved into one.
+    const mirrored = await devcontainerTranscriptFile(cwd, id);
+    if (mirrored !== null) return mirrored;
     const file = claudeTranscriptFile(cwd, id);
     const dir = path.dirname(file);
     // Not merely a nicety on top of SESSION_ID_RE: the regexp is what makes the id safe, and this is
     // what still holds if someone later loosens it.
-    return Promise.resolve(isInside(dir, file) ? file : null);
+    return isInside(dir, file) ? file : null;
   },
   createFold: (scan, window) => {
     const boundary = window.fromFileStart ? emptyTurnBoundary() : windowTurnBoundary();
