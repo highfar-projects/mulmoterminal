@@ -39,6 +39,8 @@ vi.mock("../../../../server/session/session-reads.js", () => ({ sessionExistsOnD
 
 let devcontainer = false;
 vi.mock("../../../../server/config/devcontainer-flag.js", () => ({ isDevcontainerRunning: () => true }));
+// Fork: what a devcontainer session gets for asking reads the real ~/.mulmoterminal; not this spec's subject.
+vi.mock("../../../../server/config/external-ask-devcontainer.js", () => ({ devcontainerAskKit: () => ({}) }));
 vi.mock("../../../../server/config/dir/dir-config.js", async (original) => {
   const actual = await original<typeof import("../../../../server/config/dir/dir-config.js")>();
   return { ...actual, loadDirConfig: (dir: string) => ({ ...actual.loadDirConfig(dir), devcontainer }) };

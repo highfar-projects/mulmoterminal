@@ -20,6 +20,7 @@ test/server/blueprint/packs.spec.ts
 test/server/blueprint/sampleRegistry.spec.ts
 test/server/blueprint/summarizeChecks.spec.ts
 test/server/config/doc-button-samples.spec.ts
+test/server/config/external-ask-devcontainer.spec.ts
 test/server/config/settings-coverage.spec.ts
 test/server/docs/agentSetClaims.spec.ts
 test/server/files/pathContainment.spec.ts

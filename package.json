@@ -33,6 +33,8 @@
     "server/skills/",
     "server/mcp/bridge.mjs",
     "server/fix-pty-perms.js",
+    "tools/clone-ask/SKILL.md",
+    "scripts/external-ask.mjs",
     "blueprints/",
     "docs/guide/en/*.md",
     "docs/guide/ja/*.md",
