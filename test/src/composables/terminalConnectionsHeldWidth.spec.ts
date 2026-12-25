@@ -63,4 +63,14 @@ describe("a width the server holds", () => {
     ws.onmessage?.(widthFrame(null));
     expect(mockTermState.resizes).toEqual([]);
   });
+
+  // The server answers every resize with this frame. Answering a null with another resize made the
+  // two sides send each other frames without end.
+  it("sends no resize for a frame that holds nothing, when nothing was held", () => {
+    const ws = openCell();
+    const before = resizeFrames(ws).length;
+    ws.onmessage?.(widthFrame(null));
+    ws.onmessage?.(widthFrame(null));
+    expect(resizeFrames(ws)).toHaveLength(before);
+  });
 });

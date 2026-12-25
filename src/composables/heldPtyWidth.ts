@@ -28,16 +28,21 @@ function showFittedWidth(slot: HeldWidthSlot): void {
   if (slot.fitted && slot.term.cols !== slot.fitted.cols) slot.term.resize(slot.fitted.cols, slot.fitted.rows);
 }
 
-/** A `ptyWidth` frame: returns whether a fit is owed (the hold ended). */
+/** A `ptyWidth` frame: returns whether a fit is owed (a hold ended).
+ *
+ *  Only a hold that was there ends. The server answers EVERY resize with this frame, null when it
+ *  holds nothing, and a fit sends a resize — so owing a fit for a null after a null made the two
+ *  sides answer each other without end, thousands of frames a second for every cell. */
 export function applyHeldWidth(slot: HeldWidthSlot, msg: Record<string, unknown>): boolean {
   const cols = heldColsOf(msg) ?? null;
+  const wasHeld = slot.heldCols !== null;
   slot.heldCols = cols;
   if (cols !== null) {
     showHeldWidth(slot);
     return false;
   }
   showFittedWidth(slot);
-  return true;
+  return wasHeld;
 }
 
 /** A new socket: the hold belonged to the old one, and the server says so again to the new one. */
