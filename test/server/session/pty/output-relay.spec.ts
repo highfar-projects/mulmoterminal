@@ -1,11 +1,10 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { createOutputRelay, wireBufferedOutput } from "../../../../server/session/pty/output-relay.js";
+import { FLUSH_INTERVAL_MS, createOutputRelay, wireBufferedOutput } from "../../../../server/session/pty/output-relay.js";
 import type { PtyEntry } from "../../../../server/session/types.js";
 
 const OPEN = 1;
 const LIMIT = 1000;
-const FLUSH_INTERVAL_MS = 8;
 
 function fakeSocket() {
   const sent: string[] = [];
@@ -43,6 +42,34 @@ describe("createOutputRelay", () => {
     expect(outputs(s.sent)).toEqual(["a"]); // b and c are still queued
     vi.advanceTimersByTime(FLUSH_INTERVAL_MS);
     expect(outputs(s.sent)).toEqual(["a", "bc"]);
+  });
+
+  // The interval is what a flood saves frames with: a batch sent before it is up would only split one
+  // frame into two.
+  it("holds a flood's batch for the whole interval, and not longer", () => {
+    const s = fakeSocket();
+    const relay = createOutputRelay(fakeEntry(s.socket), LIMIT);
+    relay.push("a");
+    relay.push("b");
+    vi.advanceTimersByTime(FLUSH_INTERVAL_MS - 1);
+    expect(outputs(s.sent)).toEqual(["a"]);
+    vi.advanceTimersByTime(1);
+    expect(outputs(s.sent)).toEqual(["a", "b"]);
+  });
+
+  // Counted from the last frame sent, not from the push: output that arrives late in the window must
+  // not wait a whole interval more.
+  it("waits only for what is left of the interval since the last frame", () => {
+    const s = fakeSocket();
+    const relay = createOutputRelay(fakeEntry(s.socket), LIMIT);
+    const lateMs = FLUSH_INTERVAL_MS - 5;
+    relay.push("a");
+    vi.advanceTimersByTime(lateMs);
+    relay.push("late");
+    vi.advanceTimersByTime(FLUSH_INTERVAL_MS - lateMs - 1);
+    expect(outputs(s.sent)).toEqual(["a"]);
+    vi.advanceTimersByTime(1);
+    expect(outputs(s.sent)).toEqual(["a", "late"]);
   });
 
   it("goes back to sending at once once the flood stops", () => {

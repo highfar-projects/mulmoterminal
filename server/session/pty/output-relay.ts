@@ -12,9 +12,12 @@ import { createHeadlessMirror } from "../headlessMirror.js";
 import type { PtyEntry } from "../types.js";
 import { tmuxIsPsmux } from "../../infra/process/tmux.js";
 
-// Below one 60fps frame, so a batch can never be seen as lag; large enough that a flood
-// collapses into a handful of frames a second instead of thousands.
-const FLUSH_INTERVAL_MS = 8;
+// About two 60fps frames, so a flood reaches the browser as at most ~30 frames a second per cell
+// rather than ~120:
+// each frame costs a stringify and a send here, a WebSocket message in the browser's network
+// process, and a parse and a write in the tab, whatever its size. Only a flood waits for it — output
+// after a quiet spell (a keystroke echo, a fresh prompt) still goes at once, below.
+export const FLUSH_INTERVAL_MS = 33;
 
 // A batch this big has already amortised the per-frame cost, and the queue only grows while the
 // loop is busy enough that the timer cannot fire — so without a ceiling one burst decides how long
