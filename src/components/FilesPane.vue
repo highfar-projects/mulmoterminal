@@ -61,7 +61,7 @@ import { useI18n } from "vue-i18n";
 import { useFileOutline } from "../composables/useFileOutline";
 import FilesOutlineMenu from "./FilesOutlineMenu.vue";
 import FilesViewModeButtons from "./FilesViewModeButtons.vue";
-import { previewTabUrl, remotePreviewTabUrl } from "./filesPreviewSrc";
+import { previewTabUrl } from "./filesPreviewSrc";
 import { isOutsidePath } from "./filesOutsidePath";
 import { outsideGrantPath } from "../composables/outsideGrant";
 import { underRootAsWritten } from "../composables/pathWithinCwd";
@@ -163,16 +163,9 @@ const tabFor = (kind: FilePreviewKind, path: string): string | null => {
   const grantOnly = kind === "html" || props.canvasTarget === true;
   return grantOnly && outsideGrantPath(true, host(), path) !== null ? grantedSrc.value : previewTabUrl(kind, props.cwd, path);
 };
-// Fork-only: a remote cell's tab goes through the byte proxy (remotePreviewTabUrl).
-const remoteTab = (kind: FilePreviewKind, path: string): string | null => {
-  const remote = host();
-  return remote === null ? null : remotePreviewTabUrl(remote, kind, props.cwd, path);
-};
-const previewTab = computed(() => {
-  if (!openPath.value || !previewKind.value) return null;
-  if (onRemote.value) return remoteTab(previewKind.value, openPath.value);
-  return previewOnlySrc.value ?? tabFor(previewKind.value, openPath.value);
-});
+const previewTab = computed(() =>
+  openPath.value && previewKind.value && !onRemote.value ? (previewOnlySrc.value ?? tabFor(previewKind.value, openPath.value)) : null,
+);
 const openPreviewTab = (): void => {
   if (previewTab.value) window.open(previewTab.value, "_blank", "noopener,noreferrer");
 };
