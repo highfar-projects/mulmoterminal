@@ -1,6 +1,7 @@
 import { isRemoteHostId } from "../../common/remoteHosts";
 import { unplacedRowHost } from "../../common/remoteUnplaced";
 import { isUuid, newCellId, storedCellIds } from "./cellIds";
+import { isOpenedAt, openedNow } from "./cellOpening";
 import type { RunCommand } from "./runCommand";
 import type { Translate } from "../i18n/translate";
 import type { LaunchChoice } from "./wsUrl";
@@ -67,6 +68,14 @@ export interface Cell {
   // Made once with the cell and stored with the grid, unlike `uid` (see cellIds.ts).
   id: string;
   session: string | null;
+  // The user opened `session` in this cell, and it has no terminal yet: from then on the terminal's slot knows. Every
+  // other cell goes on with a session it had, which is not started again once the server has closed it (#4216). Not read
+  // back after a reload.
+  opened?: boolean;
+  // When this cell was given its session by something done in a tab: the user opened it here, or the cell's terminal
+  // started it. Of two tabs' cells for one session, the later is the one a save keeps (cellOpening.ts). Absent for a cell
+  // the app placed by itself.
+  openedAt?: number;
   cwd: string | null;
   // A running command cell (a script.json entry or a header shell button), with the
   // directory it runs in. Ephemeral — command cells are never persisted.
@@ -145,6 +154,8 @@ export const pageSlice = <T>(cells: T[], page: number) => cells.slice(page * PAG
 // session id arrives: it is about to run, and `switchPage` discards a trailing LAUNCH cell.
 // A launch cell is the other side of that — the empty launcher, waiting to be told what to run.
 export const isOccupied = (c: Cell) => c.session !== null || c.command != null || c.launcher != null || c.autoStart === true;
+/** Its cell counts as working from the start, whatever the terminal does: LauncherCell and CommandCell. */
+export const runsAtOnce = (c: NewCell): boolean => c.launcher != null || c.command != null;
 const isLaunchCell = (c: Cell | undefined) => !!c && !isOccupied(c);
 export const runningCount = (cells: Cell[]) => cells.filter(isOccupied).length;
 
@@ -154,16 +165,40 @@ const clampPage = (s: GridState): GridState => ({ ...s, page: Math.min(Math.max(
 const ensureEntry = (s: GridState): GridState =>
   s.cells.length > 0 ? s : { ...s, cells: [{ uid: s.nextUid, id: newCellId(), session: null, cwd: null }], nextUid: s.nextUid + 1 };
 
-export function setSession(state: GridState, uid: number, id: string | null): GridState {
+/** The cell for something the user asked for, as against one the app places by itself. */
+export const openedByUser = (cell: NewCell): NewCell => (cell.session === null ? cell : { ...openedNow(cell), opened: true });
+
+/** The cell `uid` opened again by the user, for its session as found in `cwd`. A new uid and id, so that it starts over
+ *  with a terminal of its own; its place and its other settings stay. It is enlarged when a cell is, as a new one is. */
+export function reopenCell(state: GridState, uid: number, cwd: string | null, open: (cell: NewCell) => NewCell = openedByUser): GridState {
+  const reopened = state.nextUid;
+  return {
+    ...state,
+    cells: state.cells.map((cell) => (cell.uid === uid ? { ...cell, ...open({ ...cell, cwd }), uid: reopened, id: newCellId() } : cell)),
+    nextUid: reopened + 1,
+    expanded: zoomedUid(state) !== null ? reopened : state.expanded,
+  };
+}
+
+/** `cell` holding the session `id`: opened now unless it held that one already. */
+function holding({ openedAt, ...cell }: Cell, id: string | null, now: number): Cell {
+  const at = id === cell.session ? openedAt : now;
+  return { ...cell, session: id, ...(id === null || at === undefined ? {} : { openedAt: at }) };
+}
+
+export function setSession(state: GridState, uid: number, id: string | null, now = Date.now()): GridState {
+  // A terminal says its session again whenever it is shown. That is no change, and must not save the grid.
+  if (id !== null && state.cells.some((c) => c.uid === uid && c.session === id && !c.autoStart && !c.opened)) return state;
   // Drop the one-shot auto-start flag: the cell has answered. Left set, a cell whose session is
   // later closed would keep counting as occupied while sitting on the launcher form.
-  const started = ({ autoStart: _consumed, ...rest }: Cell): Cell => ({ ...rest, session: id });
+  const started = ({ autoStart: _consumed, opened: _answered, ...rest }: Cell): Cell => holding(rest, id, now);
   const cells = state.cells.map((c) => (c.uid === uid ? started(c) : c));
   const expanded = id === null && state.expanded === uid ? null : state.expanded;
   return { ...state, cells, expanded };
 }
 
 export function setCwd(state: GridState, uid: number, cwd: string): GridState {
+  if (state.cells.some((c) => c.uid === uid && c.cwd === cwd)) return state;
   return { ...state, cells: state.cells.map((c) => (c.uid === uid ? { ...c, cwd } : c)) };
 }
 
@@ -174,6 +209,9 @@ export const storedCellAgent = (agent: TerminalAgent): Cell["agent"] => (agent =
 
 // Record which agent a cell launched, so a reloaded cell reconnects to the right endpoint.
 export function setCellAgent(state: GridState, uid: number, agent: TerminalAgent, customAgent: string | null = null, account: string | null = null): GridState {
+  // A launch reports its agent even when the cell was made for it. That is no change, and must not save the grid.
+  const isSame = (c: Cell): boolean => c.agent === storedCellAgent(agent) && (c.customAgent ?? null) === customAgent && (c.account ?? null) === account;
+  if (state.cells.some((c) => c.uid === uid && isSame(c))) return state;
   // Claude is the ABSENT case, so switching back to it removes the key rather than setting it
   // to undefined — a persisted cell round-trips through JSON, where only the former survives.
   //
@@ -264,11 +302,11 @@ export function jumpTo(state: GridState, uid: number, order: readonly number[]):
   return zoomedUid(state) !== null ? { ...state, expanded: uid } : revealCell(state, uid, order);
 }
 
-// The Run button opened a script in a spare cell next to the cell that triggered it.
-// On the host of the cell it was run from: a remote cell's Run menu and header buttons are the remote's.
-export function runScriptInNewCell(state: GridState, afterUid: number, command: NonNullable<Cell["command"]>): GridState {
-  const remoteHost = state.cells.find((c) => c.uid === afterUid)?.remoteHost;
-  return insertCellAfter(state, afterUid, { session: null, cwd: null, command, ...(remoteHost ? { remoteHost } : {}) });
+/** The spare cell for a script run from the cell `fromUid`, on the host of that one: a remote cell's Run menu and header
+ *  buttons are the remote's. */
+export function spareScriptCell(cells: readonly Cell[], fromUid: number, command: NonNullable<Cell["command"]>): NewCell {
+  const remoteHost = cells.find((c) => c.uid === fromUid)?.remoteHost;
+  return { session: null, cwd: null, command, ...(remoteHost ? { remoteHost } : {}) };
 }
 
 // Close a cell: drop it and reflow the list (later cells pack forward across
@@ -735,6 +773,7 @@ export function parseGridState(raw: string | null): GridState | null {
         ...(isAccountId(c.account) ? { account: c.account } : {}),
         ...remoteHostOf(c),
         ...(c.parked === true ? { parked: true as const } : {}),
+        ...(isOpenedAt(c.openedAt) ? { openedAt: c.openedAt } : {}),
       };
     });
     const expandedIdx = running.findIndex((c) => c.uid === storedExpanded);

@@ -51,17 +51,16 @@ function targetOf(req: Request, deps: RemoteBytesDeps): Target {
   return decision.kind === "refuse" ? { status: decision.status, error: decision.reason } : { host, path: decision.path };
 }
 
-// The request headers carried to the remote: its own origin, a range for a media seek, and its token.
-// Fork-only: also the browser's languages, which a rendered document's tab toolbar is labelled in
-// (renderedTabTools.ts); without them a remote file's tab came up in English whatever the UI said.
+// The request headers carried to the remote: its own origin, a range for a media seek, the language a rendered document
+// labels its toolbar in, and its token.
 function remoteHeaders(req: Request, host: RemoteHost): Record<string, string> {
   const range = req.get("range");
-  const languages = req.get("accept-language");
+  const language = req.get("accept-language");
   return {
     origin: host.origin,
     accept: "*/*",
     ...(range ? { range } : {}),
-    ...(languages ? { "accept-language": languages } : {}),
+    ...(language ? { "accept-language": language } : {}),
     ...remoteTokenHeaders(host),
   };
 }

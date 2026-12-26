@@ -54,8 +54,9 @@ import { groupsForDirectoryConfig, registeredGuiMcpGroups } from "../infra/proce
 import { TOOL_GROUPS } from "../../common/toolGroups.js";
 import type { TerminalSize } from "../../common/terminalSize.js";
 import { handleCommandFrame } from "../session/pty/pty-connection.js";
-import { closeWithError, sendFrame } from "../session/ws-frames.js";
+import { closeWithError, refuseFor, sendFrame } from "../session/ws-frames.js";
 import { settleCredential } from "../session/credentials/credential-announce.js";
+import { claudeDirs } from "../session/session-cwd.js";
 import { canStartLauncher, isContinuingSession, resolveReattachableId } from "../session/list/session-resolve.js";
 import { resolveClaudeSession } from "../session/resolve-claude-session.js";
 import { devcontainerTranscripts } from "../session/devcontainer-transcripts.js";
@@ -75,7 +76,7 @@ import type {
 import { syncDirectoryMcpForSpawnAsync, type SpawnDirectoryMcpPty } from "../session/spawn/setup/spawn-directory-mcp.js";
 import { syncCursorDirectoryMcp } from "../agents/cursor/cursor-mcp.js";
 import { terminalWsKind, type TerminalWsKind } from "./terminal-ws-path.js";
-import { normalizeAgent, parseIndexParam } from "./routeParams.js";
+import { normalizeAgent, parseIndexParam, parseLaunchRequest, type LaunchRequest } from "./routeParams.js";
 import { agentResumeId } from "../agents/agent-resume.js";
 import { claimLaunch, worktreeOccupancy } from "../session/credentials/worktree-session-limit.js";
 import { foreignTmuxSurvivorReason } from "../session/reaping/survivor-agent-guard.js";
@@ -85,10 +86,13 @@ import { isCustomAgentId } from "../../common/customAgents.js";
 import { codexSessionRoot, resolveClaudeWithAccount, resolveCodexWithAccount } from "../session/session-home.js";
 import { claudeCellMcpGroups, codexCellMcpGroups, type HandedGroups } from "../session/spawn/setup/cell-mcp-groups.js";
 import { createKeySerializer } from "../infra/async/serialize-per-key.js";
-import { onePerPsmuxSession, reclaimBeforeResolving } from "./ws-psmux-reclaim.js";
+import { closedBeforeTold, connectSession } from "./ws-closed-session.js";
+import { reclaimBeforeResolving } from "./ws-psmux-reclaim.js";
 import { killPty } from "../session/pty/pty-kill.js";
 import { sessionPermissionModesHydrated } from "../session/spawn/agents/session-permission-mode.js";
 import { codexSessionGrantsHydrated } from "../session/spawn/agents/codex-session-grants.js";
+import { noteUserSession } from "../session/user-sessions.js";
+import { replacedReason } from "../session/replaced-in-dir.js";
 
 const sessionConnects = createKeySerializer();
 
@@ -167,7 +171,7 @@ function applyClientSize(term: IPty, size: TerminalSize | null, tag: string, ses
  * Refuse a FRESH agent session in a worktree that already has one (#1207).
  *
  * Only a fresh one: reattaching or resuming a session that already exists is the whole point of
- * the rule, not a violation of it. The refusal has to happen before the browser is told a session
+ * the rule, not a violation of it. Unless the server has put another agent in its place (replacedReason). The refusal has to happen before the browser is told a session
  * id, or a cell adopts an id for a terminal that is about to be closed under it.
  *
  * "Fresh" is read off the id the resolver settled on rather than re-listing the ways a session can
@@ -182,7 +186,8 @@ async function refuseSecondWorktreeSession(
   cwd: string,
   session: { requested: string | null; sessionId: string },
 ): Promise<boolean> {
-  if (isContinuingSession(session.requested, session.sessionId)) return false;
+  const replaced = await replacedReason(session.sessionId, cwd);
+  if (replaced !== null || isContinuingSession(session.requested, session.sessionId)) return refuseFor(ws, kind, cwd, replaced);
   // Claimed BEFORE the occupancy read, which is asynchronous: two launches aimed at one worktree
   // would otherwise both read it as free and both spawn (#1208, found by Codex). The claim is
   // dropped with the socket, which covers every early return below as well as a client that leaves
@@ -194,11 +199,7 @@ async function refuseSecondWorktreeSession(
   releaseOnClose(ws, claim.release);
   const { isWorktree, session: occupied } = await worktreeOccupancy(cwd);
   if (!isWorktree) return false;
-  const reason = worktreeRefusal(occupied, claim.contended);
-  if (!reason) return false;
-  console.warn(`[ws/${kind}] refusing a second session in ${cwd} — ${reason}`);
-  closeWithError(ws, reason);
-  return true;
+  return refuseFor(ws, kind, cwd, worktreeRefusal(occupied, claim.contended));
 }
 
 /**
@@ -249,8 +250,11 @@ export async function admitAgentSession(
     early.discard();
     return false;
   }
+  if (closedBeforeTold(ws, sessionId, early)) return false;
   if (devTerminal) markDevTerminalSession(sessionId, effectiveSessionCwd(live?.cwd, cwd));
   markAttachedSessionPlaced(sessionId, requested);
+  // Not one that takes the place of a session that is gone: the browser asks for that by itself, whoever opened the first.
+  if (requested === null) noteUserSession(sessionId);
   // The EFFECTIVE cwd, not this request's: on a reattach the live PTY's own directory is where the
   // agent really runs, and the request's `?cwd=` is ignored by everything downstream.
   announceSession(ws, sessionId, live?.cwd ?? cwd);
@@ -409,19 +413,18 @@ function startLaunchEntry(deps: WsRouteDeps, sessionId: string, ws: WebSocket, l
 
 // Resolve a launcher ws request to a session: reattach a live pty / surviving tmux
 // session (id kept, running program picked up via `tmux new-session -A`, command ignored),
-// or a fresh spawn of the indexed launcher command. Returns null when there's nothing to
-// reattach AND the index isn't a configured launcher.
+// or a fresh spawn of the launcher asked for. Returns null when there's nothing to
+// reattach AND it isn't a configured launcher.
 function resolveLaunchSession(
   deps: WsRouteDeps,
   requested: string | null,
-  index: number,
-  shell: boolean,
+  asked: LaunchRequest,
 ): { sessionId: string; live: PtyEntry | undefined; target: LaunchTarget } | null {
   const { hasLivePty, live, tmuxAlive } = liveSessionFacts(requested);
-  // A live PTY / surviving tmux session reattaches regardless of the index; only a fresh
+  // A live PTY / surviving tmux session reattaches regardless of the launcher; only a fresh
   // spawn needs the launcher resolved (the pty already IS the chosen program on reattach).
-  const launcher = live || tmuxAlive ? null : deps.resolveLauncher(index);
-  if (!canStartLauncher({ hasLivePty, tmuxAlive, hasLauncher: !!launcher, isShell: shell })) return null;
+  const launcher = live || tmuxAlive ? null : deps.resolveLauncher(asked.index, asked.label);
+  if (!canStartLauncher({ hasLivePty, tmuxAlive, hasLauncher: !!launcher, isShell: asked.shell })) return null;
   const { sessionId } = resolveReattachableId(requested, { hasLivePty, tmuxAlive, canResume: false }, randomUUID);
   return { sessionId, live, target: launcher ? { kind: "command", command: launcher.command } : DEFAULT_LAUNCH_TARGET };
 }
@@ -506,16 +509,18 @@ export async function handleClaudeConnection(deps: WsRouteDeps, ws: WebSocket, r
   // resume that arrives while the log is still being read would see an empty map and continue the
   // conversation on plain claude — a different model, mid-thread. Same guard the antigravity
   // conversation map takes, for the same restart case.
-  await customAgentSessionsHydrated;
   // And which GUI tool groups it was limited to (#3033) and the permission mode it was started in
   // (#3334), read by the spawn: a resume that ran ahead of either log would hand a restricted session
   // its directory's whole registration, or bring a Library promotion back out of plan mode.
-  await Promise.all([guiGroupRestrictionsHydrated, sessionPermissionModesHydrated]);
+  await Promise.all([customAgentSessionsHydrated, guiGroupRestrictionsHydrated, sessionPermissionModesHydrated]);
+  // Before all that asks for a transcript, and before the admission records it: a reconnect that names no directory keeps
+  // the one a session in tmux has.
+  const { startedIn, dir } = await claudeDirs(requested, cwd, (id) => !url.searchParams.get("cwd") && ptyWouldReattach(id, true));
   // The account, before resolving too: resolving asks whether the transcript exists, and a session
   // started on a second login has it in THAT home. A requested session runs wherever its transcript
   // already is; only a newly minted one takes the picked account.
-  const inContainer = await devcontainerTranscripts(requested, cwd);
-  const { resume, sessionId } = await resolveClaudeWithAccount(requested, url.searchParams, cwd, () => resolveClaudeSession(requested, cwd, inContainer));
+  const inContainer = await devcontainerTranscripts(requested, dir);
+  const { resume, sessionId } = await resolveClaudeWithAccount(requested, url.searchParams, dir, () => resolveClaudeSession(requested, dir, inContainer));
   // Everything from the `live` read to the wiring runs in this id's own turn (#1533): the awaits
   // below are the window in which a competing connect used to double-spawn, and the reap timer
   // used to kill the entry this handler was still holding.
@@ -525,11 +530,11 @@ export async function handleClaudeConnection(deps: WsRouteDeps, ws: WebSocket, r
     // under this very id — gating on the stale reattachId admitted with `live` absent and announced
     // (and recorded) the request/default cwd instead of the running terminal's (review on #1534).
     const live = ptys.get(sessionId);
-    await reserveWorktreeEnvForSpawn(cwd, { id: sessionId, live });
-    if (!(await admitAgentSession(ws, "claude", { requested, sessionId, live, cwd, devTerminal: !attachGuiMcp, early }))) return;
+    await reserveWorktreeEnvForSpawn(dir, { id: sessionId, live });
+    if (!(await admitAgentSession(ws, "claude", { requested, sessionId, live, cwd: dir, devTerminal: !attachGuiMcp, early }))) return;
 
     // A project cell is handed the always-on groups, and on a second login its directory's too (cell-mcp-groups.ts).
-    const { groups: directoryMcpGroups, alwaysOnOnly } = await claudeCellMcpGroups(sessionId, cwd, attachGuiMcp, !!live);
+    const { groups: directoryMcpGroups, alwaysOnOnly } = await claudeCellMcpGroups(sessionId, dir, attachGuiMcp, !!live);
     // Every other agent endpoint asks this after its admission awaits; claude was the one that
     // did not (#1536), so a client that left mid-admission still got a pty — spawned after the
     // socket's close event, so the close handler startAndWire installs never fires for it.
@@ -541,7 +546,7 @@ export async function handleClaudeConnection(deps: WsRouteDeps, ws: WebSocket, r
       settleCredential(requested, sessionId, !!settled.entry, ws);
       const entry = settled.entry
         ? deps.reattachPty(settled.entry, ws, sessionId)
-        : deps.spawnClaudePty(sessionId, resume, ws, { cwd, attachGuiMcp, launch, customAgentId, directoryMcpGroups, alwaysOnOnly });
+        : deps.spawnClaudePty(sessionId, resume, ws, { cwd: dir, startedIn, attachGuiMcp, launch, customAgentId, directoryMcpGroups, alwaysOnOnly });
       // Single view (gui) = the attached session IS the actively-viewed pane, so mark it
       // read. A grid dev-terminal cell (gui=0) is only "viewed" once focused/zoomed (the
       // client then sends a `view` frame), so it stays inactive here and can surface
@@ -614,7 +619,7 @@ function announceSession(ws: WebSocket, sessionId: string, cwd: string): void {
 // False when the client left during those reads — the caller must return WITHOUT spawning. A spawn
 // for a socket that has already closed leaks a pty nobody reaps, because the close handlers are not
 // installed until startAndWire.
-// Launcher terminal (?launcher=<index>&cwd=<dir>, ?session=<id> to reattach): run a
+// Launcher terminal (?launcher=<index>&label=<JSON string>&cwd=<dir>, ?session=<id> to reattach): run a
 // configured launch command as a persistent, reattachable PTY. Reuses the /ws session
 // lifecycle (reattach + reap grace + handleClientClose) but with no hooks/transcript,
 // and is marked a dev-terminal session so it stays out of the chat sidebar.
@@ -623,13 +628,11 @@ async function handleLaunchConnection(deps: WsRouteDeps, ws: WebSocket, req: WsU
   const reclaim = reclaimBeforeResolving(ws, "launch", requested, early);
   if (reclaim && !(await reclaim)) return;
   if (refuseUnusableWorkspace(ws, "launch", unusable, requested)) return early.discard();
-  const index = parseIndexParam(url.searchParams.get("launcher"));
-  const shell = url.searchParams.get("shell") === "1";
 
-  const resolved = resolveLaunchSession(deps, requested, index, shell);
+  const resolved = resolveLaunchSession(deps, requested, parseLaunchRequest(url.searchParams));
   if (!resolved) {
     early.discard();
-    return closeWithError(ws, "Launcher not found — check Settings → Launch commands.");
+    return closeWithError(ws, "Launcher not found: it may have been renamed or removed. Reload the page, or check Settings → Launch commands.");
   }
   const { sessionId, live: resolvedLive, target } = resolved;
   // Never worktree-limited. The rule is one AGENT SESSION per worktree, and a launcher is not one:
@@ -1095,16 +1098,13 @@ export function mountTerminalWebSockets(deps: WsRouteDeps) {
   };
   deps.servers.forEach((server) => server.on("upgrade", onUpgrade));
 
-  wss.on("connection", (ws, req) => void onePerPsmuxSession(ws, req, () => handleClaudeConnection(deps, ws, req)));
+  wss.on("connection", (ws, req) => void connectSession(ws, req, () => handleClaudeConnection(deps, ws, req)));
   runWss.on("connection", (ws, req) => handleRunConnection(deps, ws, req));
-  runLaunchWss.on("connection", (ws, req) => void onePerPsmuxSession(ws, req, () => handleLaunchConnection(deps, ws, req)));
-  runCodexWss.on("connection", (ws, req) => void onePerPsmuxSession(ws, req, () => handleCodexConnection(deps, ws, req)));
-  runAntigravityWss.on(
-    "connection",
-    (ws, req) => void onePerPsmuxSession(ws, req, () => handleDirectoryMcpAgentConnection(ANTIGRAVITY_WS_AGENT, deps, ws, req)),
-  );
-  runGrokWss.on("connection", (ws, req) => void onePerPsmuxSession(ws, req, () => handleDirectoryMcpAgentConnection(GROK_WS_AGENT, deps, ws, req)));
-  runMuseWss.on("connection", (ws, req) => void onePerPsmuxSession(ws, req, () => handleDirectoryMcpAgentConnection(MUSE_WS_AGENT, deps, ws, req)));
-  runCopilotWss.on("connection", (ws, req) => void onePerPsmuxSession(ws, req, () => handleCopilotConnection(deps, ws, req)));
-  runCursorWss.on("connection", (ws, req) => void onePerPsmuxSession(ws, req, () => handleCursorConnection(deps, ws, req)));
+  runLaunchWss.on("connection", (ws, req) => void connectSession(ws, req, () => handleLaunchConnection(deps, ws, req)));
+  runCodexWss.on("connection", (ws, req) => void connectSession(ws, req, () => handleCodexConnection(deps, ws, req)));
+  runAntigravityWss.on("connection", (ws, req) => void connectSession(ws, req, () => handleDirectoryMcpAgentConnection(ANTIGRAVITY_WS_AGENT, deps, ws, req)));
+  runGrokWss.on("connection", (ws, req) => void connectSession(ws, req, () => handleDirectoryMcpAgentConnection(GROK_WS_AGENT, deps, ws, req)));
+  runMuseWss.on("connection", (ws, req) => void connectSession(ws, req, () => handleDirectoryMcpAgentConnection(MUSE_WS_AGENT, deps, ws, req)));
+  runCopilotWss.on("connection", (ws, req) => void connectSession(ws, req, () => handleCopilotConnection(deps, ws, req)));
+  runCursorWss.on("connection", (ws, req) => void connectSession(ws, req, () => handleCursorConnection(deps, ws, req)));
 }

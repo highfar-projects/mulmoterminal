@@ -13,11 +13,12 @@ import { RENDER_SHAPE_SCRIPT } from "./shapescript-render-tool.js";
 import { EXPORT_SHAPE_SCRIPT_USDZ } from "./shapescript-usdz-tool.js";
 import { EXPORT_SHAPE_SCRIPT_STL } from "./shapescript-stl-tool.js";
 import { MANAGE_SHAPE_SCRIPT } from "./shapescript-manage-tool.js";
+import { ASK_USER } from "./ask-user-tool.js";
 import { REQUEST_CHECK, SHOW_IN_PANE } from "./pane-tools.js";
 import { SEND_TO_SESSION, WAIT_FOR_SESSION_REPLY } from "./session-ask-tools.js";
 import { REVIEW_SETTINGS } from "./review-settings-tool.js";
 import { END_REVIEW, REQUEST_REVIEW } from "./review-loop-tools.js";
-import { CLOSE_ISSUE_SESSION, START_ISSUE_SESSION } from "./issue-session-tool.js";
+import { CLOSE_ISSUE_SESSION, MANAGE_ISSUE_QUEUE, START_ISSUE_SESSION } from "./issue-session-tool.js";
 import { IMPORT_DATA } from "./import-data-tool.js";
 import { OPEN_CELL } from "./open-cell-tool.js";
 import { TERMINAL_AGENTS } from "../../../common/sessionAgent.js";
@@ -112,6 +113,7 @@ export const HOST_TOOL_DEFINITIONS: ToolDefinition[] = [
   MANAGE_SHAPE_SCRIPT,
   SHOW_IN_PANE,
   REQUEST_CHECK,
+  ASK_USER,
   SEND_TO_SESSION,
   WAIT_FOR_SESSION_REPLY,
   REVIEW_SETTINGS,
@@ -119,6 +121,7 @@ export const HOST_TOOL_DEFINITIONS: ToolDefinition[] = [
   END_REVIEW,
   START_ISSUE_SESSION,
   CLOSE_ISSUE_SESSION,
+  MANAGE_ISSUE_QUEUE,
   IMPORT_DATA,
   OPEN_CELL,
 ];

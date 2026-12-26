@@ -7,6 +7,7 @@ import type { WorkerStatus } from "../../common/workerStatus.js";
 import type { SessionAgent } from "../../common/sessionAgent.js";
 import type { OutputRelay } from "./pty/output-relay.js";
 import type { HeadlessMirror } from "./headlessMirror.js";
+import type { OpenDialog } from "./activity/open-dialogs.js";
 import type { TerminalModeTracker } from "./pty/terminal-mode-tracker.js";
 
 export interface Activity {
@@ -16,6 +17,10 @@ export interface Activity {
   at?: number;
   // How many background tasks the last turn left running (#3977). Absent reads as none.
   background?: number;
+  // Idle by the agent's own record alone (activity/presumed-idle.ts). Absent when not.
+  presumedIdle?: boolean;
+  // The dialogs it is stopped on (activity/open-dialogs.ts). Absent when none.
+  dialogs?: readonly OpenDialog[];
 }
 
 // A live PTY and its (possibly detached) browser socket.
@@ -43,8 +48,16 @@ export interface PtyEntry {
   // lifetime says nothing about whether that program got going (an exit soon after is not a launch
   // failure).
   reattached?: boolean;
+  /** Tmux did not say whether that program was running already. */
+  mayHaveAttached?: boolean;
   // The program runs under the exit recorder (#3272), so an exit that left no record is unexplained.
   recordsExit?: boolean;
+  /** Told once the first prompt it was started with has been typed and submitted. */
+  onPromptSent?: () => void;
+  /** Told once it has been pasted, before its Enter. */
+  onPromptPasted?: () => void;
+  /** After this the first prompt is not typed any more: somebody has been asked to give it. */
+  typePromptUntilMs?: number;
   // Someone asked, through `POST /api/session/:id/close`, for the session to end AND its cell to go
   // (#3067). The reap runs before the pty dies, so its exit reads as `gone` — this is what tells the
   // cell that it was the session ending, not a restart replacing it.

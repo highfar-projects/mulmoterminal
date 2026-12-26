@@ -25,10 +25,13 @@
 // Each terminal "slot" is addressed by a stable key: the grid cell's own id
 // (`cell-<id>`, cellSlotKey.ts, command cells included), the single view's `single`, or an
 // ephemeral id for a terminal that names no slot, released on unmount.
+import { SESSION_CLOSED_FRAME } from "../../common/closedSession";
+import { announceClosedSlot, announceSlotSession } from "./slotAnnouncements";
+import type { ConnHandlers } from "./terminalConnHandlers";
 import { registerUrlLinks } from "./terminalUrlLinkProvider";
 import { reactive, watch } from "vue";
 import { attachMayTakeFocus } from "./sortEntrantFocus";
-import { announceProcessFact, forgetProcessFacts, replayProcessFacts, type ProcessFactHandlers, type ProcessFactHolder } from "./slotProcessFacts";
+import { announceProcessFact, forgetProcessFacts, replayProcessFacts, type ProcessFactHolder } from "./slotProcessFacts";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { ClipboardAddon, type IClipboardProvider } from "@xterm/addon-clipboard";
@@ -40,21 +43,23 @@ import { applyCellWidths, reapplyCellWidths } from "./terminalCellWidths";
 import { scrollsToBottomOnSubmit } from "./useScrollToBottomOnSubmit";
 import { isTypedInput } from "./terminalUserInput";
 import { bufferIsShort, readBufferShape } from "./terminalBufferHealth";
+import { bufferText } from "./terminalText";
 import { disposeTerminal, loadCanvasRenderer } from "./terminalRenderer";
 import { initialFitGate, reportOnScreen, requestFit, type FitGate } from "./terminalFitGate";
 import { createPtySizeSender, type PtySizeSender } from "./ptyWidthSettle";
 import { applyHeldWidth, forgetHeldWidth, isPtyWidthFrame, showHeldWidth, type HeldWidthSlot } from "./heldPtyWidth";
 import type { CanvasAddon } from "@xterm/addon-canvas";
 import "@xterm/xterm/css/xterm.css";
-import { connWsUrl, type ConnTargetUrlInput } from "../components/wsUrl";
+import { connWsUrl, type ConfiguredLauncher, type ConnTargetUrlInput } from "../components/wsUrl";
 import { isRemoteHost } from "../components/remoteCell";
 import { connectionWillReturn, reconnectDelayMs, shouldReconnect } from "./reconnectPolicy";
 import type { RunCommand } from "../components/runCommand";
+import { openingFor, pointedAt, type SlotOpening } from "./slotOpening";
 import { slotMismatch } from "./slotMismatch";
 import { readableSlot, type SlotCandidate, type SlotInfo } from "./readableSlot";
 import { makeEnterHandler, makeSendHandler } from "./terminalKeyHandlers";
-import { exitCodeOf, frameEffect, parseServerFrame, sessionExitOf, type SessionExit } from "./serverMessage";
-import { applyScrolledUpInApp, applySessionExit, initialConnView, applySessionOutput, applyViewFrame, type ConnViewState } from "./connViewFrames";
+import { exitCodeOf, frameEffect, parseServerFrame, sessionExitOf } from "./serverMessage";
+import { applyScrolledUpInApp, applySessionExit, endedHere, initialConnView, applySessionOutput, applyViewFrame, type ConnViewState } from "./connViewFrames";
 import { enterSubmits, submitSequence, submittableLine, DEFAULT_TERMINAL_SUBMIT_MODE, type TerminalSubmitMode } from "../../common/terminalSubmit";
 import { TERMINAL_FONT_SIZE_DEFAULT } from "../../common/terminalFontSize";
 import { NARROW_AMBIGUOUS_FAMILY, TERMINAL_FONT_FAMILY_DEFAULT } from "../../common/terminalFontFamily";
@@ -78,10 +83,12 @@ export interface ConnTarget extends Pick<ConnTargetUrlInput, "agent" | "launch" 
   cwd: string | null;
   devTerminal: boolean;
   command: RunCommand | null;
-  // A configured launcher (shell/codex/command) by index, or the OS default shell
+  // A configured launcher (shell/codex/command), or the OS default shell
   // (`{ shell: true }`, the header "new terminal" button). Unlike `command` this is a
   // PERSISTENT session — it reconnects on drop and reattaches by session id, like a Claude cell.
-  launcher: { index: number } | { shell: true } | null;
+  launcher: ConfiguredLauncher | { shell: true } | null;
+  // The user opens `sessionId` now; absent for a view that goes on with one it had.
+  opened?: boolean;
 }
 
 // The `terminalSubmit` mapping describes the user's CLAUDE binding, so it only applies to
@@ -101,33 +108,6 @@ const submitBytesFor = (c: Conn): string => submitSequence(effectiveSubmitMode(c
 // guard's trailing space would be real input (a line ending in `\` escapes the newline there).
 const submittableFor = (c: Conn, text: string): string => (isClaudeTarget(c.target) ? submittableLine(text) : text);
 
-// Forwarded to whatever component is currently attached, so the parent's existing
-// session/cwd/exit wiring (grid_v2 persistence, recent-dir recording, re-run UI)
-// keeps working unchanged. Cleared on detach; a detached slot still tracks its
-// knownSessionId internally for a later reattach.
-// The credential and devcontainer placement handlers come from slotProcessFacts.ts.
-export interface ConnHandlers extends ProcessFactHandlers {
-  onSession?: (id: string) => void;
-  onCwd?: (cwd: string) => void;
-  // `exitCode` is the command's status when the server reported one, else null (a start
-  // failure, or an agent session that ended without one). A Run cell reads it to tell a
-  // clean finish from a broken build. `session` is whether the session itself ended, which an
-  // agent cell reads to close itself.
-  onExit?: (exitCode: number | null, session: SessionExit) => void;
-  // The user put something INTO this terminal. Fired from the one place keystrokes, bound keys
-  // and pastes all funnel through on their way to the socket, so it cannot be reached by output
-  // the server writes back or by anything the app renders — only by someone using the session.
-  onInput?: () => void;
-  // …and it went nowhere, because the socket is not open. Fired for a keystroke and for anything
-  // the GUI sends into the PTY (a header button, a picked skill, a pasted block), because the
-  // silence is the same either way and a button press is the worse of the two: whoever pressed it
-  // has no sense of having typed, so nothing points at the connection (#1315). Rate-limited, so a
-  // held-down key doesn't turn into a stream of notices. `willReconnect` is false for a session
-  // that ended and for a Run cell, neither of which comes back — telling those to wait would be a
-  // promise nothing will keep.
-  onInputDropped?: (willReconnect: boolean) => void;
-}
-
 // The two xterm options that decide the CELL METRICS, so they travel together: both change how
 // many columns and rows fit, and every path that applies either has to re-fit and tell the PTY.
 // Kept as one value so a change to both costs one fit, and so attach() doesn't grow a parameter
@@ -142,7 +122,7 @@ const sameFont = (a: TerminalFont, b: TerminalFont): boolean => a.size === b.siz
 const DEFAULT_FONT: Readonly<TerminalFont> = { size: TERMINAL_FONT_SIZE_DEFAULT, family: TERMINAL_FONT_FAMILY_DEFAULT };
 
 // knownCredential / knownPlacement (ProcessFactHolder) are replayed on (re)attach like knownCwd.
-interface Conn extends HeldWidthSlot, ProcessFactHolder {
+interface Conn extends HeldWidthSlot, ProcessFactHolder, SlotOpening {
   key: string;
   term: Terminal;
   fitAddon: FitAddon;
@@ -155,6 +135,7 @@ interface Conn extends HeldWidthSlot, ProcessFactHolder {
   knownCwd: string | null; // server-resolved cwd, replayed on (re)attach
   target: ConnTarget;
   handlers: ConnHandlers;
+  holdsSession: boolean; // the server has given this socket its session; one that is only open can still be refused
   sawExit: boolean; // an intentional end (exit/superseded/error) — suppress reconnect
   released: boolean; // torn down — suppress reconnect and stray socket events
   reconnectAttempts: number;
@@ -274,6 +255,7 @@ export const connView = reactive(new Map<string, ConnViewState>());
 function setStatus(c: Conn, s: ConnStatus) {
   const v = connView.get(c.key);
   if (v) v.status = s;
+  if (s !== "connected") c.holdsSession = false;
 }
 
 // Claude Code emits OSC 52 with an EMPTY selection (`ESC ] 52 ; ; <base64>`), which
@@ -468,11 +450,13 @@ function ensure(key: string, target: ConnTarget, font: TerminalFont): Conn {
     host,
     ws: null,
     knownSessionId: target.sessionId,
+    ...openingFor(!!target.opened),
     knownCwd: null,
     knownCredential: null,
     knownPlacement: null,
     target,
     handlers: {},
+    holdsSession: false,
     sawExit: false,
     released: false,
     reconnectAttempts: 0,
@@ -588,7 +572,7 @@ function connect(c: Conn) {
   // live pty in step, but it arrives as a separate message, and a pty spawned before it lands draws
   // its first frame at the server's default (#1178). Callers fit before connecting, so by here
   // `term.cols/rows` is the real cell.
-  const url = connWsUrl(c.target, resumeId, location.host, secure, { cols: c.term.cols, rows: c.term.rows });
+  const url = connWsUrl(c.target, resumeId, location.host, secure, { cols: c.term.cols, rows: c.term.rows }, c.opening);
   const sock = new WebSocket(url);
   c.ws = sock;
   // A width waiting to settle was meant for the socket being replaced; onopen sends the size anew.
@@ -624,8 +608,9 @@ function connect(c: Conn) {
 // no id yet), plus the effective cwd.
 function applySessionFrame(c: Conn, msg: Record<string, unknown>): void {
   if (typeof msg.id === "string") {
-    c.knownSessionId = msg.id;
-    c.handlers.onSession?.(msg.id);
+    Object.assign(c, { knownSessionId: msg.id, opening: null, holdsSession: true });
+    if (c.handlers.onSession) c.handlers.onSession(msg.id);
+    else announceSlotSession(c.key, msg.id, typeof msg.cwd === "string" ? msg.cwd : null);
   }
   if (typeof msg.cwd === "string") {
     c.knownCwd = msg.cwd;
@@ -643,7 +628,7 @@ function applyTerminalFrame(c: Conn, msg: Record<string, unknown>): void {
   c.sawExit = true;
   if (effect.banner) c.term.write(effect.banner);
   setStatus(c, "disconnected");
-  if (effect.callsOnExit) applySessionExit(connView.get(c.key), msg, !!c.target.command);
+  applySessionExit(connView.get(c.key), msg, effect.callsOnExit && !!c.target.command);
   if (effect.callsOnExit) c.handlers.onExit?.(exitCodeOf(msg), sessionExitOf(msg));
 }
 
@@ -666,6 +651,7 @@ function handleMessage(c: Conn, event: MessageEvent) {
     if (applyViewFrame(connView.get(c.key), msg)) c.wheel.forgetScrollDebt();
   } else {
     applyTerminalFrame(c, msg);
+    if (msg.type === SESSION_CLOSED_FRAME) announceClosedSlot(c.key);
   }
 }
 
@@ -678,6 +664,12 @@ export function holdFocusOnNextAttach(key: string): void {
 }
 /** Whether this attach must leave focus alone, consuming the hold. */
 export const takeAttachFocusHold = (key: string): boolean => attachFocusHolds.delete(key);
+
+/** Point the slot at a session, forgetting what the server said of the one it held. */
+const pointAt = (c: Conn, sessionId: string | null, opened: boolean): Conn => Object.assign(c, pointedAt(sessionId, opened));
+
+/** What connects each slot again that saw an agent of this session of this server's end, for when it was started anew. */
+export const reconnectsOf = (id: string) => [...conns.values()].filter((c) => endedHere(c, connView.get(c.key), id)).map((c) => () => connect(c));
 
 // Mount a view onto a slot: create the runtime on first acquire (and connect),
 // otherwise reattach the persisted xterm to the new DOM host. Never reconnects an
@@ -692,7 +684,7 @@ export function attach(key: string, target: ConnTarget, handlers: ConnHandlers, 
   if (inherited) {
     const held = c.knownSessionId ?? "a fresh session still starting";
     console.warn(`[terminal] slot ${key} holds ${held} but the view asked for ${target.sessionId} — reconnecting instead of reusing`);
-    Object.assign(c, { knownSessionId: target.sessionId, knownCwd: null, knownCredential: null, reconnectAttempts: 0, sawExit: false });
+    pointAt(c, target.sessionId, !!target.opened);
   }
   c.released = false;
   c.handlers = handlers;
@@ -752,11 +744,9 @@ export function retarget(key: string, target: ConnTarget) {
   const c = conns.get(key);
   if (!c) return;
   c.target = target;
-  c.knownSessionId = target.sessionId;
-  c.knownCwd = null;
   forgetProcessFacts(c);
-  c.reconnectAttempts = 0;
-  c.sawExit = false;
+  // A resume, a restart or a Relaunch: asked for now, whatever became of the session before.
+  pointAt(c, target.sessionId, true);
   c.released = false;
   connect(c);
 }
@@ -895,6 +885,9 @@ export const listSlots = (): SlotInfo[] => [...conns.values()].flatMap((c) => re
  *  would re-terminate a session id the state still remembers. */
 export const slotLive = (key: string): boolean => conns.has(key);
 
+/** Whether the slot is connected to its session now. */
+export const slotHoldsSession = (key: string): boolean => conns.get(key)?.holdsSession === true;
+
 // Insert text (a path, or space-joined paths) at the cursor via the normal input
 // channel — no trailing CR, so the user reviews and submits.
 // `focus: false` is for a KEY sent by a control that is not the terminal (the chat view's Stop):
@@ -944,13 +937,10 @@ export function exitCopyMode(key: string) {
   if (c?.ws?.readyState === WebSocket.OPEN) c.ws.send(JSON.stringify({ type: "exitCopyMode" }));
 }
 
-// Read a slot's xterm buffer (scrollback + viewport) as plain text — used to hand a
-// command cell's captured output to the AI summariser. Each line is trailing-trimmed
-// by translateToString; trailing blank lines are dropped. "" for an unknown slot.
-export function readBuffer(key: string): string {
-  const buf = conns.get(key)?.term.buffer.active;
-  const lines = Array.from({ length: buf?.length ?? 0 }, (_, i) => buf?.getLine(i)?.translateToString(true) ?? "");
-  return lines.join("\n").trimEnd();
+/** A slot's xterm buffer as plain text (see bufferText); "" for an unknown slot. */
+export function readBuffer(key: string, options?: { joinWrapped: boolean }): string {
+  const buffer = conns.get(key)?.term.buffer.active;
+  return buffer ? bufferText(buffer, options) : "";
 }
 /** A slot's xterm, for the one reader that measures what is on its screen (dialogPeek.ts). */
 export const termOf = (key: string): Terminal | undefined => conns.get(key)?.term;

@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { cellForPanelResume } from "./launchCell";
+import { openCellAt } from "../composables/useNewTerminal";
 import { cellSlotKey } from "./cellSlotKey";
+import { whileRemovingWorktree } from "./worktreeRemovals";
 import { ref, computed, nextTick, watch, onMounted, onUnmounted, useTemplateRef } from "vue";
 import { useI18n } from "vue-i18n";
 import TerminalView from "./Terminal.vue";
@@ -14,6 +17,7 @@ import { dismissWorkCommentFailure, visibleWorkCommentFailure } from "../composa
 import { formatCwd } from "./cwdDisplay";
 import { worktreeLabel } from "../../common/worktreePath";
 import { isSameDirPath } from "../../common/dirPathKey";
+import { isTurnEndEvent } from "../../common/endedWhileDown";
 import DirBadge from "./DirBadge.vue";
 import DirIcon from "./DirIcon.vue";
 import CollectionMark from "./CollectionMark.vue";
@@ -130,7 +134,16 @@ import { useOfficeChatDrop } from "../composables/useOfficeChatDrop";
 import { router } from "../router";
 import { chatOfferedFor, chatStatusOf } from "./chatStop";
 import { focusChatOnMount } from "./chatFocus";
-import { CHAT_DIALOG_OPEN, CHAT_TYPED_NOT_SENT, CLEAR_BOX_AFTER_MS, chatInterruptPath, chatSendPath, type ChatSendOutcome } from "../../common/chatSend";
+import { enlargedMayStillTakeFocus, enlargedMayTakeFocus } from "../composables/sortEntrantFocus";
+import {
+  CHAT_DIALOG_OPEN,
+  CHAT_MAY_BE_TYPED,
+  CHAT_TYPED_NOT_SENT,
+  CLEAR_BOX_AFTER_MS,
+  chatInterruptPath,
+  chatSendPath,
+  type ChatSendOutcome,
+} from "../../common/chatSend";
 import { chatRemembered, rememberChat } from "./chatMode";
 import { isGridScreen, officeMode } from "../composables/officeMode";
 import { dropSentChatDraft, heldChatDraft, holdChatDraft } from "../composables/chatDrafts";
@@ -181,6 +194,8 @@ const props = defineProps<
     // to an off-page tab detaches the view without reaping the PTY, and no other cell can take it.
     cellId: string;
     initialSessionId: string | null;
+    // The user has just opened that session in this cell (gridTabs Cell.opened).
+    opened?: boolean;
     initialCwd: string | null;
     // The persisted agent for this cell; absent (or "claude") resumes as a normal Claude session.
     initialAgent?: TerminalAgent | null | undefined;
@@ -655,6 +670,8 @@ const isActivityMsg = (d: unknown): d is ActivityMsg => typeof d === "object" &&
 // moment it ASKED; a live push that lands while it is in flight is newer, so the seed must
 // not overwrite it — the #620 race, scoped to one cell.
 let activityGen = 0;
+// Bumped by the pushes that say what the prompt is, "there is none" (null) included. Not all of them do.
+let promptGen = 0;
 // Bumped when a `/clear` ends the conversation. A detail read that began before it describes the
 // ended conversation, so its name must not be applied after it.
 let clearGen = 0;
@@ -668,6 +685,7 @@ let latestSeed = 0;
 let latestBadgeReq = 0;
 function applyActivity(d: ActivityPush) {
   activityGen++;
+  if (d.lastPrompt !== undefined) promptGen++;
   // `/clear` publishes an empty prompt (hook-routes.ts), and the name was given to the conversation
   // it ended. Waiting for the next fetch would leave the old name on an idle cell.
   if (d.lastPrompt === "") {
@@ -784,6 +802,7 @@ async function loadInitial(id: string) {
   const badgeReq = ++latestBadgeReq;
   const genBeforeFetch = activityGen;
   const clearGenBeforeFetch = clearGen;
+  const promptGenBeforeFetch = promptGen;
   const data = await fetchSessionDetail(id);
   // A newer seed superseded this one while it was in flight: its answer is the current one,
   // so this stale snapshot applies neither activity nor badges.
@@ -791,7 +810,10 @@ async function loadInitial(id: string) {
   // A live push landed while we were fetching: it is newer than this snapshot, so keep it
   // and don't let a stale seed put the cell back to idle. Badges have no such push, so they
   // always refresh — unless a newer badge fetch has since superseded this one.
-  if (activityGen === genBeforeFetch) applyActivity(activityPushOf(data));
+  const answer = activityPushOf(data);
+  if (activityGen === genBeforeFetch) applyActivity(answer);
+  // A push that said nothing of the prompt leaves this answer the newest there is on it.
+  else if (promptGen === promptGenBeforeFetch && answer.lastPrompt !== undefined) lastPrompt.value = answer.lastPrompt;
   if (badgeReq === latestBadgeReq) {
     applyBadges(data);
     // The name is read off the transcript like the badges, and can change between two reads, so it
@@ -971,6 +993,11 @@ onMounted(() => {
 // any agent, and a resume row, which since #1417 lists the PICKED agent's own conversations rather
 // than always Claude's. Absent (an older caller) leaves the pick alone.
 function resumeSession({ id, cwd: dir, agent: resumeAgent, account }: { id: string; cwd: string | null; agent?: TerminalAgent; account?: string | null }) {
+  // Another cell has it: the grid goes to that one, and this cell stays a launch form.
+  if (id !== sessionId.value && props.openSessionIds?.includes(id)) {
+    openCellAt(cellForPanelResume({ id, cwd: dir, account: account ?? null, ...(resumeAgent ? { agent: resumeAgent } : {}) }), slotKey.value);
+    return;
+  }
   // The login the row was found under — what the server runs it on, whatever the picker said.
   accountId.value = account ?? null;
   if (resumeAgent) {
@@ -1198,10 +1225,20 @@ onUnmounted(() => {
   exchangeStop = true; // never leave an exchange typing into terminals after this cell is gone
 });
 
-// Reap the session and reset the cell back to the empty launcher. The cell isn't
-// remounted (stable key), so the dir/diff state is reset explicitly — otherwise the
-// launch form would still show the closed session's directory.
 function teardown() {
+  const id = sessionId.value; // clearCell nulls it
+  termRef.value?.terminate();
+  // Reap on the server over HTTP too — the WS `terminate` only reaches the server while
+  // the socket is open, so a disconnected cell's close button would otherwise leave its tmux alive.
+  // Not awaited, unlike the restart's: this cell is going back to its launch form either way.
+  if (id) void reapSessionOnServer(id, props.remoteHost ?? null, true);
+  clearCell();
+}
+
+// Reset the cell back to the empty launcher. The cell isn't remounted (stable key), so the
+// dir/diff state is reset explicitly — otherwise the launch form would still show the closed
+// session's directory.
+function clearCell() {
   // FIRST, and here rather than only in onUnmounted: closing a cell does not unmount this
   // component — it goes back to the launch form — so an automation started from it would keep
   // polling and could submit another turn into the OTHER cells after the user closed this one
@@ -1212,12 +1249,6 @@ function teardown() {
   // written to this one is not a message for that one.
   chatDraft.value = "";
   chatStoppedAt.value = null;
-  const id = sessionId.value; // capture before the reset below nulls it
-  termRef.value?.terminate();
-  // Reap on the server over HTTP too — the WS `terminate` only reaches the server while
-  // the socket is open, so a disconnected cell's close button would otherwise leave its tmux alive.
-  // Not awaited, unlike the restart's: this cell is going back to its launch form either way.
-  if (id) void reapSessionOnServer(id, props.remoteHost ?? null);
   launched.value = false;
   recordNextCwd = false; // drop any pending fresh-launch record from a torn-down session
   sessionId.value = null;
@@ -1447,8 +1478,9 @@ async function close() {
 // the close was asked for.
 defineExpose({ close });
 
-// An agent that ended on its own (`/exit`, Ctrl+C) takes its cell with it (#3049), through the same
-// teardown as the close button so the cell lands in the reopen list. A crash stays (#3272).
+// An agent that ended on its own (`/exit`, Ctrl+C) takes its cell with it (#3049), into the reopen
+// list like a closed one. A crash stays (#3272). The server has ended the session already, and by the
+// time this is heard another tab may be running it again, so nothing is asked to end.
 //
 // DIVERGES FROM UPSTREAM (fork-only): not when the session ended because a devcontainer rebuild or
 // stop removed its container (devcontainerExitHold.ts) — that ending was asked for from a cell, and
@@ -1460,7 +1492,9 @@ function onTerminalExit(exitCode: number | null, session: SessionExit) {
     tableStop = true;
   }
   if (session.sessionEnded && holdForDevcontainerOp()) return;
-  if (shouldCloseEndedCell({ ...session, exitCode, worktreeCell: isWorktreeCell.value })) teardown();
+  if (!shouldCloseEndedCell({ ...session, exitCode, worktreeCell: isWorktreeCell.value })) return;
+  termRef.value?.release();
+  clearCell();
 }
 
 // The session id this cell is waiting to resume once its directory's devcontainer operation
@@ -1526,7 +1560,7 @@ async function removeAndClose() {
     teardown();
     return;
   }
-  await runCloseAction(REMOVE_KEY, () => requestRemove(dir));
+  await runCloseAction(REMOVE_KEY, () => whileRemovingWorktree(slotKey.value, () => requestRemove(dir)));
 }
 
 async function requestRemove(dir: string) {
@@ -1614,11 +1648,18 @@ watch(
 // Leaving the chat is held until Stop's Ctrl-C has gone out (holdLeaveForStopCtrlC). The chat is what covers
 // the terminal: with it gone the terminal can be clicked and typed into, and what is typed reaches
 // the PTY ahead of that Ctrl-C — to be cleared by it, or interrupted by it. Holding the focus back
-// was not enough, since a click focuses just as well. The wait is at most CLEAR_BOX_AFTER_MS.
+// was not enough, since a click focuses just as well. The wait lasts from the press until CLEAR_BOX_AFTER_MS after its answer.
 let leaveChatAfterClear = false;
 const chatToggledOn = ref(false);
+// Not when a closed cell only handed it the place, nor when it came enlarged under a screen in front of the grid.
+const enlargedByUser = ref(false);
+watch(
+  () => props.expanded,
+  (expanded) => (enlargedByUser.value = expanded === true && enlargedMayTakeFocus(props.uid)),
+  { immediate: true },
+);
 function setChatMode(on: boolean): void {
-  if (!on && clearBoxTimer !== null) {
+  if (!on && stopInFlight !== null) {
     leaveChatAfterClear = true;
     return;
   }
@@ -1644,22 +1685,25 @@ function setChatMode(on: boolean): void {
 // on a dialog: the check has to be made at the moment of the write, and only the host is there.
 // It types Stop in the same queue, so a message sent after Stop is written after Stop's Ctrl-C.
 function chatSendRefusal(body: unknown): ChatSendOutcome {
-  if (isRecord(body) && body.reason === CHAT_DIALOG_OPEN) return "dialog";
-  return isRecord(body) && body.reason === CHAT_TYPED_NOT_SENT ? "typed" : "failed";
+  const reason = isRecord(body) ? body.reason : null;
+  if (reason === CHAT_DIALOG_OPEN) return "dialog";
+  if (reason === CHAT_MAY_BE_TYPED) return "lost";
+  return reason === CHAT_TYPED_NOT_SENT ? "typed" : "failed";
 }
 async function sendChat(text: string): Promise<ChatSendOutcome> {
   const id = sessionId.value;
   if (id === null) return "failed";
   try {
     const res = await fetchWithTimeout(chatSendPath(id), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
-    const outcome = res.ok ? "sent" : chatSendRefusal(await res.json().catch(() => null));
+    const outcome = res.ok ? "sent" : chatSendRefusal(await res.json());
     // The view that sent it empties its own box, but this cell can be mounted anew while the send
     // is out (the collection pane taking it or giving it back), and Vue drops what a view that has
     // gone tells its parent. So the session's text is emptied from here, which still runs.
     if (outcome === "sent" || outcome === "typed") dropSentChatDraft(id, text);
     return outcome;
   } catch {
-    return "failed";
+    // No answer, or one cut short: the host may have typed it.
+    return "lost";
   }
 }
 // Escape is what interrupts a running turn in every agent TUI hosted here. The Ctrl-C that follows
@@ -1746,7 +1790,7 @@ const gridInFront = computed(() => isGridScreen(router.currentRoute.value.name))
 const chatInFront = computed(() => (props.expanded === true && gridInFront.value) || officePane.value);
 const chatAttended = computed(() => chatShown.value && chatInFront.value && !diffOpen.value && !closeConfirm.value);
 function onChatDisplayed(): void {
-  if (chatAttended.value && status.value === "done" && activityEvent.value === "Stop") sendAttention(slotKey.value, false);
+  if (chatAttended.value && status.value === "done" && isTurnEndEvent(activityEvent.value)) sendAttention(slotKey.value, false);
 }
 // The chat's message box, kept here: the view is unmounted while the terminal is shown, and a
 // message half-written before going to answer a prompt there should still be in the box on return.
@@ -1798,8 +1842,11 @@ watch(lastPrompt, () => {
   chatStoppedAt.value = null;
 });
 let clearBoxTimer: ReturnType<typeof setTimeout> | null = null;
+// The newest Stop, from the press until its Ctrl-C has gone out, which can be before the request is answered.
+let stopInFlight: symbol | null = null;
 /** Nothing is pending any more: the leave that was waiting for it goes ahead. */
 function clearBoxSettled(): void {
+  stopInFlight = null;
   clearBoxTimer = null;
   if (leaveChatAfterClear) setChatMode(false);
 }
@@ -1812,19 +1859,16 @@ function cancelClearBox(): void {
 async function interruptChat(): Promise<boolean> {
   const id = sessionId.value;
   if (id === null) return false;
-  try {
-    const res = await fetchWithTimeout(chatInterruptPath(id), { method: "POST" });
-    if (!res.ok) return false;
-  } catch {
-    return false;
-  }
-  holdLeaveForStopCtrlC();
-  return true;
-}
-/** The host types Stop's Ctrl-C CLEAR_BOX_AFTER_MS after its Escape; leaving the chat waits that long. */
-function holdLeaveForStopCtrlC(): void {
+  const thisStop = Symbol("stop");
+  stopInFlight = thisStop;
   if (clearBoxTimer !== null) clearTimeout(clearBoxTimer);
-  clearBoxTimer = setTimeout(clearBoxSettled, CLEAR_BOX_AFTER_MS);
+  const isConfirmed = await fetchWithTimeout(chatInterruptPath(id), { method: "POST" }).then(
+    (res) => res.ok,
+    () => false,
+  );
+  // The host types the Ctrl-C that long after its Escape, and may when the Escape is not confirmed.
+  if (stopInFlight === thisStop) clearBoxTimer = setTimeout(clearBoxSettled, CLEAR_BOX_AFTER_MS);
+  return isConfirmed;
 }
 // The slot was pointed at another session, or the cell is going: the Ctrl-C has no box left to empty.
 watch(sessionId, cancelClearBox);
@@ -2603,6 +2647,7 @@ onUnmounted(() => document.removeEventListener("keydown", onDiffKey));
             :class="CELL_TERM"
             :persist-key="slotKey"
             :session-id="sessionId"
+            :opened="opened || sessionId !== initialSessionId"
             :connect-key="connectKey"
             :cwd="cwd"
             :agent="agent"
@@ -2737,7 +2782,7 @@ onUnmounted(() => document.removeEventListener("keydown", onDiffKey));
           v-model:draft="chatDraft"
           v-model:stopped-at="chatStoppedAt"
           :attended="chatAttended"
-          :focus-on-mount="focusChatOnMount({ expanded: props.expanded === true, toggledByUser: chatToggledOn })"
+          :focus-on-mount="focusChatOnMount({ expanded: enlargedByUser && enlargedMayStillTakeFocus(uid), toggledByUser: chatToggledOn })"
           class="absolute inset-x-0 bottom-0 z-[14]"
           :class="officeView ? 'top-0' : 'top-[34px]'"
           :session-id="sessionId"
@@ -2861,6 +2906,7 @@ onUnmounted(() => document.removeEventListener("keydown", onDiffKey));
         <div
           v-if="closeConfirm && !removingWorktree"
           data-testid="cell-close-confirm"
+          data-covers="cell"
           class="absolute inset-0 z-[25] flex items-center justify-center bg-[color-mix(in_srgb,var(--bg-base)_82%,transparent)] p-4"
           role="dialog"
           aria-modal="true"

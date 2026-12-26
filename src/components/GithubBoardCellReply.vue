@@ -14,6 +14,7 @@ import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { lookUpOpenQuestion, postAnswer, postWords } from "../composables/openQuestion";
 import { dialogAfterLookup, dialogWhenUntracked, replyPermitted, type DialogState } from "./boardReplyGate";
 import { questionPaneEnabled } from "../composables/questionPane";
+import { boardReplyState } from "./boardReplyState";
 import QuestionPane from "./QuestionPane.vue";
 
 const props = defineProps<{ cell: BoardCell }>();
@@ -35,12 +36,16 @@ const failureForShown = computed(() =>
 const recordFailure = (toolUseId: string, reason: AnswerFailure | null): void => {
   answerFailure.value = reason ? { toolUseId, reason } : null;
 };
-const text = ref("");
-const sending = ref(false);
+const reply = computed(() => boardReplyState(props.cell.session));
+const words = computed({
+  get: () => (reply.value.words && reply.value.words.toolUseId === question.value?.toolUseId ? reply.value.words.text : ""),
+  set: (typed: string) => {
+    if (question.value) reply.value.words = { toolUseId: question.value.toolUseId, text: typed };
+  },
+});
 // An answer to the question dialog in flight. The dialog's keys and a reply's paste are written by
 // two different host paths with no queue between them, so neither may start while the other runs.
 const answering = ref(false);
-const replyError = ref<string | null>(null);
 let screenRequest = 0;
 
 const terminalUrl = (path: string): string => `/api/terminal/${encodeURIComponent(props.cell.session)}/${path}`;
@@ -115,45 +120,45 @@ onUnmounted(() => {
   questionRequest++;
 });
 
+// The host says why it refused. Without that it may have been typed.
 const replyFailure = async (res: Response): Promise<string> => {
   const body = await jsonBody(res);
-  return isRecord(body) && typeof body.error === "string" ? body.error : t("githubBoard.reply.failed");
+  return isRecord(body) && typeof body.error === "string" ? body.error : t("githubBoard.reply.lost");
 };
 
-const canSend = computed(() => replyPermitted({ dialog: dialog.value, sending: sending.value, answering: answering.value, text: text.value }));
+const canSend = computed(() => replyPermitted({ dialog: dialog.value, sending: reply.value.sending, answering: answering.value, text: reply.value.text }));
 
 async function send(): Promise<void> {
   if (!canSend.value) return;
-  sending.value = true;
-  replyError.value = null;
+  const sender = reply.value;
+  sender.sending = true;
+  sender.error = null;
   // The box stays editable while this is in flight, so only the line that was sent is cleared —
   // whatever the user typed since is theirs.
-  const sent = text.value;
+  const sent = sender.text;
   try {
     const res = await fetchWithTimeout(terminalUrl("reply"), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ text: sent }),
     });
-    if (!mounted) return;
     if (res.ok) {
-      if (text.value === sent) text.value = "";
+      if (sender.text === sent) sender.text = "";
       refreshSoon();
     } else {
-      const failure = await replyFailure(res);
-      if (mounted) replyError.value = failure;
+      sender.error = await replyFailure(res);
     }
   } catch {
-    if (mounted) replyError.value = t("githubBoard.reply.failed");
+    sender.error = t("githubBoard.reply.lost");
   } finally {
-    sending.value = false;
+    sender.sending = false;
   }
 }
 
 // One write at a time: refused while a reply is being typed, and holding the reply box shut while it runs.
 async function whileAnswering(run: (event: AskQuestionEvent) => Promise<void>): Promise<void> {
   const event = question.value;
-  if (!event || sending.value || answering.value) return;
+  if (!event || reply.value.sending || answering.value) return;
   answering.value = true;
   try {
     await run(event);
@@ -172,7 +177,8 @@ const answer = (picks: number[][]): Promise<void> =>
     const reason = await postAnswer(event.sessionId, event.toolUseId, picks);
     if (!mounted) return;
     recordFailure(event.toolUseId, reason);
-    if (reason && reason !== "closed") question.value = event;
+    // The next question may have been read meanwhile.
+    if (reason && reason !== "closed") question.value ??= event;
   });
 
 const say = (words: string): Promise<void> =>
@@ -180,7 +186,7 @@ const say = (words: string): Promise<void> =>
     const reason = await postWords(event.sessionId, event.toolUseId, words);
     if (!mounted) return;
     recordFailure(event.toolUseId, reason);
-    if (reason) return;
+    if (reason || question.value?.toolUseId !== event.toolUseId) return;
     question.value = null;
     dialog.value = "unknown";
   });
@@ -209,10 +215,19 @@ const replyPlaceholder = computed(() => {
       data-testid="board-cell-screen"
       class="m-0 max-h-[240px] overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-deep p-2 font-mono text-[11px] leading-[1.4] text-fg"
       >{{ screen || t("githubBoard.reply.emptyScreen") }}</pre>
-    <QuestionPane v-if="question" embedded :event="question" :failure="failureForShown" @answer="answer" @say="say" />
+    <QuestionPane
+      v-if="question"
+      v-model:words="words"
+      embedded
+      :event="question"
+      :failure="failureForShown"
+      :busy="reply.sending || answering"
+      @answer="answer"
+      @say="say"
+    />
     <form class="flex items-center gap-1.5" @submit.prevent="send">
       <input
-        v-model="text"
+        v-model="reply.text"
         data-testid="board-cell-reply-input"
         type="text"
         class="box-border min-w-0 flex-auto rounded-md border border-border bg-input px-2 py-1 text-[12px] text-fg focus:border-accent focus:outline-none"
@@ -226,10 +241,10 @@ const replyPlaceholder = computed(() => {
         class="h-7 flex-none cursor-pointer rounded-md border border-border bg-base px-2 text-[12px] text-secondary enabled:hover:bg-hover enabled:hover:text-fg disabled:cursor-default disabled:opacity-40"
         :disabled="!canSend"
       >
-        {{ sending ? t("githubBoard.reply.sending") : t("githubBoard.reply.send") }}
+        {{ reply.sending ? t("githubBoard.reply.sending") : t("githubBoard.reply.send") }}
       </button>
     </form>
-    <p v-if="replyError" data-testid="board-cell-reply-error" class="m-0 text-[11px] text-err">{{ replyError }}</p>
+    <p v-if="reply.error" data-testid="board-cell-reply-error" class="m-0 text-[11px] text-err">{{ reply.error }}</p>
     <p v-if="cell.waiting && !question" class="m-0 text-[11px] text-dim">{{ t("githubBoard.reply.keysHint") }}</p>
   </div>
 </template>

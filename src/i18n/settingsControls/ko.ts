@@ -17,6 +17,10 @@ export const settingsControlsKo = {
     hint: "터미널 출력에서 클릭한 파일 경로를, 확대하지 않은 상태에서도 그 터미널 옆의 Files 패널에 엽니다. 끄면 그 터미널 옆에 패널이 이미 열려 있는 경우를 제외하고 브라우저의 새 탭(또는 Files 뷰)에서 엽니다.",
     field: "클릭한 파일 경로를 그 터미널 옆의 패널에서 열기",
   },
+  conversationPaneCoversTerminal: {
+    title: "대화 패널로 터미널 덮기",
+    hint: "대화 패널을 열면 확대한 터미널을 덮어 표시합니다. 끄면 터미널 옆에 열려 읽으면서 입력할 수 있습니다. 어느 쪽이든 패널의 확대 버튼으로 전환할 수 있습니다.",
+  },
   defaultAgent: {
     title: "기본 에이전트",
     hint: "새 셀의 실행 폼에서 직접 고르기 전까지 처음 선택되어 있는 에이전트이며, MulmoTerminal이 시작할 때 설치 여부를 확인하는 에이전트이기도 합니다.",
@@ -49,6 +53,12 @@ export const settingsControlsKo = {
     autoState: "자동 (읽기 쉬운 색)",
     partOf: "“{status}”의 {part}",
     reset: "테마로 되돌리기",
+  },
+  configUnread: {
+    text: "이 페이지가 저장된 설정을 아직 읽지 못했습니다. 여기서 바꾼 내용이 저장된 설정을 덮어쓰지 않도록, 읽은 뒤에 표시합니다.",
+    button: "다시 읽기",
+    reading: "읽는 중…",
+    failed: "설정을 읽지 못했습니다.",
   },
   configReload: {
     button: "설정 파일 다시 읽기",
@@ -127,7 +137,6 @@ export const settingsControlsKo = {
     python: "Python",
     pythonHint: "작업을 실행할 인터프리터입니다. 보통 GPU 패키지를 설치한 가상 환경입니다(예: ~/venvs/gpu/bin/python). ~/ 는 홈 디렉터리입니다.",
     save: "저장",
-    saveFailed: "설정을 저장하지 못했습니다.",
     tokens: "봇 토큰",
     tokensHint: "봇이 이 컴퓨터에 작업을 보낼 수 있음을 증명하는 값입니다. 유출되었을 수 있으면 바로 취소하세요.",
     notConnected: "토큰을 만들려면 모바일 리모트에 연결하세요(툴바의 Connect). 토큰은 이 컴퓨터의 연결에 속합니다.",
@@ -166,5 +175,17 @@ export const settingsControlsKo = {
     restart:
       "실행 중인 MulmoTerminal은 잠시 뒤 변경을 반영합니다. 반영된 뒤에 여는 셀에서 쓸 수 있고, 이미 실행 중인 Claude Code와 이 페이지에도 알립니다. 이미 실행 중인 다른 에이전트는 다시 시작하면 변경이 보입니다.",
     confirmRemove: "{name}을(를) 대장에서 뺄까요? 패키지 파일과 저장된 데이터는 남고, MulmoClaude에서도 더 이상 불러오지 않습니다.",
+  },
+  configSave: {
+    unreadable:
+      "저장하지 않았습니다. config.json을 읽을 수 없어 덮어쓰지 않았습니다. 파일의 권한과 형식을 확인한 뒤 다시 변경하세요. 사본을 만들지 못했으니 파일을 삭제하지 마세요.",
+    unreadableBackup:
+      "저장하지 않았습니다. config.json을 읽을 수 없어 덮어쓰지 않았습니다. 사본을 {backup}(으)로 남겼습니다. 파일을 고치거나 삭제한 뒤 다시 변경하세요.",
+    busy: "저장하지 않았습니다. config.json에 쓸 차례를 얻지 못했습니다. 잠시 후 다시 변경하세요.",
+    notWritten: "저장하지 않았습니다. config.json에 쓸 수 없습니다. 디스크 여유 공간과 파일 및 폴더의 쓰기 권한을 확인하세요.",
+    unreachable: "저장되었는지 확인하지 못했습니다. MulmoTerminal 서버와의 통신에 실패했습니다. 실행 중인지 확인하고 페이지를 새로고침해 설정을 확인하세요.",
+    noAnswer: "저장되었는지 확인하지 못했습니다. 서버가 제시간에 응답하지 않았습니다. 페이지를 새로고침해 설정을 확인하세요.",
+    rejected: "저장하지 않았습니다. 서버 응답: {detail}",
+    unclear: "저장되었는지 확인하지 못했습니다. 예상하지 못한 응답입니다(HTTP {status}). 페이지를 새로고침해 설정을 확인하세요.",
   },
 };

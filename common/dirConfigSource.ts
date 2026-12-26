@@ -43,6 +43,7 @@ export const DIR_CONFIG_KEYS = [
   "devcontainer",
   "devcontainerWorkspaceFolder",
   "review",
+  "release",
 ] as const;
 
 export type DirConfigKey = (typeof DIR_CONFIG_KEYS)[number];
@@ -112,6 +113,8 @@ export interface DirConfigExtras {
   devcontainerWorkspaceFolder: string | null;
   // The `review` block in one line (#3407), defaults filled in; null when none was read.
   reviewSummary: string | null;
+  // The `release` block in one line (#4365); null when none was read.
+  releaseSummary: string | null;
 }
 
 export const EMPTY_DIR_CONFIG_EXTRAS: DirConfigExtras = {
@@ -132,6 +135,7 @@ export const EMPTY_DIR_CONFIG_EXTRAS: DirConfigExtras = {
   devcontainer: null,
   devcontainerWorkspaceFolder: null,
   reviewSummary: null,
+  releaseSummary: null,
 };
 
 // "The loader kept nothing for this key" — null/undefined, but also the empty collections the

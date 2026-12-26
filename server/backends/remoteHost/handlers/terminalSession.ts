@@ -14,8 +14,8 @@ import type { RemoteHostHandlerDeps } from "./deps.js";
 const ANSWER_REFUSED = {
   closed: "That question was already answered.",
   "bad-picks": "Those choices do not match the question.",
-  unwritable: "This session cannot be typed into — it outlived a server restart.",
-  partial: "Part of that answer went in before it was interrupted. Finish it in the terminal.",
+  unwritable: "This session cannot be typed into from here now. Answer in the terminal itself.",
+  partial: "That answer, or part of it, may have gone in. Finish it in the terminal.",
 } as const;
 
 // The same refusals for a permission dialog, in its own words.
@@ -45,6 +45,10 @@ type TerminalSessionDeps = Pick<
   | "captureTerminalScreen"
   | "captureTerminalTranscript"
   | "writeToSession"
+  | "writeToPaneInFront"
+  | "chains"
+  | "noteBox"
+  | "recipient"
   | "canClearBox"
   | "submitSequence"
   | "sessionAgent"
@@ -59,18 +63,15 @@ export const createTerminalSessionHandlers = ({
   listTerminalSessions,
   captureTerminalScreen,
   captureTerminalTranscript,
-  writeToSession,
-  canClearBox,
-  submitSequence,
-  sessionAgent,
   launchTerminal,
   openQuestion,
   answerQuestion,
   openPermission,
   answerPermission,
+  ...typing
 }: TerminalSessionDeps): CommandHandlers => {
   // One sender per host, so its per-session ordering actually spans every command.
-  const sendInput = createTerminalInputSender({ writeToSession, canClearBox, submitSequence, sessionAgent });
+  const sendInput = createTerminalInputSender(typing);
   return {
     // `{ sessions, icons }` — the rows plus the directory images they point into by `iconId`,
     // deduplicated by content so a repository's worktrees send one copy between them (#1556).
@@ -105,7 +106,8 @@ export const createTerminalSessionHandlers = ({
     sendTerminalInput: async (params: JsonObject) => {
       const sessionId = sessionIdOf(params);
       const text = typeof params.text === "string" ? params.text : "";
-      return toJsonObject(await sendInput(sessionId, text));
+      // The phone's own answer is its only receipt, so a resend of the same text is dropped (terminalInput.ts).
+      return toJsonObject(await sendInput(sessionId, text, { dropResend: true }));
     },
 
     // The AskUserQuestion dialog this session is blocked on, if any (#1685). Answered from the

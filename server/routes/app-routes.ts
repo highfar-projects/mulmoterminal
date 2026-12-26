@@ -19,6 +19,8 @@ import { mountRemoteBytesRoutes } from "../backends/hostGateway/remoteBytesRoute
 import { mountFilesBrowseRoutes } from "../files/files-browse.js";
 import { endTmuxSession, mountTmuxRoutes, type TmuxRouteDeps } from "../infra/process/tmux-routes.js";
 import { announceCellClose } from "../session/cell-close-announce.js";
+import { forgetQuestionOf } from "../session/asked/asked-on-host.js";
+import { rememberSessionClosed } from "../session/closed-sessions.js";
 import { mountSwitchTokenRoutes } from "../infra/http/switch-token-routes.js";
 import { clearSwitchedToken, pinSwitchedToken } from "../session/credentials/token-switch-pins.js";
 import { sessionToken } from "../session/credentials/token-sessions.js";
@@ -32,15 +34,7 @@ import { resetOfficeIntro } from "../office/officeSessions.js";
 import type { ToolResult } from "../session/types.js";
 import { GRID_LAYOUT_FILE } from "../config/grid-layout.js";
 import { armedReapIntervalHours } from "../session/reaping/reap-schedule.js";
-import {
-  getCwdPresets,
-  getMaxIssueSessions,
-  getRepoDirs,
-  getSessionIdleReapDays,
-  getQuestionPaneEnabled,
-  getTokenRotation,
-  getUsageGauge,
-} from "../config/config-routes.js";
+import { getCwdPresets, getRepoDirs, getSessionIdleReapDays, getQuestionPaneEnabled, getTokenRotation, getUsageGauge } from "../config/config-routes.js";
 import { loadDirConfig } from "../config/dir/dir-config.js";
 import { repoDirsFromPresets } from "../git/repo-dirs.js";
 import { sweepIdleSessionsAsync } from "../session/reaping/reap-idle-sessions.js";
@@ -57,18 +51,6 @@ import { mountRepoInsights, mountRepoRoutes } from "../routes/repo-routes.js";
 import { mountAgentAvailabilityRoutes } from "../routes/agent-availability-routes.js";
 import type { AgentAvailability } from "../../common/agentAvailability.js";
 import { mountIssueWorkRoutes } from "../routes/issue-work-routes.js";
-import { implementerSpawn, mountIssueSessionRoutes } from "./issue-session-routes.js";
-import { worktreeGitRoots } from "../git/worktree-git-dirs.js";
-import type { IssueSession } from "./issueSessions.js";
-import { startIssueWork } from "../git/issue-work.js";
-import { forgeFromRepoEntry } from "../git/forge-host.js";
-import { startIssueSessionWatch } from "./issue-session-watch.js";
-import { closeImplementer, mountIssueSessionCloseRoute, type IssueSessionCloseDeps } from "./issue-session-close.js";
-import { closeSummary } from "./issueSessionClose.js";
-import { removeImplementerWorktree } from "../git/implementer-worktree.js";
-import { fetchBranchPr } from "../git/pr-of-branch.js";
-import { deliverWhenFree, inputHeld, type DeliveryDeps } from "./deliverWhenFree.js";
-import { waitingOnPermission } from "./issueSessionWatch.js";
 import { IDLE_PROMPT_EVENT } from "../session/activity/activity-hook.js";
 import { mountTerminalReplyRoutes } from "./terminal-reply-routes.js";
 // Fork-only: a local program asking a session for something (plans/feat-external-ask.md).
@@ -76,15 +58,25 @@ import { mountExternalAsk } from "./external-ask-wiring.js";
 import { randomUUID } from "node:crypto";
 import { mountSessionAskRoutes } from "./session-ask-routes.js";
 import { mountReviewSettingsRoute, reviewSettingsAnswer } from "./review-settings-route.js";
+import { mountIssueSessions, type SavedIssueWork } from "./issue-sessions-on-host.js";
+import { mountIssueQueuePage, type IssueQueuePage } from "./issue-queue-routes.js";
+import { agentAtWorkOnHost, isAtWorkOnHost, isGoneOnHost, runsUnopenedOnHost } from "../session/agents-at-work.js";
+import { requireNoAgentIn } from "../session/credentials/worktree-session-limit.js";
+import { reviewLoopsOnHost } from "./review-loops-on-host.js";
+import { messageOf } from "../errors.js";
 import { mountReviewLoopRoutes, type ReviewWorkspaces } from "./review-loop-routes.js";
-import type { ReviewLoop } from "./reviewLoop.js";
 import { fetchPrReviewState } from "../git/pr-review-state.js";
 import { defaultCloneOf } from "../../common/repoDirs.js";
 import { spawnedSessions } from "../session/spawned-sessions.js";
 import { liveTurnReader } from "../session/live-last-turn.js";
 import { mountRequestGates } from "./request-gates.js";
 import { captureTerminalScreen } from "../backends/remoteHost/hostScreens.js";
+import { onSessionOpenedAnew } from "../session/pty/pty-register.js";
+import { captureTerminalHistory } from "../session/pty/terminal-history-on-host.js";
 import { sessionExistsHere } from "../backends/remoteHost/hostBindings.js";
+import { agentScreenText } from "../session/permissionPane.js";
+import { holdOnHost } from "../session/overview/waitsOnDialog.js";
+import type { OpenDialog } from "../session/activity/open-dialogs.js";
 import { agentHeard, atStartupScreen } from "../session/agent-startup.js";
 import { interruptChatSession, sendChatToSession, sendToSession } from "../session/session-input.js";
 import { mountChatSendRoute } from "./chat-send-route.js";
@@ -101,6 +93,7 @@ import { mountDropRoutes } from "../routes/drop-routes.js";
 import { mountAttachmentRoutes } from "../routes/attachment-routes.js";
 import { mountOpenDirRoute } from "../files/open-dir.js";
 import { mountDirSuggestRoute } from "../files/dir-suggest-route.js";
+import { mountCreateDirRoute } from "../files/create-dir-route.js";
 import { mountRevealRoute } from "../files/reveal.js";
 import { mountOpenFileRoute } from "../files/open-file.js";
 import { mountGitRemoteRoute } from "../git/gitRemote.js";
@@ -163,7 +156,9 @@ import { mountFeatureListRoutes } from "../featureList/routes.js";
 import { mountHelpRoutes } from "../help/routes.js";
 import { mountRoomRoutes } from "./room-routes.js";
 import { mountSkillCatalogRoutes } from "./skill-catalog-routes.js";
+import { releasesOnHost } from "../release/release-on-host.js";
 import { mountLibraryRoutes } from "./library-routes.js";
+import { mountWorkRequests } from "./work-request-on-host.js";
 import { mountTranslationRoutes } from "../backends/media/translation.js";
 import { mountHtmlDispatchRoute, mountHtmlFileRoute, mountHtmlPreviewRoute } from "../backends/plugins/html.js";
 import { mountShapeScriptDispatchRoute } from "../backends/plugins/shapescript.js";
@@ -187,6 +182,9 @@ import type { createTranslationWorker } from "../session/scheduled/translation-w
 import type { createTitleManager } from "../session/list/session-title.js";
 import { tmuxHasSession, tmuxHeldSessionIdsAsync, tmuxKillSession, tmuxPanePidsBySessionAsync } from "../infra/process/tmux.js";
 import { mountProcessRoutes } from "./process-routes.js";
+import { mountAskAnswerRoutes, mountAskUserTool } from "./ask-user-routes.js";
+import { askUserDeps } from "./ask-user-on-host.js";
+import { mountOverviewOnHost } from "./overview-on-host.js";
 import { listProcessDetails } from "../infra/process/process-list.js";
 import type { SessionActivityDeps } from "../session/activity/session-activity-deps.js";
 import { mountSpaFallback } from "../infra/http/spa-fallback.js";
@@ -195,11 +193,13 @@ import { mountLoadRoute } from "./load-routes.js";
 import { startEventLoopLag } from "../infra/process/event-loop-lag.js";
 import { workspaceForRoute } from "./routeParams.js";
 import { reviewWorkspaces } from "./review-workspaces.js";
+import { isWorktreeInUse } from "../git/worktree-cleanup.js";
 import { git } from "../git/worktrees.js";
-import { mulmoterminalHome } from "../infra/fs/mulmoterminal-home.js";
+import { reviewWorktreesRootDir } from "../config/worktree/worktree-task.js";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { mountDevUiRedirect } from "../infra/http/dev-ui-redirect.js";
 import { clientPort } from "../../common/client-port.js";
+import { cloneToWorkIn } from "../git/clone-to-work-in.js";
 
 export interface AppRouteDeps extends SessionActivityDeps {
   /** Which agents could be started, as checked once at server start (#2229). */
@@ -211,8 +211,8 @@ export interface AppRouteDeps extends SessionActivityDeps {
   onRateLimited?: (sessionId: string) => void;
   /** A live session's turn ended: move it if its credential is at the switch line (#2919). */
   onTurnEnded?: (sessionId: string) => void;
-  /** The newest hook event moved on from `previous` (see HookDeps). */
-  noteHookEventMoved: (sessionId: string, previous: string | undefined, previousQuestionOpen: boolean) => void;
+  /** The dialogs on record moved on from `previous` (see HookDeps). */
+  noteDialogsMoved: (sessionId: string, previous: readonly OpenDialog[]) => void;
   isAllowedOrigin: (origin: string | undefined, remoteAddress: string | undefined) => boolean;
   /** How much of a session's output the screen capture reads (the PTY buffer's cap). */
   outputBufferLimit: number;
@@ -237,7 +237,7 @@ export interface AppRouteDeps extends SessionActivityDeps {
   spawnIssueSession: SpawnIssueSession;
   translateViaHiddenChat: ReturnType<typeof createTranslationWorker>["translateViaHiddenChat"];
   freshenRosterTitle: ReturnType<typeof createTitleManager>["freshenRosterTitle"];
-  reap: (id: string) => void;
+  reap: (id: string) => boolean;
   registerBackgroundSession: (id: string) => void;
 }
 
@@ -245,8 +245,8 @@ export interface AppRouteDeps extends SessionActivityDeps {
 const DIR_CONFIG_CHANNEL = "dir-config";
 
 // A live AskUserQuestion dialog, offered to the pane (#1679). Gated HERE rather than in the pane:
-// with the switch off no question is published, so a user who has not asked for this feature has
-// their questions leave no trace in the browser. The CLOSE is not gated — see shouldPublishQuestion
+// with the switch off no question is published on this channel. The chat and the Overview read theirs
+// over HTTP whatever the switch says. The CLOSE is not gated — see shouldPublishQuestion
 // for why a switch flipped mid-dialog would otherwise leave live buttons over a closed dialog.
 const publishQuestion = (publish: AppRouteDeps["publish"], event: AskQuestionEvent | AskQuestionDone): void => {
   if (shouldPublishQuestion(event, getQuestionPaneEnabled())) publish(ASK_QUESTION_CHANNEL, event);
@@ -273,6 +273,7 @@ function mountTerminalTyping(app: Express, deps: AppRouteDeps): void {
   mountTerminalReplyRoutes(app, {
     sessionExists: sessionExistsHere,
     captureScreen: (sessionId) => captureTerminalScreen(sessionId, deps.outputBufferLimit),
+    captureHistory: captureTerminalHistory,
     openQuestion: openQuestionIn(deps),
     sendReply: (sessionId, text, options) => sendToSession(sessionId, text, options),
     isAllowedOrigin: deps.isAllowedOrigin,
@@ -280,7 +281,7 @@ function mountTerminalTyping(app: Express, deps: AppRouteDeps): void {
   // The chat view's send: refused while the session waits on a dialog of either kind (#3610).
   mountChatSendRoute(app, {
     openQuestion: openQuestionIn(deps),
-    permissionPending: (session) => waitingOnPermission(lastHookEvent.get(session)),
+    permissionPending: holdOnHost(agentScreenText).permissionPending,
     atStartupScreen,
     sendChat: (sessionId, text, options) => sendChatToSession(sessionId, text, options),
     interruptChat: interruptChatSession,
@@ -309,17 +310,16 @@ function mountMcpAndDevUi(app: Express, deps: AppRouteDeps): void {
 }
 
 /** A repository's declared review settings, or why there are none. */
-async function reviewSettingsOf(repo: string): Promise<ReviewSettings | string> {
-  const dir = await cloneOfRepo(repo);
-  const review = dir === null ? null : loadDirConfig(dir).review;
-  return review ?? reviewSettingsAnswer(repo, dir, null).message;
-}
+const reviewSettingsIn = (repo: string, dir: string | null): ReviewSettings | string =>
+  (dir === null ? null : loadDirConfig(dir).review) ?? reviewSettingsAnswer(repo, dir, null).message;
+
+const reviewSettingsOf = async (repo: string): Promise<ReviewSettings | string> => reviewSettingsIn(repo, await cloneOfRepo(repo));
 
 /** The worktrees MulmoTerminal starts reviewers in, on the PR's head. */
 function reviewerWorkspaces(deps: AppRouteDeps): ReviewWorkspaces {
   return reviewWorkspaces({
     cloneOf: cloneOfRepo,
-    root: () => path.join(mulmoterminalHome(), "review-worktrees"),
+    root: reviewWorktreesRootDir,
     worktree: {
       git: (args, cwd) => git(args, cwd),
       exists: existsSync,
@@ -328,72 +328,67 @@ function reviewerWorkspaces(deps: AppRouteDeps): ReviewWorkspaces {
     },
     spawn: deps.spawnIssueSession,
     recordSpawn: (child, parent) => spawnedSessions.recordSpawn(child, parent),
-    markVisible: (session, agent) => markUnplacedSession(session, agent),
+    markVisible: (session, agent) => markUnplacedSession(session, agent, true, ptys.get(session)?.cwd),
+    requireNoAgentIn,
+    isInUse: isWorktreeInUse,
   });
 }
 
-function mountReviewRoutes(app: Express, deps: AppRouteDeps): void {
+export function mountReviewRoutes(app: Express, deps: AppRouteDeps): SavedIssueWork {
   mountReviewSettingsRoute(app, { cloneOf: cloneOfRepo, reviewOf: (dir) => loadDirConfig(dir).review });
+  const { noteSent, offerReviewers, ...kept } = reviewLoopsOnHost();
+  const rememberSent = (child: string, text: string): void => {
+    spawnedSessions.rememberSent(child, text);
+    noteSent(child, text);
+  };
   const ask = {
-    spawned: spawnedSessions,
+    spawned: { ...spawnedSessions, rememberSent },
     send: (sessionId: string, text: string, options: SendOptions) => sendToSession(sessionId, text, options),
     openQuestion: openQuestionIn(deps),
-    permissionPending: (session: string) => waitingOnPermission(lastHookEvent.get(session)),
+    ...holdOnHost(agentScreenText),
     turnReader: liveTurnReader,
+    runsUnopened: runsUnopenedOnHost,
     sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
     now: () => Date.now(),
     nonce: () => randomUUID().slice(0, ASK_NONCE_CHARS),
   };
-  mountSessionAskRoutes(app, ask);
   mountExternalAsk(app, ask.openQuestion);
-  const loops = new Map<string, ReviewLoop>();
-  const close = (session: string): boolean => endTmuxSession(tmuxRouteDeps(deps), session, true).ended;
+  const close = (session: string) => endTmuxSession(tmuxRouteDeps(deps), session, "close");
+  const closeForGood = async (session: string): Promise<boolean> => closeSessionAndCell(deps, session) && (await isGoneOnHost(session));
   const workspaces = reviewerWorkspaces(deps);
-  mountReviewLoopRoutes(app, {
+  const reviews = mountReviewLoopRoutes(app, {
     ...ask,
-    loops,
+    ...kept,
     settingsOf: reviewSettingsOf,
     prState: fetchPrReviewState,
-    agentOf: (session) => ptys.get(session)?.agent,
-    close,
+    isRunning: isAtWorkOnHost,
+    agentOf: agentAtWorkOnHost,
+    close: closeForGood,
     workspaces,
   });
-  mountIssueSessions(app, deps, ask, { loops, close, dropWorkspace: (loop) => workspaces.drop(loop) });
-}
-
-/** startIssueSession, the watch over its implementers, and closeIssueSession, which reaches the
- *  review loops so an implementer's reviewers close with it. */
-function mountIssueSessions(
-  app: Express,
-  deps: AppRouteDeps,
-  ask: DeliveryDeps,
-  review: Pick<IssueSessionCloseDeps, "loops" | "close" | "dropWorkspace">,
-): void {
-  const issueSessions = new Map<string, IssueSession>();
-  const closeDeps = { sessions: issueSessions, ...review, removeWorktree: removeImplementerWorktree };
-  mountIssueSessionCloseRoute(app, closeDeps);
-  const isRunning = (session: string): boolean => ptys.has(session);
-  mountIssueSessionRoutes(app, {
-    sessions: issueSessions,
-    isRunning,
-    isGitHub: (repo) => forgeFromRepoEntry(repo)?.kind === "github",
-    limit: getMaxIssueSessions,
-    cloneOf: cloneOfRepo,
-    startWork: (repo, issue, dir, spawnSeeded) => startIssueWork(repo, issue, dir, { spawnSeeded }),
-    spawn: implementerSpawn(deps.spawnIssueSession, worktreeGitRoots),
-    recordSpawn: (child, parent) => spawnedSessions.recordSpawn(child, parent),
-    markVisible: (session, agent) => markUnplacedSession(session, agent),
-    now: () => Date.now(),
+  mountSessionAskRoutes(app, { ...ask, isSettling: reviews.isSettling });
+  const work = mountIssueSessions(app, {
+    spawnIssueSession: deps.spawnIssueSession,
+    ask,
+    review: { loops: kept.loops, close, closeIfOurs: kept.closeIfOurs, closeIfAlone: kept.closeIfAlone, dropWorkspace: (loop) => workspaces.drop(loop) },
+    cloneOf: cloneToWorkIn(cloneOfRepo),
+    reviewSettingsIn,
+    areReviewsSettling: reviews.isSettling,
   });
-  startIssueSessionWatch({
-    sessions: issueSessions,
-    isRunning,
-    prOf: fetchBranchPr,
-    blocked: (session) => inputHeld(ask, session),
-    deliver: (parent, text, ended) => deliverWhenFree(ask, parent, text, ended, "startIssueSession"),
-    limit: getMaxIssueSessions,
-    closeFinished: async (entry) => closeSummary(entry, await closeImplementer(closeDeps, entry)),
-  });
+  const startReleases = releasesOnHost({ ...deps, issues: work.queue.items, closeIfAlone: (id) => kept.closeIfAlone(id, () => closeForGood(id)) });
+  onSessionOpenedAnew(reviews.openedAnew);
+  const start = (): void => {
+    // The reviews first: they go by which implementers have ended, and the queue starts those again under the same session.
+    reviews
+      .resume()
+      .catch((err: unknown) => console.error(`[requestReview] the reviews of before could not go on: ${messageOf(err)}`))
+      .finally(() => {
+        offerReviewers();
+        work.start();
+        startReleases();
+      });
+  };
+  return { queue: work.queue, start };
 }
 
 // Ahead of express.json, each carrying its own raw parser: an uploaded file is bytes under its own
@@ -406,7 +401,8 @@ function mountRawBodyRoutes(app: Express): void {
   mountRemoteRawForwardRoutes(app, { remoteHosts: () => loadRemoteHosts(APP_CONFIG_FILE).hosts });
 }
 
-export function mountAppRoutes(app: Express, deps: AppRouteDeps): void {
+/** Answers what is to be called once the server listens. */
+export function mountAppRoutes(app: Express, deps: AppRouteDeps): () => void {
   // FIRST, before any route, parser or static file (request-gates.ts).
   mountRequestGates(app, deps);
   mountRawBodyRoutes(app);
@@ -431,10 +427,9 @@ export function mountAppRoutes(app: Express, deps: AppRouteDeps): void {
 
   // sendToSession / waitForSessionReply / reviewSettings / requestReview / endReview (#3404, #3407, #3409):
   // host tools, before the catch-all.
-  mountReviewRoutes(app, deps);
+  const { queue: issueQueue, start: startSavedWork } = mountReviewRoutes(app, deps);
 
-  // showInPane / requestCheck (#3022): host tools too, so before the catch-all like the ones above.
-  mountPaneToolRoutes(app, { publish: (channel, data) => deps.publish(channel, data) });
+  mountPaneAndAskTools(app, deps);
 
   mountBlueprints(app, deps.spawnClaudePty, deps.reap);
 
@@ -466,10 +461,7 @@ export function mountAppRoutes(app: Express, deps: AppRouteDeps): void {
   // shared workspace, backing the @mulmoclaude/collection-plugin presentCollection
   // card and (later) the collections toolbar. The engine itself is configured below
   // once CLAUDE_CWD is the confirmed workspace.
-  mountCollectionRoutes(app);
-  mountCollectionActionIndex(app);
-  mountSelfContainmentRoutes(app);
-  mountSharedAppPreviewRoutes(app);
+  [mountCollectionRoutes, mountCollectionActionIndex, mountSelfContainmentRoutes, mountSharedAppPreviewRoutes].forEach((mount) => mount(app));
 
   // Read-only wiki routes (GET /api/wiki[?slug=] + /graph + /lint) over the shared
   // workspace, thin consumers of @mulmoclaude/core/wiki/server. Claude authors the wiki
@@ -581,7 +573,9 @@ export function mountAppRoutes(app: Express, deps: AppRouteDeps): void {
   mountSessionFacingRoutes(app, deps);
   mountSwitchToken(app, deps);
   mountProcessesPageRoutes(app, deps);
+  mountOverview(app, { ...deps, issueQueue });
   mountGridLayoutRoutes(app, { file: GRID_LAYOUT_FILE, isAllowedOrigin: deps.isAllowedOrigin, attachedSessionIds });
+  return startSavedWork;
 }
 
 // The session-facing half: hooks, tool history, and everything the browser asks about a
@@ -608,7 +602,7 @@ const toolRouteDeps = (deps: AppRouteDeps): Parameters<typeof mountToolRoutes>[1
   publish: (c, d) => deps.publish(c, d),
   sessionChannel: deps.sessionChannel,
   questionPaneEnabled: getQuestionPaneEnabled,
-  permissionPending: (session) => waitingOnPermission(lastHookEvent.get(session)),
+  permissionPending: holdOnHost(agentScreenText).permissionPending,
   idleNudge: (session) => lastHookEvent.get(session) === IDLE_PROMPT_EVENT,
   started: agentHeard,
   atStartupScreen,
@@ -699,13 +693,19 @@ function mountCellPathRoutes(app: Express, isAllowedOrigin: AppRouteDeps["isAllo
   mountNpmPackageRoute(app, { isAllowedOrigin });
 }
 
+// The launch form's Working directory field: is it there, which subdirectories complete it, and making it.
+function mountLaunchDirRoutes(app: Express): void {
+  mountDirSuggestRoute(app);
+  mountCreateDirRoute(app);
+}
+
 function mountSessionFacingRoutes(app: Express, deps: AppRouteDeps): void {
   mountHookRoute(app, {
     setWorking: deps.setWorking,
     setWaiting: deps.setWaiting,
     raiseDialog: deps.raiseDialog,
     setBackground: deps.setBackground,
-    noteHookEventMoved: deps.noteHookEventMoved,
+    noteDialogsMoved: deps.noteDialogsMoved,
     publishActivity: deps.publishActivity,
     forgetTitle: deps.forgetTitle,
     noteTitleTurn: deps.noteTitleTurn,
@@ -755,8 +755,7 @@ function mountSessionFacingRoutes(app: Express, deps: AppRouteDeps): void {
   // Directory-scoped reads for a terminal cell: scripts, skills, dir config, git status,
   // PR phase, resolved header, custom sound. All keyed by ?cwd= (see routes/dir-routes.ts).
   mountDirRoutes(app);
-  // The launch form's Working directory field: is it there, and which subdirectories complete it.
-  mountDirSuggestRoute(app);
+  mountLaunchDirRoutes(app);
   mountPlayfulMediaRoutes(app);
   mountSkillCatalogRoutes(app, { evals: { spawnSession: deps.spawnIssueSession } });
   mountLibraryRoutes(app, { promote: { spawnSession: deps.spawnIssueSession, isAllowedOrigin: deps.isAllowedOrigin } });
@@ -843,6 +842,8 @@ export function tmuxRouteDeps(deps: Pick<AppRouteDeps, "isAllowedOrigin" | "reap
     killTmux: tmuxKillSession,
     requestCellClose: markCloseRequested,
     markPlaced: markSessionPlaced,
+    rememberClosed: rememberSessionClosed,
+    forgetQuestion: forgetQuestionOf,
     announceCellClose,
     heldSessionIds: tmuxHeldSessionIdsAsync,
     sweep: () => sweepIdleSessionsAsync(Date.now(), getSessionIdleReapDays()),
@@ -853,10 +854,18 @@ export function tmuxRouteDeps(deps: Pick<AppRouteDeps, "isAllowedOrigin" | "reap
   };
 }
 
+/** Ends the session and closes its cell, as the grid's own close does. */
+export const closeSessionAndCell = (deps: Pick<AppRouteDeps, "isAllowedOrigin" | "reap">, sessionId: string): boolean =>
+  endTmuxSession(tmuxRouteDeps(deps), sessionId, "close").ended;
+
 // The live entry's exit then tells its cell the session ended (#3067); nothing to mark without one.
-function markCloseRequested(id: string): void {
+function markCloseRequested(id: string): () => void {
   const entry = ptys.get(id);
-  if (entry) entry.closeRequested = true;
+  if (!entry) return () => undefined;
+  entry.closeRequested = true;
+  return () => {
+    entry.closeRequested = false;
+  };
 }
 
 // Moving a rotated session to the subscription a user picked on its cell's mark (#2950).
@@ -888,4 +897,21 @@ function mountProcessesPageRoutes(app: Express, deps: AppRouteDeps): void {
     cwdOf: sessionCwd,
     sendSignal: (pid, signal) => process.kill(pid, signal),
   });
+}
+
+// showInPane / requestCheck (#3022) and askUser (#4229): host tools, before the /api/plugin/:toolName catch-all.
+export function mountPaneAndAskTools(app: Express, deps: Pick<AppRouteDeps, "publish" | "isAllowedOrigin">): void {
+  mountPaneToolRoutes(app, { publish: (channel, data) => deps.publish(channel, data) });
+  mountAskUserTool(app, askUserDeps(deps));
+}
+
+interface OverviewDeps extends Pick<AppRouteDeps, "publish" | "isAllowedOrigin" | "spawnIssueSession"> {
+  toolStores: { toolCallsStore: Pick<AppRouteDeps["toolStores"]["toolCallsStore"], "get"> };
+  issueQueue: IssueQueuePage;
+}
+export function mountOverview(app: Express, deps: OverviewDeps): void {
+  mountWorkRequests(app, deps);
+  mountOverviewOnHost(app, (session) => deps.toolStores.toolCallsStore.get(session), deps.issueQueue.items);
+  mountIssueQueuePage(app, { queue: deps.issueQueue, isAllowedOrigin: deps.isAllowedOrigin });
+  mountAskAnswerRoutes(app, askUserDeps(deps));
 }

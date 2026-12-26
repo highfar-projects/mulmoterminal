@@ -1,11 +1,12 @@
 // The Working directory field's suggestions and its "this folder is not there" refusal: asked
 // for only once typing has paused, accepted from the keyboard, and never shown for text the
 // user has already typed past.
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import type { AgentPick } from "../../../common/customAgents";
 import { DIR_SUGGEST_ROUTE, type DirSuggestResponse } from "../../../common/dirSuggest";
 import { DIR_SUGGEST_IDLE_MS } from "../../../src/composables/useDirSuggest";
+import { setMissingDirMode } from "../../../src/composables/missingDirMode";
 
 const CellLaunchForm = (await import("../../../src/components/CellLaunchForm.vue")).default;
 
@@ -134,7 +135,7 @@ describe("the Working directory suggestions", () => {
     expect(rows(w)).toEqual([]);
     await input(w).trigger("keydown.enter");
     await flushPromises();
-    expect(w.emitted("start")).toEqual([["/srv/"]]);
+    expect(w.emitted("start")?.map(([value]) => value)).toEqual(["/srv/"]);
   });
 
   it("shows no list while the field is not focused", async () => {
@@ -159,7 +160,21 @@ describe("the Working directory suggestions", () => {
   });
 });
 
-describe("a Working directory that does not exist", () => {
+it.each(["ask", "create", "create-git"])("a missing Working directory keeps the play button once typing pauses, with the setting on %s", async (mode) => {
+  setMissingDirMode(mode);
+  onTestFinished(() => setMissingDirMode(undefined));
+  const w = await mountForm();
+  await typeInto(w, "/srv/nope");
+  await idle();
+  expect(w.find('[data-testid="cell-dir-missing"]').exists()).toBe(true);
+  expect(w.get('[data-testid="cell-dir-go"]').attributes("disabled")).toBeUndefined();
+});
+
+// What the other modes do is CellLaunchFormMissingDir.spec.ts.
+describe("a Working directory that does not exist, with the setting on refuse", () => {
+  beforeEach(() => setMissingDirMode("refuse"));
+  afterEach(() => setMissingDirMode(undefined));
+
   it("says so and disables the play button once typing pauses", async () => {
     const w = await mountForm();
     await typeInto(w, "/srv/nope");
@@ -195,7 +210,7 @@ describe("a Working directory that does not exist", () => {
     await typeInto(w, "/srv/alpha");
     await input(w).trigger("keydown.enter");
     await flushPromises();
-    expect(w.emitted("start")).toEqual([["/srv/alpha"]]);
+    expect(w.emitted("start")?.map(([value]) => value)).toEqual(["/srv/alpha"]);
   });
 
   // The server refuses a missing directory on its own, so "could not tell" must not add a failure.
@@ -207,7 +222,7 @@ describe("a Working directory that does not exist", () => {
     expect(w.find('[data-testid="cell-dir-missing"]').exists()).toBe(false);
     await input(w).trigger("keydown.enter");
     await flushPromises();
-    expect(w.emitted("start")).toEqual([["/srv/nope"]]);
+    expect(w.emitted("start")?.map(([value]) => value)).toEqual(["/srv/nope"]);
   });
 
   it("starts once when Enter is pressed again while the check is pending", async () => {
@@ -219,7 +234,7 @@ describe("a Working directory that does not exist", () => {
     await input(w).trigger("keydown.enter");
     pending.forEach((resolve) => resolve({ exists: true, suggestions: [] }));
     await flushPromises();
-    expect(w.emitted("start")).toEqual([["/srv/alpha"]]);
+    expect(w.emitted("start")?.map(([value]) => value)).toEqual(["/srv/alpha"]);
   });
 
   it("does not launch the old text when the field changed during the check", async () => {
@@ -239,6 +254,6 @@ describe("a Working directory that does not exist", () => {
     await input(w).trigger("keydown.enter");
     await flushPromises();
     expect(askedFor).toEqual([]);
-    expect(w.emitted("start")).toEqual([["/home/me/ws"]]);
+    expect(w.emitted("start")?.map(([value]) => value)).toEqual(["/home/me/ws"]);
   });
 });

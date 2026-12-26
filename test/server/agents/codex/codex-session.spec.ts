@@ -10,6 +10,7 @@ import {
   snapshotSessions,
   pickFreshSession,
   watchForCodexSession,
+  type WatchOptions,
 } from "../../../../server/agents/codex/codex-session.js";
 
 const UUID_A = "019f251d-001c-7542-b13e-9a627effce52";
@@ -18,19 +19,19 @@ const UUID_B = "019db01d-aaa3-7ba2-b597-b29a7fca488f";
 const pad = (n: number): string => String(n).padStart(2, "0");
 const dayDirOf = (root: string, d: Date): string => path.join(root, String(d.getFullYear()), pad(d.getMonth() + 1), pad(d.getDate()));
 const todayDir = (root: string): string => dayDirOf(root, new Date());
-const metaLine = (id: string, cwd: string | null): string =>
-  JSON.stringify({ timestamp: "t", type: "session_meta", payload: { id, cwd, originator: "codex-tui", source: "cli" } });
+const metaLine = (id: string, cwd: string | null, source: unknown = "cli"): string =>
+  JSON.stringify({ timestamp: "t", type: "session_meta", payload: { id, cwd, originator: "codex-tui", source } });
 
-function writeRollout(root: string, id: string, cwd: string | null, extraLines: string[] = [], dir = todayDir(root)): string {
+function writeRollout(root: string, id: string, cwd: string | null, extraLines: string[] = [], dir = todayDir(root), source: unknown = "cli"): string {
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `rollout-x-${id}.jsonl`);
-  writeFileSync(file, [metaLine(id, cwd), ...extraLines].join("\n") + "\n");
+  writeFileSync(file, [metaLine(id, cwd, source), ...extraLines].join("\n") + "\n");
   return file;
 }
 
 describe("parseSessionMetaLine", () => {
   it("extracts id + cwd from a session_meta line", () => {
-    expect(parseSessionMetaLine(metaLine(UUID_A, "/work"))).toEqual({ id: UUID_A, cwd: "/work" });
+    expect(parseSessionMetaLine(metaLine(UUID_A, "/work"))).toEqual({ id: UUID_A, cwd: "/work", canBeSessions: true });
   });
   it("returns null for a non-session_meta record", () => {
     expect(parseSessionMetaLine(JSON.stringify({ type: "message", payload: { id: UUID_A } }))).toBeNull();
@@ -42,7 +43,7 @@ describe("parseSessionMetaLine", () => {
     expect(parseSessionMetaLine(metaLine("nope", "/work"))).toBeNull();
   });
   it("keeps cwd null when absent", () => {
-    expect(parseSessionMetaLine(JSON.stringify({ type: "session_meta", payload: { id: UUID_A } }))).toEqual({ id: UUID_A, cwd: null });
+    expect(parseSessionMetaLine(JSON.stringify({ type: "session_meta", payload: { id: UUID_A } }))).toEqual({ id: UUID_A, cwd: null, canBeSessions: true });
   });
 });
 
@@ -57,7 +58,7 @@ describe("codex-session fs helpers", () => {
 
   it("reads the meta from the first line of a multi-line rollout", async () => {
     const file = writeRollout(root, UUID_A, "/work", ['{"type":"message"}', '{"type":"message"}']);
-    expect(await readSessionMeta(file)).toEqual({ id: UUID_A, cwd: "/work" });
+    expect(await readSessionMeta(file)).toEqual({ id: UUID_A, cwd: "/work", canBeSessions: true });
   });
   it("returns null reading a missing file", async () => {
     expect(await readSessionMeta(path.join(root, "nope.jsonl"))).toBeNull();
@@ -216,6 +217,195 @@ describe("watchForCodexSession", () => {
   });
 });
 
+// Told from the rollout alone, so also where the process that writes it cannot be named (Windows).
+describe("a rollout that no terminal can have begun", () => {
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(path.join(tmpdir(), "mt-codex-"));
+  });
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+  const seeded = [JSON.stringify({ type: "event_msg", payload: { type: "user_message", message: "do it" } })];
+
+  it.each([
+    { what: "codex exec's", source: "exec", seed: null },
+    { what: "codex exec's with the same prompt", source: "exec", seed: "do it" },
+    { what: "a subagent's", source: { subagent: "review" }, seed: null },
+  ])("is not taken when it is the only new one, and does not hide the session's own: $what", async ({ source, seed }) => {
+    const before = snapshotSessions(root);
+    writeRollout(root, UUID_A, "/work", seeded, todayDir(root), source);
+    const claimed = new Set<string>();
+    const opts = { pollMs: 10, cwd: "/work", claimed, seed };
+    expect(await watchForCodexSession(root, before, { ...opts, maxWaitMs: 30 })).toBeNull();
+    expect(claimed.size).toBe(0);
+    const own = writeRollout(root, UUID_B, "/work", seeded);
+    expect((await watchForCodexSession(root, before, { ...opts, maxWaitMs: 500 }))?.file).toBe(own);
+  });
+});
+
+// A session that was never prompted has no rollout, so the only new one can be of a codex started outside (#4345).
+describe("watchForCodexSession and another codex's rollout", () => {
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(path.join(tmpdir(), "mt-codex-"));
+  });
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it.each([
+    { how: "by timing", seed: null, prompts: [] },
+    { how: "by its seed", seed: "do it", prompts: [JSON.stringify({ type: "event_msg", payload: { type: "user_message", message: "do it" } })] },
+  ])("passes it over and takes its own that comes later, found $how", async ({ seed, prompts }) => {
+    const before = snapshotSessions(root);
+    const outside = writeRollout(root, UUID_A, "/work", prompts);
+    const claimed = new Set<string>();
+    const isAnothers = vi.fn(async (file: string) => {
+      if (file !== outside) return false;
+      writeRollout(root, UUID_B, "/work", prompts);
+      return true;
+    });
+    const found = await watchForCodexSession(root, before, { pollMs: 10, maxWaitMs: 5000, cwd: "/work", claimed, seed, isAnothers });
+    expect(found?.id).toBe(UUID_B);
+    expect([...claimed]).toEqual([found?.file]);
+    expect(isAnothers.mock.calls.filter(([file]) => file === outside)).toHaveLength(1);
+  });
+
+  it("asks nothing while there is no rollout it would take: none at all, or two it cannot tell apart", async () => {
+    const before = snapshotSessions(root);
+    const isAnothers = vi.fn(async () => false);
+    const opts = { pollMs: 10, maxWaitMs: 40, cwd: "/work", isAnothers };
+    expect(await watchForCodexSession(root, before, opts)).toBeNull();
+    writeRollout(root, UUID_A, "/work");
+    writeRollout(root, UUID_B, "/work");
+    expect(await watchForCodexSession(root, before, opts)).toBeNull();
+    expect(isAnothers).not.toHaveBeenCalled();
+  });
+
+  it("leaves it to the session it belongs to while it asks", async () => {
+    const before = snapshotSessions(root);
+    const file = writeRollout(root, UUID_A, "/work");
+    const claimed = new Set<string>();
+    const opts = { pollMs: 10, cwd: "/work", claimed };
+    const asking = watchForCodexSession(root, before, {
+      ...opts,
+      maxWaitMs: 50,
+      isAnothers: async () => {
+        expect((await watchForCodexSession(root, before, { ...opts, maxWaitMs: 0 }))?.file).toBe(file);
+        return false;
+      },
+    });
+    expect(await asking).toBeNull();
+    expect(claimed.has(file)).toBe(true);
+  });
+
+  it.each([{ seed: null }, { seed: "do it" }])("takes nothing that was claimed while it asked (seed: $seed)", async ({ seed }) => {
+    const before = snapshotSessions(root);
+    const file = writeRollout(root, UUID_A, "/work", [JSON.stringify({ type: "event_msg", payload: { type: "user_message", message: "do it" } })]);
+    const claimed = new Set<string>();
+    const isAnothers = async () => {
+      claimed.add(file);
+      return false;
+    };
+    expect(await watchForCodexSession(root, before, { pollMs: 10, maxWaitMs: 50, cwd: "/work", claimed, seed, isAnothers })).toBeNull();
+    expect([...claimed]).toEqual([file]);
+  });
+
+  it("keeps no claim when its session goes while it asks", async () => {
+    const before = snapshotSessions(root);
+    writeRollout(root, UUID_A, "/work");
+    const claimed = new Set<string>();
+    let gone = false;
+    const isAnothers = async () => {
+      gone = true;
+      return false;
+    };
+    expect(await watchForCodexSession(root, before, { pollMs: 10, cwd: "/work", claimed, isCancelled: () => gone, isAnothers })).toBeNull();
+    expect(claimed.size).toBe(0);
+  });
+
+  /** A watcher that has asked, and is told when the spec says so. */
+  const asking = async (before: Set<string>, claimed: Set<string>, options: Partial<WatchOptions> = {}) => {
+    let tell: (isAnothers: boolean | null) => void = () => {};
+    const isAnothers = vi.fn(() => new Promise<boolean | null>((resolve) => (tell = resolve)));
+    const found = watchForCodexSession(root, before, { pollMs: 10, maxWaitMs: 0, cwd: "/work", claimed, isAnothers, ...options });
+    await vi.waitUntil(() => isAnothers.mock.calls.length > 0, { interval: 1 });
+    return { found, tell };
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+  it("lets one that cannot tell wait for all that asked before it, not only the last", async () => {
+    const before = snapshotSessions(root);
+    const file = writeRollout(root, UUID_A, "/work");
+    const claimed = new Set<string>();
+    const owner = await asking(before, claimed);
+    const passing = await asking(before, claimed);
+    const unsure = await asking(before, claimed);
+    passing.tell(true);
+    unsure.tell(null);
+    await settle();
+    expect(claimed.size).toBe(0);
+    owner.tell(false);
+    expect((await owner.found)?.file).toBe(file);
+    expect(await Promise.all([passing.found, unsure.found])).toEqual([null, null]);
+  });
+
+  it("does not let one that knows it for its own wait for others", async () => {
+    const before = snapshotSessions(root);
+    const file = writeRollout(root, UUID_A, "/work");
+    const claimed = new Set<string>();
+    const unsure = await asking(before, claimed);
+    const owner = await asking(before, claimed);
+    owner.tell(false);
+    expect((await owner.found)?.file).toBe(file);
+    unsure.tell(null);
+    expect(await unsure.found).toBeNull();
+  });
+
+  it.each([
+    { answer: false, noted: 1 },
+    { answer: null, noted: 0 },
+    { answer: true, noted: 0 },
+  ])("notes for its own only one that it is told is its own ($answer)", async ({ answer, noted }) => {
+    const before = snapshotSessions(root);
+    writeRollout(root, UUID_A, "/work");
+    const noteOwn = vi.fn();
+    const watcher = await asking(before, new Set(), { noteOwn });
+    watcher.tell(answer);
+    await watcher.found;
+    expect(noteOwn).toHaveBeenCalledTimes(noted);
+  });
+
+  it.each([{ answer: null }, { answer: true }])("leaves one to nobody by timing when a session goes while it asks about it ($answer)", async ({ answer }) => {
+    const before = snapshotSessions(root);
+    const file = writeRollout(root, UUID_A, "/work");
+    const claimed = new Set<string>();
+    let gone = false;
+    const going = await asking(before, claimed, { isCancelled: () => gone });
+    const waiting = await asking(before, claimed);
+    waiting.tell(null);
+    gone = true;
+    going.tell(answer);
+    expect(await Promise.all([going.found, waiting.found])).toEqual([null, null]);
+    const later = await asking(before, claimed);
+    later.tell(null);
+    expect(await later.found).toBeNull();
+    expect(claimed.size).toBe(0);
+    const owner = await asking(before, claimed);
+    owner.tell(false);
+    expect((await owner.found)?.file).toBe(file);
+  });
+
+  it("gives one rollout to only one of two watchers that ask at the same time", async () => {
+    const before = snapshotSessions(root);
+    writeRollout(root, UUID_A, "/work");
+    const opts = { pollMs: 10, maxWaitMs: 50, cwd: "/work", claimed: new Set<string>(), isAnothers: async () => false };
+    const found = await Promise.all([watchForCodexSession(root, before, opts), watchForCodexSession(root, before, opts)]);
+    expect(found.filter((one) => one !== null)).toHaveLength(1);
+  });
+});
+
 describe("watchForCodexSession over a long wait", () => {
   const ONE_SECOND_MS = 1000;
   const ONE_MINUTE_MS = 60 * ONE_SECOND_MS;
@@ -277,7 +467,7 @@ describe("pickFreshSession with a scan", () => {
     const foreign = writeRollout(root, UUID_A, "/other");
     const scan = { startedAt: new Date(), metaCache: new Map(), foreign: new Set<string>() };
     expect(await pickFreshSession(root, before, "/work", undefined, scan)).toBeNull();
-    expect(scan.metaCache.get(foreign)).toEqual({ id: UUID_A, cwd: "/other" });
+    expect(scan.metaCache.get(foreign)).toEqual({ id: UUID_A, cwd: "/other", canBeSessions: true });
   });
 
   it("decides from the kept meta on a later poll", async () => {

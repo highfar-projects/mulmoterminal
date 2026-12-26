@@ -1,7 +1,9 @@
 // @vitest-environment node
+import { onEndedForGood } from "../../../../server/session/ended-for-good.js";
 import { describe, it, expect, vi } from "vitest";
 import type { Express } from "express";
-import { mountTmuxRoutes, type TmuxRouteDeps } from "../../../../server/infra/process/tmux-routes.js";
+import { endTmuxSession, mountTmuxRoutes, type TmuxRouteDeps } from "../../../../server/infra/process/tmux-routes.js";
+import { rememberSessionEnded } from "../../../../server/session/closed-sessions.js";
 
 interface FakeRes {
   statusCode: number;
@@ -24,7 +26,7 @@ function makeRes(): FakeRes {
   };
 }
 
-type Handler = (req: { headers: { origin?: string }; params: { id?: string } }, res: FakeRes) => unknown;
+type Handler = (req: { headers: { origin?: string }; params: { id?: string }; body?: unknown }, res: FakeRes) => unknown;
 type MountedHandler = (req: { headers: { origin?: string }; params: { id?: string }; method: string; path: string }, res: FakeRes) => unknown;
 
 // Mount with the given deps and hand back the two handlers by path — no HTTP server
@@ -59,8 +61,11 @@ function baseDeps(over: Partial<TmuxRouteDeps> = {}): TmuxRouteDeps {
     reapSession: vi.fn(),
     hasTmux: () => false,
     killTmux: vi.fn(),
-    requestCellClose: vi.fn(),
+    requestCellClose: vi.fn(() => () => undefined),
     markPlaced: vi.fn(),
+    // The announcement asks whether the session is still closed.
+    rememberClosed: vi.fn(rememberSessionEnded),
+    forgetQuestion: vi.fn(),
     announceCellClose: vi.fn(),
     heldSessionIds: async () => [],
     sweep: async () => ({ reaped: [], heldBack: 0, recent: 0, unclear: 0 }),
@@ -69,6 +74,51 @@ function baseDeps(over: Partial<TmuxRouteDeps> = {}): TmuxRouteDeps {
     ...over,
   };
 }
+
+it.each<[string, Partial<TmuxRouteDeps>, boolean, boolean]>([
+  ["its terminal here was ended", { reapSession: () => true }, true, true],
+  ["one that a server before this one left was ended", { hasTmux: vi.fn().mockReturnValueOnce(true).mockReturnValue(false), killTmux: () => true }, true, true],
+  ["tmux did not answer, so nothing was", {}, true, false],
+  ["the kill was refused", { hasTmux: () => true, killTmux: () => false }, false, false],
+])("tells an end from a session that is only not seen: %s", (_what, over, ended, wasKilled) => {
+  expect(endTmuxSession(baseDeps({ reapSession: () => false, ...over }), UUID, "stop")).toMatchObject({ ended, wasKilled });
+});
+
+describe("a session that is ended for good", () => {
+  it.each<[string, "terminate" | "close", unknown, boolean, boolean]>([
+    ["by its cell's button", "terminate", { closing: true }, false, true],
+    ["by asking for the close", "close", undefined, false, true],
+    ["not by a restart", "terminate", undefined, false, false],
+    ["not when tmux still holds it", "terminate", { closing: true }, true, false],
+  ])("is told to who keeps a record of its work, %s", async (_how, route, body, isHeld, isTold) => {
+    const told: string[] = [];
+    onEndedForGood((id) => told.push(id));
+    await mountAndCapture(baseDeps({ hasTmux: () => isHeld }))[route]({ headers: {}, params: { id: UUID }, body }, makeRes());
+    expect(told).toEqual(isTold ? [UUID] : []);
+  });
+});
+
+describe("what the session has asked the user", () => {
+  const asked = async (route: "terminate" | "close", body?: unknown, over: Partial<TmuxRouteDeps> = {}) => {
+    const deps = baseDeps(over);
+    await mountAndCapture(deps)[route]({ headers: {}, params: { id: UUID }, body }, makeRes());
+    return vi.mocked(deps.forgetQuestion).mock.calls;
+  };
+  it("goes with a session that ends, from its cell or from here", async () => {
+    expect(await asked("terminate", { closing: true })).toEqual([[UUID]]);
+    expect(await asked("close")).toEqual([[UUID]]);
+  });
+  it("goes without the cell being closed from here when the page says that it closes it", async () => {
+    const deps = baseDeps();
+    await mountAndCapture(deps).terminate({ headers: {}, params: { id: UUID }, body: { closing: true } }, makeRes());
+    expect([deps.requestCellClose, deps.rememberClosed].flatMap((spy) => vi.mocked(spy).mock.calls)).toEqual([]);
+  });
+  it("stays over a restart, over a page that does not say, and while the session has not ended", async () => {
+    expect(await asked("terminate", { closing: false })).toEqual([]);
+    expect(await asked("terminate")).toEqual([]);
+    expect(await asked("terminate", { closing: true }, { hasTmux: () => true })).toEqual([]);
+  });
+});
 
 // #3067. Ends the session AND closes its cell; terminate stays as it was for the cell's own restart.
 describe("mountTmuxRoutes — POST /api/session/:id/close", () => {
@@ -84,6 +134,7 @@ describe("mountTmuxRoutes — POST /api/session/:id/close", () => {
     expect(deps.requestCellClose).not.toHaveBeenCalled();
     expect(deps.reapSession).not.toHaveBeenCalled();
     expect(deps.markPlaced).not.toHaveBeenCalled();
+    expect(deps.rememberClosed).not.toHaveBeenCalled();
     expect(deps.announceCellClose).not.toHaveBeenCalled();
   });
 
@@ -106,6 +157,8 @@ describe("mountTmuxRoutes — POST /api/session/:id/close", () => {
     await settle();
     expect(res.payload).toEqual({ ok: true, ended: true });
     expect(deps.announceCellClose).not.toHaveBeenCalled();
+    // A cell sorted on screen before the announcement connects now, and has to find the close (#4216).
+    expect(deps.rememberClosed).toHaveBeenCalledWith(UUID);
     resolvers.forEach((resolve) => resolve([]));
     await settle();
     expect(deps.announceCellClose).toHaveBeenCalledWith(UUID);
@@ -120,6 +173,7 @@ describe("mountTmuxRoutes — POST /api/session/:id/close", () => {
     await close({ headers: {}, params: { id: UUID } }, res);
     await settle();
     expect(res.payload).toEqual({ ok: true, ended: false });
+    expect(deps.rememberClosed).not.toHaveBeenCalled();
     expect(deps.announceCellClose).not.toHaveBeenCalled();
     expect(heldSessionIds).not.toHaveBeenCalled();
   });
@@ -178,8 +232,11 @@ describe("mountTmuxRoutes — POST /api/session/:id/close", () => {
   it("asks for the cell to close BEFORE it reaps, then marks the session placed", async () => {
     const order: string[] = [];
     const deps = baseDeps({
-      requestCellClose: vi.fn(() => void order.push("requestCellClose")),
-      reapSession: vi.fn(() => void order.push("reap")),
+      requestCellClose: vi.fn(() => {
+        order.push("requestCellClose");
+        return () => void order.push("withdrawn");
+      }),
+      reapSession: vi.fn(() => order.push("reap") > 0),
       markPlaced: vi.fn(() => void order.push("markPlaced")),
     });
     const { close } = mountAndCapture(deps);
@@ -188,6 +245,15 @@ describe("mountTmuxRoutes — POST /api/session/:id/close", () => {
     expect(order).toEqual(["requestCellClose", "reap", "markPlaced"]);
     expect(deps.requestCellClose).toHaveBeenCalledWith(UUID);
     expect(res.payload).toEqual({ ok: true, ended: true });
+  });
+
+  it("leaves one that could not be ended its cell, or its wait for one", async () => {
+    const withdraw = vi.fn();
+    const deps = baseDeps({ hasTmux: () => true, requestCellClose: vi.fn(() => withdraw) });
+    const { close } = mountAndCapture(deps);
+    await close({ headers: {}, params: { id: UUID } }, makeRes());
+    expect(withdraw).toHaveBeenCalledTimes(1);
+    expect(deps.markPlaced).not.toHaveBeenCalled();
   });
 
   it("kills a leftover tmux orphan, and says so only when it is gone", async () => {
@@ -211,6 +277,7 @@ describe("mountTmuxRoutes — POST /api/session/:id/terminate", () => {
     await settle();
     expect(deps.requestCellClose).not.toHaveBeenCalled();
     expect(deps.markPlaced).toHaveBeenCalledWith(UUID);
+    expect(deps.rememberClosed).not.toHaveBeenCalled();
     expect(deps.announceCellClose).not.toHaveBeenCalled();
   });
 
@@ -237,6 +304,7 @@ describe("mountTmuxRoutes — POST /api/session/:id/terminate", () => {
     let alive = true; // the orphan is there until killTmux takes it
     const killTmux = vi.fn(() => {
       alive = false;
+      return true;
     });
     const { terminate } = mountAndCapture(baseDeps({ reapSession, killTmux, hasTmux: () => alive }));
     const res = makeRes();

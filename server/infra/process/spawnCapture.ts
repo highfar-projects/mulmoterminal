@@ -9,21 +9,33 @@ const execFileAsync = promisify(execFile);
 // answers.
 const DEFAULT_TIMEOUT_MS = 15_000;
 
+// Node's own default. A child that prints more is ended and reported as a failure, so a caller that
+// expects more has to say so.
+const DEFAULT_MAX_BYTES = 1024 * 1024;
+
 export interface Captured {
   status: number | null;
   stdout: string;
   stderr: string;
   /** Set when OUR timeout ended the child: its status then says nothing about what it ran. */
   timedOut?: true;
+  /** Set by the synchronous form when no child came to be, so nothing it was asked for was done. */
+  notStarted?: true;
 }
 
 // SYNCHRONOUS, and therefore only for callers that run at boot or between requests — a docker
 // label, a tmux probe, a keychain read. It blocks the event loop for as long as the child runs,
-// so anything reachable from an HTTP handler must use spawnCaptureAsync below instead.
+// so anything reachable from an HTTP handler must use spawnCaptureAsync below instead. The one
+// exception is a check that must hold for the write right after it, where an await would let the
+// answer change: that one is given a short timeoutMs.
 //
 // stderr is returned SEPARATELY, never folded in: callers here read stdout as data (a keychain
 // secret, a docker label), and a warning printed alongside a successful run would corrupt it.
-export function spawnCapture(bin: string, args: string[], options: { env?: NodeJS.ProcessEnv; cwd?: string; timeoutMs?: number } = {}): Captured {
+export function spawnCapture(
+  bin: string,
+  args: string[],
+  options: { env?: NodeJS.ProcessEnv; cwd?: string; timeoutMs?: number; input?: string } = {},
+): Captured {
   // `env` is spread over the CHILD's whole environment by the caller, never merged here: a caller
   // adding one variable and a caller replacing the environment are different intentions, and
   // silently merging would make the second impossible to express.
@@ -32,7 +44,8 @@ export function spawnCapture(bin: string, args: string[], options: { env?: NodeJ
   // default keeps the callers that never passed one (a docker label, a tmux probe) as they were.
   const { timeoutMs = DEFAULT_TIMEOUT_MS, ...rest } = options;
   const r = spawnSync(bin, args, { encoding: "utf8", timeout: timeoutMs, ...rest });
-  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+  const notStarted: Pick<Captured, "notStarted"> = r.error && !r.pid ? { notStarted: true } : {};
+  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", ...notStarted };
 }
 
 // The request-facing form. `claude mcp` is reached from GET and POST handlers, and the CLI can
@@ -47,7 +60,7 @@ export function spawnCapture(bin: string, args: string[], options: { env?: NodeJ
 export async function spawnCaptureAsync(
   bin: string,
   args: string[],
-  options: { cwd?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv } = {},
+  options: { cwd?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; maxBytes?: number } = {},
 ): Promise<Captured> {
   try {
     const { stdout, stderr } = await execFileAsync(bin, args, {
@@ -55,6 +68,7 @@ export async function spawnCaptureAsync(
       cwd: options.cwd,
       env: options.env,
       timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      maxBuffer: options.maxBytes ?? DEFAULT_MAX_BYTES,
     });
     return { status: 0, stdout, stderr };
   } catch (e) {

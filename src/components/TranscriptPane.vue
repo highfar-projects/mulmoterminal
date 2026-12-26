@@ -11,7 +11,9 @@
 // be worse at the one job it has. The header carries a reload for when you want the newest again.
 import { computed, nextTick, ref, watch } from "vue";
 import MarkdownProse from "./MarkdownProse.vue";
-import { groupTurnRows, toolBlockLabel, type TranscriptBlock } from "./transcriptBlocks";
+import CutHere from "./CutHere.vue";
+import OmittedToolRows from "./OmittedToolRows.vue";
+import { groupTurnRows, isOmissionBlock, toolBlockLabel, type TranscriptBlock } from "./transcriptBlocks";
 import type { TranscriptRow, TranscriptRowKind, TranscriptTurn, TranscriptView } from "../../common/transcriptView";
 import { isRecord } from "../../common/isRecord";
 import { isUnknownArray } from "../../common/isUnknownArray";
@@ -425,8 +427,9 @@ const label = toolBlockLabel;
             >
               <!-- A tool frame is a HEADER that opens: collapsed it says what ran, which is what a
                    reader wants from it nine times out of ten. -->
+              <OmittedToolRows v-if="isOmissionBlock(block)" :block="block" />
               <button
-                v-if="block.kind === 'tool'"
+                v-else-if="block.kind === 'tool'"
                 type="button"
                 data-testid="transcript-tool-toggle"
                 class="flex w-full cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-left text-[11px] text-dim hover:text-fg"
@@ -473,7 +476,7 @@ const label = toolBlockLabel;
                   <p v-else data-testid="transcript-text" class="m-0 whitespace-pre-wrap break-words text-[12px] italic leading-[1.5] text-dim">
                     {{ row.text }}
                   </p>
-                  <p v-if="row.clipped" :key="`clip-${rowIndex}`" class="m-0 text-[11px] text-dim">{{ t("transcriptPane.cutHere") }}</p>
+                  <CutHere v-if="row.clipped" />
                 </template>
               </template>
             </div>

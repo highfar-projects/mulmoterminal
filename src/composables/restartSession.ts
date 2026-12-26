@@ -46,15 +46,21 @@ export async function restartSession(sessionId: string | null, steps: RestartSte
  *  running any more" — not the 2xx, which only says the request was accepted (CodeRabbit on #1920).
  *  Strictly `=== true`: an unreadable body parses to `{}`, and jsonBody's own warning is that a
  *  caller recording success must not take that for an answer. Unconfirmed here costs a retry; a
- *  false confirmation costs a restart that silently did not happen. */
-export async function reapSessionOnServer(sessionId: string, host: string | null = null): Promise<boolean> {
+ *  false confirmation costs a restart that silently did not happen.
+ *
+ *  `closing` says that the session is not coming back, so what it has asked the user goes with it. */
+export async function reapSessionOnServer(sessionId: string, host: string | null = null, closing = false): Promise<boolean> {
   try {
     // DIVERGES FROM UPSTREAM (deliberate): SLOW_COMMAND_TIMEOUT_MS rather than the 8s default.
     // This tears down a pty AND its tmux session, and the deadline firing on a terminate that then
     // SUCCEEDS is the worst answer available here — it reads as reap-failed, so nothing reconnects
     // and the banner tells the user the old agent is still running when it is not. A genuinely hung
     // terminate only takes longer to report, which is the cheaper side to be wrong on.
-    const res = await fetchWithTimeout(sessionWritePath(host, sessionId, "terminate"), { method: "POST" }, SLOW_COMMAND_TIMEOUT_MS);
+    const res = await fetchWithTimeout(
+      sessionWritePath(host, sessionId, "terminate"),
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ closing }) },
+      SLOW_COMMAND_TIMEOUT_MS,
+    );
     if (!res.ok) {
       console.warn(`[restart] terminate ${sessionId} answered HTTP ${res.status}`);
       return false;

@@ -4,7 +4,9 @@ import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import type { AskQuestionEvent } from "../../../common/askQuestion";
 import type { BoardCell } from "../../../common/githubBoard";
+import QuestionPane from "../../../src/components/QuestionPane.vue";
 import { setQuestionPaneEnabled } from "../../../src/composables/questionPane";
+import { resetBoardReplies } from "../../../src/components/boardReplyState";
 
 const GithubBoardCellReply = (await import("../../../src/components/GithubBoardCellReply.vue")).default;
 
@@ -30,6 +32,7 @@ let answerStatus = 200;
 let releaseQuestion: (() => void) | null = null;
 
 beforeEach(() => {
+  resetBoardReplies();
   calls = [];
   replyStatus = 200;
   releaseReply = null;
@@ -130,6 +133,20 @@ describe("GithubBoardCellReply", () => {
     expect((input.element as HTMLInputElement).value).toBe("hello");
   });
 
+  it.each([
+    ["nothing came back", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["its answer was cut short", async () => new Response('{"err', { status: 409 })],
+  ])("keeps the text and says to look first when %s", async (_what, respond) => {
+    const w = mount(GithubBoardCellReply, { props: { cell: cell() } });
+    vi.stubGlobal("fetch", vi.fn(respond));
+    const input = w.get<HTMLInputElement>('[data-testid="board-cell-reply-input"]');
+    await input.setValue("hello");
+    await w.get("form").trigger("submit");
+    await flushPromises();
+    expect(w.get('[data-testid="board-cell-reply-error"]').text()).toContain("before you send it again");
+    expect(input.element.value).toBe("hello");
+  });
+
   it("does not ask for the question dialog while the question pane is off", async () => {
     mount(GithubBoardCellReply, { props: { cell: cell({ waiting: true }) } });
     await flushPromises();
@@ -178,11 +195,17 @@ describe("one write at a time", () => {
       .get('[data-testid="board-cell-reply"] section')
       .findAll("button")
       .find((button) => button.text().includes("Right"));
-    await right?.trigger("click");
+    expect(w.get("fieldset").attributes("disabled")).toBeDefined();
+    if (right?.element instanceof HTMLButtonElement) right.element.click();
     await flushPromises();
+    expect(right?.attributes("aria-pressed")).toBe("false");
     expect(urls()).not.toContain(`/api/question/${SESSION}/answer`);
     releaseReply?.();
     await flushPromises();
+    expect(w.get("fieldset").attributes("disabled")).toBeUndefined();
+    await right?.trigger("click");
+    await flushPromises();
+    expect(urls()).toContain(`/api/question/${SESSION}/answer`);
   });
 });
 
@@ -270,16 +293,60 @@ describe("a failed answer", () => {
       .find((button) => button.text().includes("Right"))
       ?.trigger("click");
     await flushPromises();
-    expect(pane().text()).toContain("Part of the answer");
+    expect(pane().text()).toContain("or part of it");
     currentQuestion = { ...question, toolUseId: "tool-2" };
     await w.get('[data-testid="board-cell-screen-load"]').trigger("click");
     await flushPromises();
-    expect(pane().text()).not.toContain("Part of the answer");
+    expect(pane().text()).not.toContain("or part of it");
     expect(
       pane()
         .findAll("button")
         .some((button) => button.text().includes("Right")),
     ).toBe(true);
+  });
+});
+
+describe("an answer that comes back after the next question was read", () => {
+  it.each([
+    ["picks", [[0]], 409],
+    ["words", "neither", 200],
+  ])("leaves that question up: %s", async (_how, answered, status) => {
+    setQuestionPaneEnabled(true);
+    answerStatus = status;
+    const w = mount(GithubBoardCellReply, { props: { cell: cell({ waiting: true }) } });
+    await flushPromises();
+    const others = vi.mocked(fetch).getMockImplementation();
+    let release = (): void => undefined;
+    vi.mocked(fetch).mockImplementation(async (...call) => {
+      if (String(call[0]).endsWith("/answer")) await new Promise<void>((resolve) => (release = resolve));
+      return others ? others(...call) : new Response("{}");
+    });
+    w.getComponent(QuestionPane).vm.$emit(typeof answered === "string" ? "say" : "answer", answered);
+    await flushPromises();
+    currentQuestion = { ...question, toolUseId: "tool-2" };
+    await w.get('[data-testid="board-cell-screen-load"]').trigger("click");
+    await flushPromises();
+    const pane = w.getComponent(QuestionPane);
+    const option = pane.get<HTMLButtonElement>('[data-testid="question-option"]');
+    const draft = pane.get('[data-testid="question-other"]');
+    const answersSent = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/answer")).length;
+    expect(pane.get("fieldset").attributes("disabled")).toBeDefined();
+    await draft.setValue("mine");
+    option.element.click();
+    pane.get<HTMLButtonElement>('[data-testid="question-other-btn"]').element.click();
+    await flushPromises();
+    expect(answersSent()).toBe(1);
+    expect(option.attributes("aria-pressed")).toBe("false");
+    release();
+    await flushPromises();
+    expect(pane.props()).toMatchObject({ event: { toolUseId: "tool-2" }, failure: null, busy: false });
+    expect(pane.get("fieldset").attributes("disabled")).toBeUndefined();
+    expect(pane.get<HTMLTextAreaElement>('[data-testid="question-other"]').element.value).toBe("mine");
+    await option.trigger("click");
+    await flushPromises();
+    release();
+    await flushPromises();
+    expect(answersSent()).toBe(2);
   });
 });
 
@@ -315,5 +382,69 @@ describe("after the panel closes", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(calls).toHaveLength(before);
     vi.useRealTimers();
+  });
+});
+
+// Another screen in front takes the board away, and coming back makes a new one (#4320).
+describe("on a board that was left and opened again", () => {
+  const openBoard = (session = SESSION) => mount(GithubBoardCellReply, { props: { cell: cell({ session }) } });
+  type Board = ReturnType<typeof openBoard>;
+  const box = (board: Board) => board.get<HTMLInputElement>('[data-testid="board-cell-reply-input"]');
+  const sendAndLeave = async (typed: string): Promise<void> => {
+    const board = openBoard();
+    await box(board).setValue(typed);
+    await board.get("form").trigger("submit");
+    await flushPromises();
+    board.unmount();
+  };
+
+  it("a reply not sent yet is still there, for its own session only", async () => {
+    const board = openBoard();
+    await box(board).setValue("half written");
+    board.unmount();
+    expect(box(openBoard()).element.value).toBe("half written");
+    expect(box(openBoard("another-session")).element.value).toBe("");
+  });
+
+  it("one still being sent cannot be sent again, and is gone once it has arrived", async () => {
+    replyStatus = 0;
+    await sendAndLeave("on its way");
+    const board = openBoard();
+    expect(box(board).element.value).toBe("on its way");
+    expect(board.get("[data-testid=board-cell-reply-send]").attributes("disabled")).toBeDefined();
+    releaseReply?.();
+    await flushPromises();
+    expect(box(board).element.value).toBe("");
+  });
+
+  it("what was typed after the one being sent stays", async () => {
+    replyStatus = 0;
+    await sendAndLeave("first");
+    const board = openBoard();
+    await box(board).setValue("second");
+    releaseReply?.();
+    await flushPromises();
+    expect(box(board).element.value).toBe("second");
+  });
+
+  it("one that did not arrive says so", async () => {
+    replyStatus = 409;
+    await sendAndLeave("refused");
+    const board = openBoard();
+    expect(box(board).element.value).toBe("refused");
+    expect(board.get("[data-testid=board-cell-reply-error]").text()).toBe("no live terminal");
+  });
+
+  it("an answer in own words is still there for its question, and not for the next one", async () => {
+    setQuestionPaneEnabled(true);
+    const openAsking = async () => {
+      const board = mount(GithubBoardCellReply, { props: { cell: cell({ waiting: true }) } });
+      await flushPromises();
+      return board.get<HTMLTextAreaElement>("[data-testid=question-other]");
+    };
+    await (await openAsking()).setValue("neither");
+    expect((await openAsking()).element.value).toBe("neither");
+    currentQuestion = { ...question, toolUseId: "tool-2" };
+    expect((await openAsking()).element.value).toBe("");
   });
 });

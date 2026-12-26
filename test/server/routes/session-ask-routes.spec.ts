@@ -8,7 +8,7 @@ import type { AskQuestionEvent } from "../../../common/askQuestion.js";
 import type { TurnSnapshot } from "../../../common/turnCorrelation.js";
 import { mountSessionAskRoutes } from "../../../server/routes/session-ask-routes.js";
 import { createSpawnedSessions, type SpawnedSessions } from "../../../server/session/spawned-sessions.js";
-import { InputBlockedError, type SendOptions } from "../../../server/backends/remoteHost/terminalInput.js";
+import { InputBlockedError, SubmitLostError, type SendOptions } from "../../../server/backends/remoteHost/terminalInput.js";
 import { SESSION_HEADER } from "../../../server/backends/files/presentPathRoot.js";
 import { askTag } from "../../../server/routes/sessionAsk.js";
 
@@ -52,6 +52,7 @@ const nonces: string[] = [];
 // Advances on every read, so a wait that never sees its reply reaches its deadline.
 const TICK_MS = 1000;
 let clock_ms = 0;
+let settling = false;
 
 function routes(): { sendRoute: Handler; waitRoute: Handler } {
   const map: Record<string, Handler> = {};
@@ -63,6 +64,7 @@ function routes(): { sendRoute: Handler; waitRoute: Handler } {
     permissionPending: () => permissionPending,
     turnReader: () => turnReader(),
     sleep: async () => undefined,
+    isSettling: () => settling,
     now: () => (clock_ms += TICK_MS),
     nonce: () => nonces.shift() ?? "nonce000",
   });
@@ -140,7 +142,7 @@ describe("sendToSession", () => {
     send.mockImplementationOnce(async (_id, _text, options) => {
       if (await options.blocked?.()) throw new InputBlockedError();
     });
-    expect(await call(routes().sendRoute, request({ session: CHILD, message: "hi" }))).toMatch(/permission prompt; nothing was sent/);
+    expect(await call(routes().sendRoute, request({ session: CHILD, message: "hi" }))).toMatch(/a permission prompt or .*; nothing was sent/);
     expect(spawned.lastSentTo(CHILD)).toBeUndefined();
   });
 
@@ -158,6 +160,13 @@ describe("sendToSession", () => {
     expect(message).toMatch(/Could not send.*no live pty/);
     expect(spawned.lastSentTo(CHILD)).toBeUndefined();
   });
+});
+
+it("remembers a text that may have been submitted, so that its reply can be waited for", async () => {
+  nonces.push("maybe001");
+  send.mockRejectedValueOnce(new SubmitLostError(CHILD));
+  expect(await call(routes().sendRoute, request({ session: CHILD, message: "hi" }))).toMatch(/look there before you send it again/);
+  expect(spawned.lastSentTo(CHILD)).toBe(`hi${askTag("maybe001")}`);
 });
 
 describe("waitForSessionReply", () => {
@@ -210,4 +219,15 @@ describe("waitForSessionReply", () => {
     expect(res.payload).toBeUndefined();
     readTurn.mockImplementation(async () => turns.shift() ?? { prompt: null, reply: null });
   });
+});
+
+it("asks to be called again while it is not known yet who started a session, and says at once what cannot change", async () => {
+  settling = true;
+  const { sendRoute, waitRoute } = routes();
+  const unknown = "5d0c1c52-9999-4999-8999-999999999999";
+  expect(await call(sendRoute, request({ session: unknown, message: "hi" }))).toMatch(/Call this again/);
+  expect(await call(waitRoute, request({ session: unknown }))).toMatch(/Call this again/);
+  expect(await call(waitRoute, request({ session: CALLER }))).toMatch(/your own session/);
+  settling = false;
+  expect(await call(waitRoute, request({ session: unknown }))).toMatch(/not started by you/);
 });

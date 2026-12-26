@@ -74,6 +74,36 @@ const settle = async () => {
 };
 const ROW = { id: "0b8f0a0e-7c55-4c1e-9e0a-3f1d2c4b5a69", title: "fix the parser", mtime: 1 };
 
+// The remote terminal may still wait for its host, and takes the keyboard only when nothing has it (#4239).
+describe("focus when the panel closes over a remote launch", () => {
+  const openedFrom = async (): Promise<{ w: VueWrapper; opener: HTMLElement }> => {
+    const opener = document.body.appendChild(document.createElement("button"));
+    opener.focus();
+    const w = await mountPanel();
+    await pickHost(w, "lx");
+    w.find<HTMLElement>('[data-testid="remote-launch"] [data-testid="cell-dir-input"]').element.focus();
+    return { w, opener };
+  };
+  const launch = (w: VueWrapper, how: string): void => w.findComponent({ name: "RemoteLaunchForm" }).vm.$emit(how, {});
+
+  it.each(["start", "resume"])("does not go back to the opener: %s", async (how) => {
+    const { w, opener } = await openedFrom();
+    launch(w, how);
+    w.unmount();
+    expect(document.activeElement).toBe(document.body);
+    opener.remove();
+  });
+
+  it.each(["start", "resume"])("goes back to it when the launch placed nothing and the panel is closed later: %s", async (how) => {
+    const { w, opener } = await openedFrom();
+    launch(w, how);
+    await flushPromises();
+    w.unmount();
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+  });
+});
+
 describe("the launch panel's host picker", () => {
   it("is absent when no remote host is configured, leaving the panel as it was", async () => {
     stubFetch([]);
@@ -99,7 +129,7 @@ describe("the launch panel's host picker", () => {
     await typeDir(w, "/srv/app");
     await w.find('[data-testid="remote-agent-codex"]').trigger("click");
     await w.find('[data-testid="remote-launch"]').trigger("submit");
-    expect(w.emitted("start-remote")).toEqual([[{ host: "lx", dir: "/srv/app", agent: "codex" }]]);
+    expect(w.emitted("start-remote")?.map(([value]) => value)).toEqual([{ host: "lx", dir: "/srv/app", agent: "codex" }]);
     expect(w.emitted("start")).toBeUndefined();
   });
 
@@ -255,7 +285,7 @@ describe("the launch panel's host picker", () => {
     const input = () => (w.find('[data-testid="remote-launch"] [data-testid="cell-dir-input"]').element as HTMLInputElement).value;
     expect(input()).toBe("/home/u/repo");
     await w.find('[data-testid="remote-launch"]').trigger("submit");
-    expect(w.emitted("start-remote")).toEqual([[{ host: "lx", dir: "/home/u/repo", agent: "claude" }]]);
+    expect(w.emitted("start-remote")?.map(([value]) => value)).toEqual([{ host: "lx", dir: "/home/u/repo", agent: "claude" }]);
     await w.find('[data-testid="remote-host-picker"] [role="radio"]').trigger("click");
     await flushPromises();
     expect((w.find('[data-testid="cell-launch"] [data-testid="cell-dir-input"]').element as HTMLInputElement).value).toBe("/home/me/workspace");
@@ -288,7 +318,7 @@ describe("the launch panel's host picker", () => {
       await rows(w)[0]?.trigger("click");
       await rows(w)[1]?.trigger("click");
       await rows(w)[2]?.trigger("click");
-      expect(w.emitted("start-remote")).toEqual([[{ host: "lx", dir: "/srv/app-wt/free", agent: "claude" }]]);
+      expect(w.emitted("start-remote")?.map(([value]) => value)).toEqual([{ host: "lx", dir: "/srv/app-wt/free", agent: "claude" }]);
       expect(w.emitted("resume-remote")).toEqual([[{ host: "lx", id: SESSION, cwd: "/srv/app-wt/idle", agent: "codex" }]]);
     });
 
@@ -299,7 +329,7 @@ describe("the launch panel's host picker", () => {
       await w.find('[data-testid="remote-wt-start"]').trigger("click");
       await flushPromises();
       expect(creates).toEqual([{ url: "/remote/lx/api/worktrees/create?cwd=%2Fsrv%2Fapp", body: { repoDir: "/srv/app", task: "fix-login" } }]);
-      expect(w.emitted("start-remote")).toEqual([[{ host: "lx", dir: "/srv/app-wt/fix-login", agent: "claude" }]]);
+      expect(w.emitted("start-remote")?.map(([value]) => value)).toEqual([{ host: "lx", dir: "/srv/app-wt/fix-login", agent: "claude" }]);
       expect((w.find('[data-testid="remote-wt-task"]').element as HTMLInputElement).value).toBe("");
     });
 

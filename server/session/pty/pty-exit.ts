@@ -10,6 +10,8 @@
 // here sends one (node-pty's `kill()` sends SIGHUP), so it came from outside — macOS ending a
 // process under memory pressure, in the reported case. Reaping there kills a tmux session with a
 // live agent in it, and forgets the title, which is what drops the row from the phone's list.
+import { noteClientLost } from "../agents-at-work.js";
+import { noteTerminalLost } from "./lost-terminals.js";
 import { markSessionPlaced, ptys } from "../registry.js";
 import { retireRolloutHook } from "../activity/completion-hooks.js";
 import { shouldCloseEndedCell } from "../../../common/endedCellClose.js";
@@ -19,6 +21,8 @@ import { parsePaneExitRecord } from "../../infra/process/tmux-pane-exit.js";
 import { traceTmux } from "../../infra/tmux-trace.js";
 import { sendExitAndClose, type PtyExitReport } from "../ws-frames.js";
 import { announceOnceTmuxLacks } from "../cell-close-announce.js";
+import { rememberSessionEnded } from "../closed-sessions.js";
+import { forgetQuestionOf } from "../asked/asked-on-host.js";
 import { announcesCellClose } from "../cell-close-rules.js";
 import type { PtyEntry } from "../types.js";
 
@@ -73,11 +77,13 @@ function decidePtyExit(sessionId: string, exiting: PtyEntry): PtyExitDisposition
  * the spawners already receive it from — and because it is the half that must NOT run for a session
  * that is still alive.
  */
-function applyPtyExit(sessionId: string, disposition: PtyExitDisposition, reap: (id: string) => void): void {
+function applyPtyExit(sessionId: string, entry: PtyEntry, disposition: PtyExitDisposition, reap: (id: string) => void): void {
   if (disposition === "keep") {
     // The entry has to go even though the session stays: `ptys.has()` is what every reconnect path
     // reads as "there is a live pty here", and a dead one left in the table would be reused instead
     // of reattached.
+    noteClientLost(sessionId);
+    noteTerminalLost(sessionId, entry);
     ptys.delete(sessionId);
     // NOT forgetAnsweredQuestion here: this is the branch where the SESSION survives (tmux is still
     // running, a reattach makes a new pty for it), so the dialog on screen is the same one and the
@@ -150,8 +156,14 @@ export function reportPtyExit(
     })
   ) {
     markSessionPlaced(sessionId);
-    if (announcesCellClose(entry.agent, closeAsked, !entry.tmux && !!exit.signal)) void announceOnceTmuxLacks(sessionId, tmuxHeldSessionIdsAsync);
+    // A requested exit can come after the id has a new session, whose question this would be.
+    if (disposition === "reap") forgetQuestionOf(sessionId);
+    if (announcesCellClose(entry.agent, closeAsked, !entry.tmux && !!exit.signal)) {
+      // Before the reap publishes the sessions, which can bring the cell on screen ahead of the announcement.
+      rememberSessionEnded(sessionId);
+      void announceOnceTmuxLacks(sessionId, tmuxHeldSessionIdsAsync);
+    }
   }
-  applyPtyExit(sessionId, disposition, reap);
+  applyPtyExit(sessionId, entry, disposition, reap);
   return disposition;
 }

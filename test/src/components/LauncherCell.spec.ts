@@ -1,11 +1,14 @@
 import { describe, it, expect, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import LauncherCell from "../../../src/components/LauncherCell.vue";
+import { sessionExitOf } from "../../../src/composables/serverMessage";
 import { setRemoteServer } from "../../../src/composables/remoteServer";
 
 // Stub the terminal so no xterm/WebSocket is needed; it just forwards the props the
 // cell passes and can emit session/exit.
 const pick = vi.hoisted(() => vi.fn(async () => {}));
+const release = vi.hoisted(() => vi.fn());
+const readOutput = vi.hoisted(() => vi.fn(() => "all of the output"));
 vi.mock("../../../src/composables/useHeaderAction", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../src/composables/useHeaderAction")>()),
   pickFileInto: pick,
@@ -14,9 +17,10 @@ vi.mock("../../../src/composables/useHeaderAction", async (importOriginal) => ({
 vi.mock("../../../src/components/Terminal.vue", () => ({
   default: {
     name: "TerminalView",
-    props: ["persistKey", "sessionId", "connectKey", "cwd", "launcher", "hideHeader", "pathMenuPicker", "outputsMenu"],
+    props: ["persistKey", "sessionId", "opened", "connectKey", "cwd", "launcher", "hideHeader", "pathMenuPicker", "outputsMenu"],
     emits: ["session", "exit"],
-    template: '<div class="stub-term" />',
+    template: '<div class="stub-term"><slot name="header-actions" /></div>',
+    methods: { readOutput, release },
   },
 }));
 
@@ -38,8 +42,13 @@ describe("LauncherCell header zoom", () => {
     const w = mountCell();
     expect(w.find(".cell-cmd").text()).toContain("zsh");
     const term = w.findComponent({ name: "TerminalView" });
-    expect(term.props("launcher")).toEqual({ index: 1 });
+    expect(term.props("launcher")).toEqual({ index: 1, label: "zsh" });
     expect(term.props("cwd")).toBe("/work/proj");
+  });
+
+  it("tells its terminal whether the user has just opened the session (#4216)", () => {
+    const openedOf = (extra: Record<string, unknown>) => mountCell(extra).findComponent({ name: "TerminalView" }).props("opened");
+    expect([openedOf({ session: "s1", opened: true }), openedOf({ session: "s1" })]).toEqual([true, false]);
   });
 
   // The path menu is on every cell (#2364). A launcher's terminal is durable, so Insert a file path
@@ -93,6 +102,33 @@ describe("LauncherCell header zoom", () => {
     expect(mountCell().findComponent({ name: "TerminalView" }).props("outputsMenu")).toBe(true);
   });
 
+  // The output is read from this server, which does not hold a remote cell's session.
+  it("offers the whole output while its shell runs on this machine (#782)", async () => {
+    const offered = (w: ReturnType<typeof mountCell>) => w.find('[data-testid="terminal-history-open"]').exists();
+    const running = mountCell({ session: "s1" });
+    expect([offered(running), offered(mountCell()), offered(mountCell({ session: "s1", remoteHost: "studio" }))]).toEqual([true, false, false]);
+    running.findComponent({ name: "TerminalView" }).vm.$emit("exit", 0, sessionExitOf({ ended: true }));
+    await flushPromises();
+    expect(offered(running)).toBe(false);
+  });
+
+  it("shows its own terminal's text, wrapped lines joined, when the session has no tmux, and keeps it open past the exit (#782)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ text: null }))),
+    );
+    const w = mountCell({ session: "s1" });
+    await w.find('[data-testid="terminal-history-open"]').trigger("click");
+    await vi.waitFor(() => expect(document.querySelector<HTMLTextAreaElement>('[data-testid="terminal-history-text"]')?.value).toBe("all of the output"));
+    expect(readOutput).toHaveBeenCalledWith({ joinWrapped: true });
+    w.findComponent({ name: "TerminalView" }).vm.$emit("exit", 0, sessionExitOf({ ended: true }));
+    await flushPromises();
+    expect(w.find('[data-testid="terminal-history-open"]').exists()).toBe(false);
+    expect(document.querySelector<HTMLTextAreaElement>('[data-testid="terminal-history-text"]')?.value).toBe("all of the output");
+    w.unmount();
+    vi.unstubAllGlobals();
+  });
+
   it("tells the terminal it has a path-menu picker unless it is a thumbnail", () => {
     expect(mountCell().findComponent({ name: "TerminalView" }).props("pathMenuPicker")).toBe(true);
     expect(mountCell({ zoomed: true, expanded: false }).findComponent({ name: "TerminalView" }).props("pathMenuPicker")).toBe(false);
@@ -104,6 +140,25 @@ describe("LauncherCell header zoom", () => {
     await w.find('[aria-label="Close terminal"]').trigger("click");
     expect(w.emitted("toggle-expand")).toHaveLength(1);
     expect(w.emitted("close")).toHaveLength(1);
+  });
+
+  // The phone and POST /api/session/:id/close ask for the cell to go (#4360).
+  it("closes when the server ended the program on request, letting go of its terminal first", async () => {
+    release.mockClear();
+    const w = mountCell({ session: "s1" });
+    release.mockImplementationOnce(() => expect(w.emitted("close")).toBeUndefined());
+    w.findComponent({ name: "TerminalView" }).vm.$emit("exit", 0, sessionExitOf({ ended: true, closedOnRequest: true }));
+    await flushPromises();
+    expect(release).toHaveBeenCalledOnce();
+    expect(w.emitted("close")).toHaveLength(1);
+  });
+
+  it("keeps its result and Relaunch when the program ended by itself", async () => {
+    const w = mountCell({ session: "s1" });
+    w.findComponent({ name: "TerminalView" }).vm.$emit("exit", 0, sessionExitOf({ ended: true }));
+    await flushPromises();
+    expect(w.emitted("close")).toBeUndefined();
+    expect(w.find('[aria-label="Relaunch"]').exists()).toBe(true);
   });
 
   it("zooms on a header-background click in the normal grid (mirrors clicking the body)", async () => {

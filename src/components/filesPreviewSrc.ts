@@ -100,12 +100,8 @@ export function previewTabUrl(kind: FilePreviewKind, cwd: string | null, pathRel
   return `${route}?${browseQuery(cwd, pathRel)}`;
 }
 
-/** Fork-only: the same tab for a file on a remote host (a WSL peer), through this host's byte proxy,
- *  which forwards the remote's document with the remote's own sandbox and `nosniff` (#3506). Upstream
- *  offers no tab on a remote cell, since a tab is this server's page; the proxy already serves every
- *  kind below to the pane's Preview, so the tab is only that URL without `embed`. Not an HTML page,
- *  whose tab route the proxy does not serve, and not a file outside the root, whose `within` is not
- *  a query the proxy passes. */
+/** The same tab for a file on a remote host, through the byte proxy (#4211). None for what the proxy has no route
+ *  for: an HTML page, and a file outside the root. */
 export function remotePreviewTabUrl(host: string, kind: FilePreviewKind, cwd: string | null, pathRel: string): string | null {
   if (kind === "html" || isOutsidePath(pathRel)) return null;
   const url = previewTabUrl(kind, cwd, pathRel);

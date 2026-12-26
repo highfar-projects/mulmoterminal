@@ -1012,6 +1012,15 @@ itself — a shell, or Codex's normal screen — scrolls through tmux: a wheel-u
 copy-mode, where keys move through the history instead of reaching the program. While a pane is
 in it, the cell shows a **"Viewing history" banner** with a **Back to input** button; `q` works
 too. Leaving sends nothing to the program, and keys typed right after the button are not lost.
+A message sent from elsewhere (the chat, a board reply, your phone, another agent) reaches the
+program while history is shown, and closes it; an answer to a permission prompt, or to a question asked
+through `askUser`, is refused there. A question left open while the server restarted is answered in its terminal only.
+In a terminal you have split with tmux they reach the agent only while its pane is the current one,
+so nothing meant for the agent runs in your own shell; only the phone types into the pane it shows.
+A message whose Enter would answer an open question or permission prompt is not sent, except from the phone, which shows it.
+Messages are typed one after another, whoever they are from. When one was left in the input box without its Enter, what the app sends
+by itself (a review's result, a watched app's change) waits until the next message has gone out or Stop has emptied the box, for five
+minutes at most.
 In an agent cell whose conversation can be read (Claude, Codex, Cursor, Copilot, Grok,
 Antigravity), reaching the **top** of that history adds a second button under the banner,
 **Earlier messages in the conversation view**: it leaves copy-mode and opens the cell's
@@ -1214,11 +1223,13 @@ The Settings modal (the gear button) persists per-user UI choices to `~/.mulmote
 | `terminalSubmit` | Which bytes Claude reads as **submit** vs **newline**: `"cr"` (default — Enter submits, Shift+Enter makes a newline) or `"esc-cr"` (for a Claude Code rebound the other way). Applies to the keyboard **and** the phone remote-view submit, for **Claude sessions only** (shell/codex keep plain Enter). See the [Configuration guide](https://receptron.github.io/mulmoterminal/guide/en/config.html#terminal-submit). Settings → **Terminal keys** offers both, worded as behaviour. |
 | `copyOnSelect` | `true` puts a **mouse selection on the clipboard the moment it settles**, with no key pressed (the PuTTY / iTerm2 behaviour). **Off by default** — it changes the clipboard when you may only have meant to highlight something. There is a checkbox in Settings → **Terminal keys**, applied at once; a hand edit of the file needs a **server restart, then a tab reload** (the server reads this file once at startup, and the browser reads the value from it on load). Composes with the `copy` keymap action rather than replacing it. Over plain `http://` the browser gives a page no clipboard access, so a fallback asks xterm to copy instead; see the [Configuration guide](https://receptron.github.io/mulmoterminal/guide/en/config.html#copy-on-select). |
 | `fileLinkOpensPane` | `false` keeps a **file path clicked on the tiled grid** on its old route — a new tab, or the in-app Files view — unless a pane is already open beside that cell. **On by default**: the click opens the Files pane beside the tile that printed the path, the way the tile's menu would, or moves it there. Beside an enlarged cell nothing changes either way. Settings → Terminal keys has a checkbox |
+| `conversationPaneCoversTerminal` | `true` opens the **conversation pane over the enlarged terminal** instead of beside it. **Off by default.** The pane's expand button switches between the two either way. Settings → **Terminal keys** has a checkbox |
 | `questionPaneEnabled` | `true` offers a Claude session's **`AskUserQuestion` choices as buttons** in a pane beside the enlarged terminal. **The terminal's own dialog stays** and the pane drives it — a click presses the arrow keys and Enter in the real dialog, so either end can answer and the first one wins. Claude sessions only (the choices arrive on Claude Code's hooks). A **single** question can also be answered in your own words — a text box under the buttons writes into the dialog's own `Type something` row; several questions at once, or a multi-select one, get buttons only, and `Chat about this` stays in the terminal. **Off by default** — it lets a pane type into your terminal. Checkbox in Settings → **Terminal keys**, applied at once (the server re-reads the file per question). See the [Feature reference](https://receptron.github.io/mulmoterminal/guide/en/features.html#question-pane). |
 | `decisionDigest` | Keep a **Markdown digest of the decisions this project's sessions asked for**, refreshed at startup and every few hours, so an agent can read what has already been decided before asking something similar. Written to `~/.mulmoterminal/decisions/<project>.md` (never into your repository) and served to agents by the bundled `mulmoterminal-decisions` skill. **Off by default** — it is a vision-stage idea, and it writes a file that would otherwise not exist. The digest holds dated facts, never inferred rules. Settings → **Sessions and background tasks** has the switch. |
 | `issueWorkComments` | Let a cell **comment on the issue it is working on**: **one comment**, posted when the work starts and then **edited** as the PR opens and merges (closing the issue if the forge has not already), each milestone stamped in UTC. The comment names the working **directory** it happened in — the folder name only, never the path — so a reader can tell which clone, and two terminals do not start the same issue twice. It says it came from MulmoTerminal. CI is deliberately not reported: it is on the PR already, and it flaps. **Off by default**; it writes to the forge, often on somebody else's issue. Needs the matching CLI logged in — `gh` for GitHub, `glab` for gitlab.com and any host declared in `gitlabHosts`. See the [Configuration guide](https://receptron.github.io/mulmoterminal/guide/en/config.html#issue-work-comments). Editable in Settings → **GitHub and GitLab**. |
 | `prWorkdirFooter` | Ends a PR body with `work in <clone>` — the directory name of the clone the work happened in, so a PR says which of several side-by-side checkouts produced it. Applies to **both** paths that open PRs here: **⧉ Open PR** appends it to the PR it creates, and every Claude session is told to end the bodies it writes with the same line (the name is resolved by the server, so a session inside a managed worktree still names the main checkout). **On by default**; set `false` to opt out, from Settings → **GitHub and GitLab** or the file — read per PR and per session spawn, so no restart is needed, and a second MulmoTerminal beside this one sees the change too. Appending is idempotent: an existing PR never gets a second copy. |
 | `appendSystemPrompt` | Whether a spawned Claude session is asked to end a reply with a **closing summary** — what was asked, what was achieved, what was not (see [Closing summary](#closing-summary)). **On by default**; set `false` to opt out, and a directory's `.mulmoterminal.json` outranks this. Settings → **Sessions and background tasks** has the switch. Read per spawn, so no restart is needed, though a session already running keeps what it was launched with. `true` / `false` only. |
+| `missingDir` | What the launch form does when you start something in a folder that does not exist: `"ask"` (default — offers to create it, to create it and run `git init`, or to cancel, with a box to remember the answer), `"create"`, `"create-git"`, or `"refuse"` (never creates one). With `"create"` and `"create-git"` a mistyped path is created too. Settings → **Sessions and background tasks** |
 | `autoDirIcon` | Whether a project that sets no `icon` shows the favicon its repository already ships (`public/favicon.svg`, `apple-touch-icon.png`, a web manifest — first hit wins, ordered by how the image survives at 14px). **On by default**; Settings → **Directory appearance** has the switch. A single project opts out with `"icon": false` in its own `.mulmoterminal.json`, which this does not override. A key that was written and got it wrong shows nothing rather than falling back — a broken setting has to look broken. `true` / `false` only. |
 | `cockpitLines` | `{ summary, prompt, response }` — how many lines each **cockpit-roster** row shows before it clamps (default `2` / `2` / `3`, each clamped to `1`–`20`). Raising them trades how many sessions fit on screen for reading a long one in place. Three steppers in Settings → **Waiting rows**. |
 | `cockpitCompact` | `true` cuts each cockpit-roster row to its header and one line naming the session (memo, `/rename` name, AI title or last prompt). Default `false`. A checkbox in Settings → **Waiting rows**. |
@@ -2009,6 +2020,9 @@ Each issue's and PR's number, title, state, labels, dates and counts live in
 `~/.mulmoterminal/repo-stats/<owner>__<repo>.json` (never bodies, comments or authors); opening a
 repository starts an incremental sync through `gh api graphql`, and a system task refreshes every
 stored repository every six hours unless `repoInsightsRefreshEnabled` is `false`.
+**Bottleneck report** there starts the bundled `mulmoterminal-repo-report` skill on the repository: its
+`collect.mjs` computes where open PRs' time goes, whose turn it was and which files keep needing fixes, and
+the agent explains it and files the findings you pick.
 Classification rules: `common/repoInsightsRules.ts`. Backed by `GET /api/github/insights`.
 
 **Which clone a repo's work happens in.** `GET /api/repo-dirs` answers the reverse of the
@@ -2331,6 +2345,12 @@ narrow and tall for one record you are discussing — and each position keeps it
   terminal standing in it. One with none of those gets a **Remove** button (the worktree and its
   merged branch); nothing is removed automatically. Gitignored files (a local `.env`, `node_modules/`)
   do not hold a worktree back, but they go with it, so the row and the confirmation name them.
+- **Overview** — the inbox icon on the toolbar (`/overview`, with the number waiting on it) lists every session,
+  over every project, that has stopped for you. Claude's questions are answered there, with a button or in
+  your own words; a permission prompt has a button to its terminal. It lists what the
+  agent reports: not a question in plain text, a dialog that opened while the server was down, or an approval of a
+  Codex session started with a prompt, on Windows, or without its hook trusted. Below, one line per repository says how many
+  sessions are waiting and working.
 - **Automations** — **More features** → **Automations** lists everything the scheduler runs: the
   built-in tasks (collection and feed refresh, one per folder, folded into one row; Google
   Calendar sync; the dev worklog) and your own tasks from `config/scheduler/tasks.json`. Each shows
@@ -2396,8 +2416,8 @@ narrow and tall for one record you are discussing — and each position keeps it
   screen, from `GET /api/transcript/view`. A Claude cell runs on the alternate screen, so the
   terminal keeps no scrollback worth scrolling; this reads the agent's own transcript instead,
   and **scrolling up walks the session back to its first turn**, a page at a time.
-  - It **takes the terminal's place when you open it** — the one pane that does, because reading
-    is its whole subject. The expand button puts the terminal back beside it.
+  - It opens **beside the terminal**, so you can read it and type at once. The expand button gives it
+    the terminal's place; `conversationPaneCoversTerminal` makes it open that way every time.
   - **A frame per speaker**: what you asked in one, what the agent answered in another, named
     ("You" / "Claude"). The reply is **rendered markdown** — headings, lists, tables, fenced
     code — not the characters it is written with.
@@ -2698,11 +2718,13 @@ name in `MULMOTERMINAL_HOST` / `MULMOTERMINAL_ALLOWED_ORIGINS`, against DNS rebi
 | `POST /api/npm-package` | The published npm package the dir belongs to (the nearest `package.json` up to the git root, not `private` and not published elsewhere via `publishConfig`, whose latest version on the npm registry names this checkout's repository). Asking sends the package's name to `registry.npmjs.org`, and only when the checkout has a git remote or a `repository` field to compare against; a name kept private only by an `.npmrc` cannot be seen, and a name never published at all is still asked about, since publication is what the question finds out, linked beside the cell's path with the npm logo. |
 | `GET /api/worktrees?cwd=` · `GET /api/worktrees/diff?cwd=` | List managed worktrees / diff one vs its base. |
 | `POST /api/worktrees/create` · `/remove` · `/push` · `/pr` | Create on `agent/<slug>` — or, with `issue: <N>`, on `issue/<N>-<slug>` forked from a freshly fetched `origin/<base>`; remove (managed root only), push, open a PR (`gh`, else compare URL). |
+| `GET /api/overview` | The Overview screen: sessions stopped on a question or a permission prompt (longest wait first, with the question), and per repository how many are waiting, working and idle. |
 | `GET /api/prs` · `GET /api/issues` | Open PRs / issues across the configured `prRepos` — `gh` for github.com entries, `glab` for gitlab.com and any host declared in `gitlabHosts`. |
 | `GET /api/github/board` · `GET /api/github/board/detail` | The experimental board: per configured GitHub repo, cards joining issues, the PRs that close them and the live cells on their branch, each in a progress column; and one card's issue body, checks and reviews (`?repo=owner/repo&issue=N&pr=M`, at least one number; a repo not in `prRepos` is a 404). GitHub only. |
 | `GET /api/github/insights/repos` · `GET /api/github/insights` · `POST /api/github/insights/sync` | Development insights: the repos it may read (configured GitHub repos, repos a cell is in, repos already stored), one repo's report with its sync status (`?repo=owner/repo`; any other repo is a 404), and starting an incremental sync (`{ "repo": "owner/repo" }`, answers 202 at once). |
 | `GET /api/repo-dirs` | Which saved directories clone which GitHub repo, ordered, with the recorded choice per repo. |
-| `GET /api/terminal/:sessionId/screen` · `POST /api/terminal/:sessionId/reply` | A session's current screen as plain text (the phone's capture), and one line typed into it with Enter (`{ text }`, the phone's sanitizer: control bytes stripped, bracketed paste, a separate Enter; the input box is not cleared). A malformed id or text with nothing printable is a 400, a session this host does not hold a 404 (screen), text over the limit a 413, a session with no live terminal here, or one with a question dialog open at that moment, a 409 (reply). |
+| `GET /api/terminal/:sessionId/history` | Everything a session's terminal still holds, history and screen, as `{ text }`, with a wrapped line put back into one. `text` is null for a session running without tmux, whose scrollback only the browser has. A malformed id is a 400, a session this host does not hold, or cannot confirm it holds, a 404, and a read that fails after that a 500. Never forwarded to a remote host. |
+| `GET /api/terminal/:sessionId/screen` · `POST /api/terminal/:sessionId/reply` | A session's current screen as plain text (the phone's capture), and one line typed into it with Enter (`{ text }`, the phone's sanitizer: control bytes stripped, bracketed paste, a separate Enter; the input box is not cleared). A malformed id or text with nothing printable is a 400, a session this host does not hold a 404 (screen), text over the limit a 413, a session with no live terminal here, or one with a dialog open or its agent still at a screen of its start (Claude until its first hook, Antigravity in a folder it does not trust yet), a 409 (reply). |
 | `POST /api/issues/start` | Cut an issue's worktree in one of that repo's known clones and spawn a session there, seeded with the issue. An optional `agent` (any hosted agent; absent is `claude`, anything else is a 400) picks which. A Claude seed is a draft unless the request says `run: true` (the board's start does; the `/github` rows do not, and a non-boolean `run` is a 400); every other agent runs it at once. The reply names the `agent` and whether the seed runs (`seedRuns`), so the cell attaches on the right endpoint. |
 | `GET /api/agents/availability` | Which hosted agents this machine can start — `{ agents: [{ agent, available, reason?, installGuide? }] }`, `reason` being `missing`, `no-such-path` (an `<AGENT>_BIN` naming nothing) or `not-executable`, and `installGuide` the agent's official install page (from `bin/agent-install-guides.json`) or `null`. The same check a spawn makes before it starts, run once at server start, so an agent installed later shows after a restart. |
 | `GET /api/github/star` · `POST /api/github/star` | Whether you have starred MulmoTerminal, and star it (via `gh`). `starred: null` means `gh` could not answer, and hides the button. |
@@ -2784,14 +2806,22 @@ connection (or reattach to an existing background PTY).
   PTY is created at it instead of the 120x30 default, so nothing is ever drawn at a size the
   browser didn't ask for. Out-of-range values are ignored (same bounds as a `resize` frame),
   and a connection that sends none keeps the default until its first `resize`.
+- `&continues=1` — on every endpoint that can resume, together with `session`: the cell goes on with a session it
+  already had, rather than one the user has just opened in it. When the server closed that session and it is not
+  running, the answer is a `closed` frame and nothing is started.
+- `&opening=<uuid>` — instead of `continues`: the user opens the session now. A closed one is started again by the
+  normal rules above. The value names this one opening and is the same on every retry of it: when the session was closed
+  after the server first saw that value, the answer is `closed` too. With neither parameter, as an older page
+  connects, a closed session is started again and `closed` is never sent for a session it names.
 
 **Server → client** (JSON text frames):
 
 | Message | Meaning |
 | ------- | ------- |
-| `{ "type": "session", "id": string }` | Sent immediately on connect — the session id this socket is bound to (lets the client learn a new session's generated id). |
+| `{ "type": "session", "id": string, "cwd": string }` | Sent once the connection is accepted, just before the terminal is started or reattached — the session id this socket is bound to (lets the client learn a new session's generated id) and the directory it runs in. |
 | `{ "type": "output", "data": string }` | PTY output to write to the terminal. On reattach, the first `output` frame is the replayed tail buffer (≤ 64 KB). |
 | `{ "type": "exit", "exitCode": number, "signal": number, "lifetimeMs": number, "reattached": boolean, "ended": boolean }` | The pty exited; the socket then closes. `ended` is true only when the SESSION ended (tmux closed with the program) — a tmux client killed from outside, or an exit after an explicit close or restart, sends `false`. Under tmux `exitCode` is the client's and reads `0` even when the program failed. `lifetimeMs` is this pty's, which on a reattach (`reattached: true`) is not the program's. An agent cell closes itself on `ended` unless the program died while starting. The three newer fields are additive; a client treats their absence as "not ended". |
+| `{ "type": "closed" }` | The last frame, and the socket then closes: the server closed this session, and the cell went on with it (`continues`) or retried an `opening` the close came after, or the close came while this connection was being prepared. Nothing was started, even when a `session` frame came before it. The grid drops the cell. |
 | `{ "type": "paneMode", "inCopyMode": boolean, "atTop": boolean }` | tmux-backed sessions only: whether the pane is in tmux copy-mode, where keys go to tmux instead of the program, and whether copy-mode has reached the top of the pane's history (always `false` outside copy-mode). Sent when either changes, and again to a reattached socket. `atTop` is additive; a client treats its absence as `false`. |
 
 **Client → server** (JSON text frames):
@@ -2820,8 +2850,8 @@ documented here as the representative one, and the per-agent differences are the
 - **`/ws/codex?session=<id>&cwd=<dir>&gui=<0|1>`** — a **Codex** agent PTY. Like `/ws` it sends a `session` frame
   with the id and reattaches to a live or tmux-backed session on resume. `gui=0` (grid
   cells) omits the GUI MCP and marks the session a grid terminal.
-- **`/ws/launch?session=<id>&cwd=<dir>&launcher=<index>`** — a **launch command** PTY (a
-  plain shell, `codex`, or any command configured in Settings → Launch commands). Unlike a
+- **`/ws/launch?session=<id>&cwd=<dir>&launcher=<index>&label=<label>`** — a **launch command** PTY (a
+  plain shell, `codex`, or any command configured in Settings → Launch commands), looked up by `label` (a JSON string). Unlike a
   Run-menu script it's **persistent and reattachable** (survives page switches /
   reconnects), but it reports no activity of its own, so its dot only shows running vs. exited.
 
@@ -2927,6 +2957,8 @@ Key rules:
 - A background session that goes **idle** (`Stop`) is **reaped** (killed). If it
   finished with unseen output, its `waiting` flag persists via the on-disk
   session record, so it stays listed and **bold** until you open it.
+- **Work on an issue is not reaped**: an implementer whose PR is not over yet, and the reviewer its
+  author still waits for, stay alive while they wait too (`server/session/kept-for-work.ts`).
 - **Reattach over respawn**: selecting a session that still has a live background
   PTY reattaches to it (replaying a ≤ 64 KB output tail) instead of spawning a
   duplicate `claude`.
@@ -2937,13 +2969,15 @@ Key rules:
   offering to take it over — and the server answers "anywhere" from its own PTY
   table plus tmux, so another browser tab and a second `mulmoterminal` process
   count too.
-- **An agent that ends on its own takes its cell with it.** `/exit`, Ctrl+C or a crash
-  closes the cell as the close button would, so it is in the palette's **Reopen** list
-  and resumes the conversation. Three cases keep the `[session ended]` banner instead:
-  an agent that died while still starting up (a launch failure — under tmux its
-  exit code reads 0, so the banner is the only evidence), a tmux client killed from
-  outside while the agent still runs, and a worktree cell (its close asks whether to
-  keep the worktree).
+- **An agent that ends on its own takes its cell with it.** A clean end (`/exit`, Ctrl+C)
+  closes the cell into the palette's **Reopen** list, which resumes the conversation.
+  Unlike the close button it asks the server to end nothing: the session has ended, and
+  another tab may have opened it again by the time this one hears of it. These
+  keep the `[session ended]` banner instead: a crash (a nonzero exit code), an agent that
+  left no exit record where one was expected, an agent that died while still starting up
+  (a launch failure, whose tmux client can report 0), a tmux client killed from outside
+  while the agent still runs, and a worktree cell (its close asks whether to keep the
+  worktree).
 - Brand-new sessions are listed **immediately** (before their `.jsonl`
   exists) via the in-memory `knownSessions` registry + a `created` push; an
   unused one disappears when its PTY is reaped.

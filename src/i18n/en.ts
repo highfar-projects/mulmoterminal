@@ -12,10 +12,12 @@
 // `groups.*` and `tabs.*` are keyed by the ids in components/settings/settingsTabs.ts, which is why
 // that table holds no words. A spec pins that every id there has a message here and in every other
 // locale.
+import { missingDirEn } from "./missingDir/en";
 import { launchMcpGroupsEn } from "./launchMcpGroups/en";
 import { blueprintsEn } from "./blueprints/en";
 import { usageViewEn } from "./usageView/en";
 import { automationsViewEn } from "./automationsView/en";
+import { overviewEn } from "./overview/en";
 import { tipsEn } from "./tips/en";
 import { commandPaletteEn } from "./commandPalette/en";
 import { terminalCopyModeEn } from "./terminalCopyMode/en";
@@ -25,7 +27,10 @@ import { screenTabsEn } from "./screenTabs/en";
 import { requestTimeoutEn } from "./requestTimeout/en";
 import { appLauncherEn } from "./appLauncher/en";
 import { gridRestoreEn } from "./gridRestore/en";
+import { noCellEn } from "./noCell/en";
 import { gridDeepLinkEn } from "./gridDeepLink/en";
+import { launchedBehindEn } from "./launchedBehind/en";
+import { leavingScreenEn } from "./leavingScreen/en";
 import { fileHistoryEn } from "./fileHistory/en";
 import { filesRecentEn } from "./filesRecent/en";
 import { dirConfigSaveEn } from "./dirConfigSave/en";
@@ -45,6 +50,7 @@ import { settingsTabLabelsEn } from "./settingsTabLabels/en";
 import { shortcutsEn } from "./shortcuts/en";
 import { filesTreeEn } from "./filesTree/en";
 import { previewCodeCopyEn } from "./previewCodeCopy/en";
+import { terminalHistoryEn } from "./terminalHistory/en";
 import { fileLinksEn } from "./fileLinks/en";
 import { skillsViewEn } from "./skillsView/en";
 import { libraryViewEn } from "./libraryView/en";
@@ -291,6 +297,12 @@ export const en = {
     common: {
       add: "Add",
       remove: "Remove {name}",
+      limits: {
+        full: "The list is full ({max} entries). Remove one to add another.",
+        label: "The label is too long ({max} characters at most).",
+        command: "The command is too long ({max} characters at most).",
+        text: "The text is too long ({max} characters at most).",
+      },
     },
 
     dirAppearance: {
@@ -568,8 +580,9 @@ export const en = {
       "{agent} runs the issue text as soon as it starts, with its tools approved automatically. Anyone who can write the issue can steer what it does.",
   },
 
+  missingDir: missingDirEn,
+
   launch: {
-    dirMissing: "This folder does not exist, so nothing can be started in it.",
     dirSuggestions: "Matching folders",
     resumeFilterAria: "Filter the conversations",
     resumeFilterPlaceholder: "Filter by title",
@@ -622,6 +635,7 @@ export const en = {
   },
   usageView: usageViewEn,
   ...automationsViewEn,
+  ...overviewEn,
   rowMenu: rowMenuEn,
   fileOutline: {
     button: "Outline",
@@ -645,10 +659,14 @@ export const en = {
   requestTimeout: requestTimeoutEn,
   appLauncher: appLauncherEn,
   gridRestore: gridRestoreEn,
+  noCell: noCellEn,
   gridDeepLink: gridDeepLinkEn,
+  launchedBehind: launchedBehindEn,
+  leavingScreen: leavingScreenEn,
   settingsControls: settingsControlsEn,
   ...filesTreeEn,
   ...previewCodeCopyEn,
+  ...terminalHistoryEn,
   ...fileLinksEn,
   ...skillsViewEn,
   ...libraryViewEn,

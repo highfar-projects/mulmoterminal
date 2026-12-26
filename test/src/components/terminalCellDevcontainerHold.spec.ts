@@ -24,7 +24,7 @@ vi.mock("../../../src/components/Terminal.vue", () => ({
     props: ["sessionId", "connectKey", "cwd", "hideHeader", "launch", "customAgent", "agent"],
     emits: ["session", "cwd", "exit"],
     template: '<div class="stub-term"><slot name="header-actions" /></div>',
-    methods: { terminate() {}, showHint() {}, toggleVoice: () => true },
+    methods: { terminate() {}, release() {}, showHint() {}, toggleVoice: () => true },
   },
 }));
 

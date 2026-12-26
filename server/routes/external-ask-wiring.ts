@@ -4,7 +4,7 @@ import type { Express } from "express";
 import { randomBytes } from "node:crypto";
 import type { AskQuestionEvent } from "../../common/askQuestion.js";
 import { sessionDisplayName } from "../../common/sessionMemo.js";
-import { activity, aiTitles, knownSessions, lastHookEvent, ptys, sessionMemos } from "../session/registry.js";
+import { activity, aiTitles, knownSessions, ptys, sessionMemos } from "../session/registry.js";
 import { sendToSession } from "../session/session-input.js";
 import { sessionExistsHere } from "../backends/remoteHost/hostBindings.js";
 import { agentOfSession } from "../session/list/session-lookup.js";
@@ -17,7 +17,7 @@ import { currentBranch } from "../git/git-status.js";
 import { claudePeerName } from "../agents/claude/claude-peer-registry.js";
 import { mulmoterminalHome } from "../infra/fs/mulmoterminal-home.js";
 import { appendExternalAskLog, ensureExternalAskToken, readExternalAskSettings } from "../config/external-ask-files.js";
-import { waitingOnPermission } from "./issueSessionWatch.js";
+import { openDialogsOf } from "../session/activity/dialog-record.js";
 import { APP_CONFIG_FILE } from "../config/config-routes.js";
 import { loadRemoteHosts } from "../backends/hostGateway/remoteHostsRoutes.js";
 import { mountExternalAskRoutes } from "./external-ask-routes.js";
@@ -46,7 +46,9 @@ export function mountExternalAsk(app: Express, openQuestion: (session: string) =
     // As the cell's chip asks it (session-routes.ts): only a claude has a name there.
     peerNameOf: async (id, agent) => (agent === "claude" ? await claudePeerName(id) : null),
     openQuestion,
-    permissionPending: (id) => waitingOnPermission(lastHookEvent.get(id)),
+    // A permission prompt or an MCP form the agent reported and that is still open (dialog-record.ts, #4213).
+    // A question is openQuestion's, above.
+    permissionPending: (id) => openDialogsOf(id).some((dialog) => dialog.kind !== "question"),
     send: (id, text, options) => sendToSession(id, text, options),
     readAnswer: (id, askId, agent) =>
       readExternalAnswer(

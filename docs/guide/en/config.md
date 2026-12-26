@@ -58,7 +58,7 @@ Settings live in three places: the **settings modal (Settings)**, the **global c
 > | **`/mulmoterminal-dirs`** | A project's colours, its position in the grid and launcher, name badge, terminal font size. Starts from the directories you actually open, reads what you already have, and follows the same pattern for the ones that have none. (Settings → **Configure appearance…** starts this one.) |
 > | **`/mulmoterminal-theme`** | Your own [colour scheme](#custom-themes), appearing in Settings' picker. (Settings → **Create a theme…**) |
 > | **`/mulmoterminal-header`** | [Header buttons and chips](#header), global or per project, and the cell's own [send button](#cell-send-button) (`cellSendButton`) |
-> | **`/mulmoterminal-keys`** | [`keymap`](#keymap), [`copyOnSelect`](#copy-on-select), [`fileLinkOpensPane`](#file-link-opens-pane), [`terminalSubmit`](#terminal-submit) — the fix for "Shift+Enter submits instead of adding a line" — and [`questionPaneEnabled`](#question-pane). (Settings → **Set up shortcuts…**) |
+> | **`/mulmoterminal-keys`** | [`keymap`](#keymap), [`copyOnSelect`](#copy-on-select), [`fileLinkOpensPane`](#file-link-opens-pane), [`conversationPaneCoversTerminal`](#conversation-pane-covers-terminal), [`terminalSubmit`](#terminal-submit) — the fix for "Shift+Enter submits instead of adding a line" — and [`questionPaneEnabled`](#question-pane). (Settings → **Set up shortcuts…**) |
 > | **`/mulmoterminal-model`** | [`providers`](#providers), a per-project model, [`customAgents`](#custom-agents) and [`accounts`](#accounts) |
 > | **`/mulmoterminal-notify`** | [Which moments beep or push](#sounds), and what each plays. (Settings → **Configure notifications…**) |
 >
@@ -83,14 +83,17 @@ That row is what to quote in a bug report.
 
 Below it, **Reload config file** reads `~/.mulmoterminal/config.json` again — after you edited it by
 hand, or an agent did with its own tools — and reloads the page to show it, **without restarting**
-MulmoTerminal. If the file does not parse, or its `keymap` has an entry that would stop MulmoTerminal
+MulmoTerminal. If the browser asks before leaving a running terminal and you stay, the page takes the
+new settings without being reloaded. If the file does not parse, or its `keymap` has an entry that would stop MulmoTerminal
 from starting, nothing is reloaded: the running settings stay, and the button says why. A provider
 key lives in the environment, so that one still needs a restart.
 
 ![The Settings modal — the sidebar scrolled to show Appearance down to Sessions, with Theme open and its Create a theme… button](../images/config-settings-modal.png)
 
 The **sidebar** groups the sections and shows one at a time; on a phone it becomes a picker above the
-section. **Voice input** appears only on a machine that can transcribe.
+section. **Voice input** appears only on a machine that can transcribe. While the settings have not been
+read yet, for example because the server is restarting, a section that saves to `config.json` says so
+instead, with a **Read again** button.
 
 A button that hands a section over to a skill — "Create a theme…", "Configure notifications…" —
 **asks first**. It starts an agent session in a new grid cell, so the dialog says what will happen
@@ -104,6 +107,10 @@ sidebar, because it is the one setting someone who cannot read the rest of the s
 first. Settings, the status words on the grid and the roster, and every button's hover tip and
 screen-reader label are translated. Other parts of the app may still be in English; the line under
 the picker says so.
+
+When a global setting changed here cannot be saved, a line at the bottom of Settings says why and
+what to do (a checkbox, or a list you add to and remove from, also goes back to what is in force, while a text field keeps what you typed for another try), for example that `config.json` could not be read and was not
+overwritten.
 
 - **Appearance** — Language, Theme, Terminal font, Terminal font size, Terminal scroll speed, Waiting rows, Grid header read-outs, Toolbar pins
 - **Projects** — Directory appearance, Directory settings
@@ -131,7 +138,7 @@ the picker says so.
 | **Directory settings** | What each directory's `.mulmoterminal.json` is **actually doing**. Expand a row for the values in force (colors with a swatch), **which file each came from**, **keys dropped in validation**, and **keys this app never reads**. **Change here** below it edits the name, colours, status colours, theme, palette, font, grid priority, model, closing summary, extra directories, icon, background, sounds and header buttons / chips / commands (→ [Per-project settings](#per-dir)). "Explain my settings…" starts the `mulmoterminal-config` skill to say why and fix it (→ [When a setting isn't working](#dir-settings-preview)) |
 | **Launch commands** | Commands you can launch besides the agents in a grid cell (`{ label, command }`). A plain shell needs no entry — the launcher's **Shell** toggle opens `$SHELL` unconfigured |
 | **Header buttons and chips** | Your global header buttons and chips, edited right here — add, edit, remove, and group buttons into folders — plus the colour per status, the status colour on the header, and the [send button on each terminal](#cell-send-button) (`cellSendButton`, on). "Set up header buttons…" starts the `mulmoterminal-header` skill (→ [Customizing the header](#header)) |
-| **Terminal keys** | [Copy on select](#copy-on-select) (`copyOnSelect`, off), [Clicked paths open the pane](#file-link-opens-pane) (`fileLinkOpensPane`, on), the [question pane](#question-pane) (`questionPaneEnabled`), and which bytes your Claude reads as **submit** ([Enter — submit vs. newline](#terminal-submit), `terminalSubmit`), and the [tmux prefix key](#tmux-prefix) (`tmuxPrefix`, off) |
+| **Terminal keys** | [Copy on select](#copy-on-select) (`copyOnSelect`, off), [Clicked paths open the pane](#file-link-opens-pane) (`fileLinkOpensPane`, on), [Conversation pane covers the terminal](#conversation-pane-covers-terminal) (`conversationPaneCoversTerminal`, off), the [question pane](#question-pane) (`questionPaneEnabled`), and which bytes your Claude reads as **submit** ([Enter — submit vs. newline](#terminal-submit), `terminalSubmit`), and the [tmux prefix key](#tmux-prefix) (`tmuxPrefix`, off) |
 | **Keyboard shortcuts** | Every action and the `send` row, bound or not, read-only. **Everything starts as Not set** — **Recommended keys** adds a starter set for this platform in one click (only to unbound actions and unused keys), and "Set up shortcuts…" starts the `mulmoterminal-keys` skill to bind anything else in `keymap` (→ [Keyboard shortcuts](#keymap)) |
 | **Voice input** | The language you **dictate in** (your browser's, per-clip detection, or a fixed one). Shown only on a machine that can transcribe |
 | **Models and backends** | The **Default agent** a new cell starts as, the backends a session can run on and whether each is **ready** now, your own ways of starting Claude Code ([custom agents](#custom-agents)) and [second subscriptions](#accounts). Each list can be added to and removed from here. "Add a backend…" starts the `mulmoterminal-model` skill (→ [Using another model](providers.html)) |
@@ -144,7 +151,7 @@ the picker says so.
 | **Google account** | Google sign-in for the Calendar link (not the RemoteHost Connect) |
 | **Data sources** | API keys for outside data an agent will bring in for an analysis (e-Stat, `ESTAT_APP_ID`; EDINET, `EDINET_API_KEY`; gBizINFO, `GBIZINFO_API_TOKEN`; corporate numbers, `HOUJIN_BANGOU_APP_ID`; FRED, `FRED_API_KEY`; and for SEC EDGAR, which has no keys, your contact email, `SEC_EDGAR_CONTACT`, sent to the SEC with each request as its access policy asks), used by the `importData` tool to search a source and fetch a table as a CSV ([Bringing in public statistics](spreadsheet.html#public-statistics)); **Find data** starts an agent that does this with you. A key is saved in `~/.mulmoterminal/data-source-keys.json`, apart from `config.json` and readable by your account only (not on Windows), and is never shown again. When the environment variable is set it wins over the saved key. The Bank of Japan's time series need no key, so they are not listed here ([Bank of Japan time series](spreadsheet.html#boj-series)) |
 | **Bot jobs** | Whether an AI agent on someone else's server may send Python to run on this machine's GPU. Off, every job is refused. Each job opens a terminal that shows the script and runs it only after you type `y` |
-| **Sessions and background tasks** | Whether replies [end with a closing summary](#append-system-prompt) (`appendSystemPrompt`, on — a directory's own setting wins), whether to [keep a digest of decisions](#decision-digest) (`decisionDigest`, off), and the [periodic dev-work log](#all-keys) with its interval in hours (`worklogEnabled`, off — each run costs tokens), the built-in scheduled tasks (refresh collections and feeds hourly, `feedRefreshEnabled`; sync Google Calendar hourly, `calendarSyncEnabled`; refresh repository insights every six hours, `repoInsightsRefreshEnabled` — all on), and the experimental `remoteServer` switch |
+| **Sessions and background tasks** | What starting in a [folder that does not exist](#all-keys) does (`missingDir`, asks by default). Whether replies [end with a closing summary](#append-system-prompt) (`appendSystemPrompt`, on — a directory's own setting wins), whether to [keep a digest of decisions](#decision-digest) (`decisionDigest`, off), and the [periodic dev-work log](#all-keys) with its interval in hours (`worklogEnabled`, off — each run costs tokens), the built-in scheduled tasks (refresh collections and feeds hourly, `feedRefreshEnabled`; sync Google Calendar hourly, `calendarSyncEnabled`; refresh repository insights every six hours, `repoInsightsRefreshEnabled` — all on), and the experimental `remoteServer` switch |
 | **Sessions that survived a restart** | Every terminal still running from an earlier server, **across all directories** — the one place a session in a project you no longer open, or a plain shell, can be seen and ended. Each row says where it runs, what it is (`shell or unknown` when no agent conversation is recorded under it), how long it has been idle, and whether ending it loses anything. **Stop** ends that session only; a conversation with a transcript can be resumed afterwards. A row a terminal is holding shows `● open` instead, and is closed from there. The section also carries the two numbers that end a session unasked: `sessionIdleReapDays`, the idle days after which the server ends one, and `sessionReapIntervalHours`, how often it looks again. Rows those numbers will take are marked **due to be ended**: the row will go at the next check, not after a countdown. The saved interval and the one the running server uses can differ (after a hand edit not yet reloaded, for example), so the line under the interval says which one the server is using, and says so when a saved change has not reached it yet. A change saved here applies at once, counted from the last check |
 | **Cost (estimated)** | Estimated cost readouts for Session / Today / Month |
 | **Quit MulmoTerminal** | Stops the MulmoTerminal server on this machine. Closing the tab does not stop it, so this is how to stop it without going back to the terminal you started it from; start it again with `npx mulmoterminal@latest` |
@@ -183,7 +190,7 @@ Or change it without opening the file:
 1. Open the directory's row. From a terminal, click the directory path in its header and choose
    **This directory's settings**; or go to **Settings → Directory settings** and expand the row.
 2. Under the values, **Change here** has a field for every key the file can hold, except
-   `mobileFiles` and `review` (those are set in the file only). That covers the name, the colours,
+   `mobileFiles`, `review` and `release` (those are set in the file only). That covers the name, the colours,
    the header's status colours, the terminal theme and palette, font and size, grid priority, the
    model, the closing summary, extra directories, the icon, the background, the sounds, the header's
    buttons, chips and commands, the Skill menu, the Mulmo menu's decks, the Outputs menu's folders and the per-worktree variables.
@@ -534,7 +541,7 @@ is written to **`.mulmoterminal.local.json`** ([above](#local-config)), so it la
 config the repository committed and leaves the worktree's `git status` clean:
 
 - **The identity is copied as written** — `name`, `icon`, `theme`, `colors`, `fontSize`,
-  `fontFamily`, `provider`, `model`, `headerStatusTint`, `backgroundImage`, [`review`](#dir-review). Same project, same terminal, same model. `icon` is carried as
+  `fontFamily`, `provider`, `model`, `headerStatusTint`, `backgroundImage`, [`review`](#dir-review), [`release`](#dir-release). Same project, same terminal, same model. `icon` is carried as
   the path you typed rather than the file it resolved to, so a logo committed to the repository is
   found again inside the worktree; one that is gitignored simply doesn't appear there.
 - **The chrome colours are rotated a little around the colour wheel** — `badgeColor`,
@@ -775,8 +782,30 @@ under `~/.mulmoterminal/review-worktrees/` (never your own checkout). Each round
 into that session: the verdict, the rounds left, and whether the merge condition is met. The reviewer
 opens its reply and its comment on the PR with `REVIEW VERDICT: LGTM (head <sha>)` or
 `REVIEW VERDICT: CHANGES REQUESTED (head <sha>)`. MulmoTerminal never merges; the session does. The
-round count is kept in memory, so a restart starts it again. How the rounds run, step by step:
+round count is kept over a restart of the server for as long as that session goes on running. How the rounds run, step by step:
 [Hand an issue to agents and get it merged](issue-to-merge.html).
+
+### Releases that are prepared by themselves (`release`) {#dir-release}
+
+MulmoTerminal watches how much has been merged since the last release, and prepares the next one when it is time. Nothing happens until the key is set.
+
+```json
+{ "release": { "afterPrs": 20, "afterDays": 14 } }
+```
+
+- **`afterPrs`** — how many pull requests merged since the last version tag are enough, 1 to 40. Default 20. Any version tag starts the count anew, also one on another branch or of another package in the same repository.
+- **`afterDays`** — after how many days since the last release a single one is enough, 1 to 365. Default 14. A repository that never had a release goes by `afterPrs` alone.
+- Omit any field for its default; `"release": {}` takes both. If a field is wrong the **whole key** is ignored, and Settings → Directory settings lists it under *ignored*.
+- It is read from the clone that work on the repository starts in, for repositories on GitHub that you may push to. When several people work on the repository with MulmoTerminal, put it in **one** person's
+  `.mulmoterminal.local.json`, or more than one machine prepares the release. The same goes for two MulmoTerminal servers on one machine: run only one while a clone declares it.
+
+What happens then: a Claude session reads every change, chooses the version, writes what the repository's own rules ask for, opens a pull request from the branch `mulmoterminal/release-prep` and has it
+[reviewed](#dir-review). Then the [Overview](issue-to-merge.html) asks you whether it goes out.
+
+- **Release it**: it merges, tags, and gives you the publish command to run. Publishing is yours, unless a workflow of your repository does it on the merge, the tag or the GitHub release: then the question says so. When it sees the version on the registry, it writes the GitHub release.
+- **Not yet**: the pull request is closed. You are asked again once as much has gathered **after your answer**. Closing the session's cell says the same, except that the pull request stays open and the next session takes it up.
+- While the [issue queue](issue-to-merge.html#queue) has work on the repository it waits, but not beyond twice `afterPrs`.
+- After a restart it goes on where it was, in a new session when the one before is gone. Whenever a new session begins, the cell of the one before is closed, once nobody is at work there: while its agent works, or has left something running in the background, or you have another pane open in it, the new one waits. On Windows with psmux it cannot be told whether you have, so close the cell of the last release yourself. When Claude is not signed in it tries three times, then once a day.
 
 ### Closing summary for this directory (`appendSystemPrompt`)
 
@@ -1328,6 +1357,23 @@ tile, which still takes it. Beside an enlarged cell nothing changes either way, 
 There is a checkbox in **Settings → Terminal keys**, applied at once. After a hand edit of the
 file, press **Reload config file** in Settings, as for [`copyOnSelect`](#copy-on-select).
 
+## The conversation pane over the terminal (`conversationPaneCoversTerminal`) {#conversation-pane-covers-terminal}
+
+The conversation pane (the cell header's **History** menu) opens **beside the enlarged terminal**, so
+you can read earlier turns, copy a command or see a table drawn properly while you type. Its expand
+button gives it the whole width. That is not remembered: the next time the pane comes on screen, whether
+opened again or uncovered by closing a pane over it, it is beside the terminal.
+
+Set this to have it open over the terminal every time. **Off unless you turn it on.** The expand
+button then puts it back beside the terminal.
+
+```json
+{ "conversationPaneCoversTerminal": true }
+```
+
+There is a checkbox in **Settings → Terminal keys**; it applies the next time the pane opens. After a
+hand edit of the file, press **Reload config file** in Settings, as for [`copyOnSelect`](#copy-on-select).
+
 ## Answering from a side pane (`questionPaneEnabled`) {#question-pane}
 
 When a Claude session stops to ask you something — the `AskUserQuestion` dialog you normally answer
@@ -1419,7 +1465,7 @@ is refused there, and one the browser keeps for itself is saved with a warning. 
 | `files-insert-selection` | **Put `@file#L10-20` for the selected lines at the enlarged terminal's prompt** (the file alone when nothing is selected, or in Preview), as the pane's **@** button does. Not sent. Unsaved edits are saved first, so the numbers match the file the agent reads; if that save loses to another writer, nothing is inserted and the conflict banner shows. Relative when the terminal is in the pane's directory, absolute otherwise. Does nothing while the pane is closed | yes |
 | `command-palette` | **Open the command palette** — every action above (except `copy` / `paste`) by name, with the key it is bound to. Type part of a name or the action id (`find`, `zoom`), then `Enter`; an action that cannot run in the current view is greyed out with the reason. It also lists the app's **screens** (Terminals, Collections, Wiki, Files, …) — picking one goes there, from any screen — and the grid's **terminals** by path: type part of it (`term4` finds `~/ss/llm/mulmoterminal4`, the memo and summary count too) to go to that terminal — and each **Settings section**, which opens Settings on it — and it switches the **theme**, the app's **language**, the **sound**, the **enlarged view** (roster or strip) and the **cell order** in place. It also lists the header buttons and [`commands`](header.html#commands) of the terminal it acts on, and every collection's own actions ("Invoices: Summarise"), which start the chat the collection's button would, and "New terminal: &lt;dir&gt;" for the workspace and each recent directory, opening the default agent there (a custom default agent opens Claude instead), and "Start &lt;agent&gt; here" for each Agent Picker option (custom agents included) and "Launch: &lt;label&gt;" for each of your `launchers`, which start in the directory of the terminal it acts on — or the workspace when there is none — next to that terminal, and "Resume: &lt;title&gt;" for each past conversation of that directory in the default agent's history (Claude's for a custom default or Shell), leaving out one already open or held elsewhere. Each **Wiki page** is listed too ("Wiki: &lt;title&gt;", found by its title, slug, description or tags), and picking one opens it. Where the GitHub view is set up (Settings → Pull request repos), the open **PRs and Issues** of those repos are listed as "PR #12: &lt;title&gt;" / "Issue #34: &lt;title&gt;", found by title, repo or number (type the number bare or after the repo, `app#12`, since a leading `#` searches file contents), and picking one opens it in a new tab on its forge (GitHub, or GitLab for a GitLab repo). The list is read on the first opening and reused for a few minutes. The **recent prompts you sent** in the terminal it acts on (the same window the Prompts pane shows) are listed too, newest first, as "Prompt: &lt;first line&gt;" and found by any of their text; picking one brings that terminal forward and puts the prompt back at its input without sending it, so you can edit it first. The terminal it acts on also offers its **Run menu's scripts** as "Run: &lt;name&gt;" (found by name or command) and its **Skill menu's skills** as "Skill: /&lt;name&gt;"; picking one does what the menu does — a script runs in a new command cell, a skill is sent into that terminal's session. A command or launcher cell has neither menu, so it lists neither. **Tab** on a row opens its other actions: run it, add it to or remove it from the favorites (saved to the config), or copy its key; Esc goes back to the rows. Short names and pinned rows can be written in the global config as `paletteAliases` / `paletteFavorites` (the keys skill lists the row keys): an exact alias puts its row first, and favorites come first with nothing typed. Rows you pick often and recently come first — with nothing typed, and among rows that match equally well — remembered in this browser once the pick has actually run; a worse match is never lifted over a better one. Terminals, launchers, a terminal's commands, collection actions, Wiki pages, the sound switch, past prompts, scripts, skills and the `/` / `#` rows are not remembered, because what they point to can change between openings or terminals. Start with `>` to search only what runs — the actions, those commands, the collection actions, the new-terminal, start, launch and resume rows, and the scripts and skills —, `@` for terminals only, `/` to open the Files pane's **find by name** already filled in with what follows, `#` to open its **search in files** the same way (both need an enlarged terminal, as those actions do, or the full-screen Files view open; a terminal outside your home folder is found by its absolute path after `@`, since a leading `/` means file names), or `?` for the list — and the key opens it on every screen, not only the grid (a single key; a two-key sequence works on the grid only). The toolbar's **Commands** button opens it too, so it needs no binding — and so does a search box in the middle of the top bar, if you switch it on in Settings under **Grid header read-outs** (`paletteSearchBox`). VS Code's key for it is free here — on a Mac write it `"Cmd+Shift+p"`, lowercase ([below](#macos-keys)) | no |
 | `focus-mode` | **Focus mode** — the app full screen, and in Chrome, Edge or Arc the browser's **tab keys locked** (`Cmd`/`Ctrl`+`W`, `T`, `N`, `Shift`+`T`), so a binding on them — spelled as the browser reports the key: `"Cmd+w"` or `"Cmd+Shift+t"` on a Mac (lowercase while Cmd is held), `"Ctrl+w"` or `"Ctrl+Shift+T"` elsewhere; the startup warning says which — otherwise one [that cannot be bound](#combinations-that-cannot-be-bound) — reaches your keymap. Only those keys are taken (on a non-QWERTY layout, the keys that type `w`, `t` and `n` there as well): `Esc` still leaves full screen, as does pressing this key again. Safari and Firefox have no Keyboard Lock, and no browser offers it to a page opened over plain `http` from another machine (only `https` or `localhost`): the screen goes full and a notice says the tab keys still belong to the browser. On the Terminals screen, by its key or the command palette | no |
-| `screen-terminals` / `screen-collections` / `screen-feeds` / `screen-accounting` / `screen-files` / `screen-wiki` / `screen-prs` / `screen-rooms` / `screen-blueprints` / `screen-worklog` / `screen-skills` / `screen-library` / `screen-processes` / `screen-usage` / `screen-automations` | **Go to that screen** — the toolbar's doors and the More features menu. PRs, Rooms and Worklog do nothing until they are set up, as the toolbar leaves them out. Works on **every screen**, not only the grid (a single key; two-key sequences only on the grid) | no |
+| `screen-terminals` / `screen-collections` / `screen-feeds` / `screen-accounting` / `screen-files` / `screen-wiki` / `screen-prs` / `screen-rooms` / `screen-blueprints` / `screen-worklog` / `screen-skills` / `screen-library` / `screen-processes` / `screen-usage` / `screen-automations` / `screen-overview` | **Go to that screen** — the toolbar's doors and the More features menu. PRs, Rooms and Worklog do nothing until they are set up, as the toolbar leaves them out. Works on **every screen**, not only the grid (a single key; two-key sequences only on the grid) | no |
 | `screen-toggle` | **Go back and forth** between the screen opened last (Library, Skills, Rooms, Files, …) and the view it was opened from. The screen comes back as it was left. Does nothing until a screen has been opened. Works on every screen (single keys; two-key sequences only on the grid) | no |
 | `settings-open` | Open **Settings** | no |
 | `sound-toggle` | Turn the **notification sound** on / off (the toolbar's speaker) | no |
@@ -2353,12 +2399,12 @@ What you write here appears in an empty cell's launcher under **OR RUN A SCRIPT*
 | Key | Role |
 |---|---|
 | `cwdPresets` | Working-directory chips in the launcher (`{ label, path }`; click to fill the field, the play icon to launch). Ordered by each directory's [`orderPriority`](#order-priority); the ones that declare none follow, in the order you last launched them. Saved directories are checked when the app loads and when the launcher opens. One that has been deleted (its parent folder still exists) is hidden at once and removed from the list when a check at least a day later still finds it missing; one that could be on an unplugged drive (its parent is missing too or empty, it is a volume's own folder such as `/Volumes/USB`, or it is a symlink to something missing) stays saved but is hidden until it is back |
-| `launchers` | The launch commands that appear under "OR LAUNCH" in a grid cell. Only what you add — a plain shell is already the launcher's **Shell** toggle |
-| `quickCommands` | Phrases the **phone** offers as chips on a session (`{ label, text, agents? }`). Tapping one fills the input box — it is not sent until you press send. `agents` scopes a chip to any of `"claude"`, `"codex"`, `"antigravity"`, `"grok"`, `"muse"`, `"copilot"`, `"cursor"` / `"shell"`; omit it to offer the chip everywhere. Editable in Settings → **Phone quick commands** |
+| `launchers` | The launch commands that appear under "OR LAUNCH" in a grid cell. Only what you add — a plain shell is already the launcher's **Shell** toggle. Up to 20, with a label of up to 40 characters and a command of up to 500 |
+| `quickCommands` | Phrases the **phone** offers as chips on a session (`{ label, text, agents? }`). Tapping one fills the input box — it is not sent until you press send. `agents` scopes a chip to any of `"claude"`, `"codex"`, `"antigravity"`, `"grok"`, `"muse"`, `"copilot"`, `"cursor"` / `"shell"`; omit it to offer the chip everywhere. Editable in Settings → **Phone quick commands**. Up to 20, with a label of up to 24 characters and a text of up to 500 |
 | `prRepos` | The repos targeted by the cross-repo PR/Issue view. Editable in Settings → **Pull request repos**, where a save takes effect at once; a hand-edit applies on **Reload config file** or a restart (→ [GitHub](github.html#register)) |
-| `gitlabHosts` | Hosts running a **self-hosted GitLab**, e.g. `["gitlab.example.com"]`. A URL does not say which forge a host runs, so declaring it is what lets `prRepos` entries on that host be read with `glab`. Needs `glab auth login --hostname <host>`. Editable in Settings → **GitHub and GitLab**, where a save takes effect at once; a hand-edit applies on **Reload config file** or a restart (→ [A GitLab of your own](github.html#a-gitlab-of-your-own-self-hosted)) |
+| `gitlabHosts` | Hosts running a **self-hosted GitLab**, e.g. `["gitlab.example.com"]`. A URL does not say which forge a host runs, so declaring it is what lets `prRepos` entries on that host be read with `glab`. Needs `glab auth login --hostname <host>`. Editable in Settings → **GitHub and GitLab**, where a save takes effect at once; a hand-edit applies on **Reload config file** or a restart (→ [A GitLab of your own](github.html#a-gitlab-of-your-own-self-hosted)). Up to 20 |
 | `repoDirs` | Which local clone work on a repo starts in, when you keep several side by side: `{ "acme/web": "/Users/you/src/web" }`. Only the choice is stored — which clones exist is re-derived from `cwdPresets`, so adding one needs no second edit, and an entry that no longer names a clone of that repo is ignored |
-| `userMcpServers` | Your own HTTP MCP servers (`{ id, url }`), merged into the sessions that carry the full GUI MCP. Editable in Settings → **MCP servers** |
+| `userMcpServers` | Your own HTTP MCP servers (`{ id, url }`), merged into the sessions that carry the full GUI MCP. Editable in Settings → **MCP servers**. Up to 20 |
 | `issueWorkComments` | Let a cell comment on the issue it is working on — once, edited as the PR opens and merges. **Off by default**; it writes to GitHub, often on somebody else's issue (→ [Telling the issue you are on it](#issue-work-comments)) |
 | `buttons` / `chips` | Header buttons / chips. Buttons merge with a project's by `id`; a project's `chips` replace these (→ [Customizing the header](#header)) |
 | `providers` | Anthropic-compatible backends (→ [Using another model via OpenRouter](providers.html)) |
@@ -2368,7 +2414,7 @@ What you write here appears in an empty cell's launcher under **OR RUN A SCRIPT*
 | `sounds` | Per-kind sound, e.g. `{ "waiting": "preset:coin" }` — a `preset:<id>` or an absolute path. A kind with no entry uses `soundFile` (→ [Notification sounds](#sounds)) |
 | `pushEnabled` | The Web Push master switch (default `false` → [Mobile notifications](notifications.html)) |
 | `pushKinds` | Which moments push: `"finished"` (a turn ended) and/or `"waiting"` (the agent stopped to ask). Omit to keep both; `[]` for none (→ [Which moments push](notifications.html#kinds)) |
-| `sessionIdleReapDays` | How long a terminal may sit with **nobody attached and no output** before a sweep ends it (default 7 days, `0` disables it, 0–365). The conversation is not lost — a transcript on disk resumes without the tmux session; the process and its scrollback are. Editable in Settings → **Sessions that survived a restart**, beside the list it acts on |
+| `sessionIdleReapDays` | How long a terminal may sit with **nobody attached and no output** before a sweep ends it (default 7 days, `0` disables it, 0–365). An implementer of the [issue loop](issue-to-merge.html) and its reviewer are kept while they are at work. The conversation is not lost — a transcript on disk resumes without the tmux session; the process and its scrollback are. Editable in Settings → **Sessions that survived a restart**, beside the list it acts on |
 | `sessionReapIntervalHours` | How often that sweep runs **again while the server is up** (default `0`, which is off — it then runs only at start; 0–168). A server you never restart otherwise never looks again. Weaker than the sweep at start: a session this server holds a pty for is skipped whatever its age. `sessionIdleReapDays` is still the threshold, and at `0` this changes nothing. Saved from Settings, it applies to the running server at once, counted from the last sweep — so saving it repeatedly never delays the next one; a hand-edit applies on **Reload config file** or a restart. Editable in the same Settings section, which shows the value the server is using |
 | `worklogEnabled` / `worklogIntervalHours` | The periodic dev-work log — summarizes recent work across your saved directories into weekly wiki pages (default off / 6 hours, clamped to 1–168). Each run spawns an LLM session, so it costs tokens. Editable in Settings → **Sessions and background tasks** |
 | `decisionDigest` | Keep a Markdown digest of what this project already decided, for agents to read before asking again. **Off by default** (→ [What this project already decided](#decision-digest)) |
@@ -2377,6 +2423,7 @@ What you write here appears in an empty cell's launcher under **OR RUN A SCRIPT*
 | `keymap` | User-defined keyboard shortcuts. **Empty by default — nothing is bound** (→ [Keyboard shortcuts](#keymap)) |
 | `copyOnSelect` | Put a mouse selection on the clipboard the moment it settles, with no key pressed. **Off by default** (→ [Copy on select](#copy-on-select)) |
 | `fileLinkOpensPane` | Open a file path clicked in terminal output in the Files pane beside its cell, on the tiled grid too. **On by default**; `false` keeps a tiled-grid click on its old route (→ [A clicked path opens the pane](#file-link-opens-pane)) |
+| `conversationPaneCoversTerminal` | Open the conversation pane over the enlarged terminal instead of beside it. **Off by default** (→ [The conversation pane over the terminal](#conversation-pane-covers-terminal)) |
 | `questionPaneEnabled` | Offer a Claude session's question as buttons in a pane beside the enlarged terminal. **Off by default** (→ [Answering from a side pane](#question-pane)) |
 | `prWorkdirFooter` | End a created PR's body with `work in <clone>` (→ [Which clone made this PR](#pr-workdir-footer)). **On by default**; `false` opts out |
 | `appendSystemPrompt` | Have replies end with a summary of what was asked / achieved / not done (→ [Turning off the closing summary](#append-system-prompt)). **On by default**; `false` opts out, and a directory's `.mulmoterminal.json` wins |
@@ -2385,6 +2432,7 @@ What you write here appears in an empty cell's launcher under **OR RUN A SCRIPT*
 | `usageProbeIntervalMinutes` | How many minutes Claude's reading may age before the gauge measures it again. **Default `10`**, whole minutes from 2 to 60 (→ Settings → Grid header read-outs) |
 | `showLoadAverage` | The machine's load average in the bar above the grid. **On unless `false`** (→ Settings → Grid header read-outs) |
 | `paletteSearchBox` | A search box in the middle of the top bar, on every screen, that opens the command palette. **Off unless `true`** (→ Settings → Grid header read-outs) |
+| `missingDir` | What the launch form does when you start something in a folder that does not exist: `"ask"` (default) offers to create it, to create it and run `git init`, or to cancel; `"create"` and `"create-git"` do that without asking, for a mistyped path too; `"refuse"` never creates one. A folder that exists is left as it is. The choice is under Settings → **Sessions and background tasks** (→ [the launch form](basics.html)) |
 | `remoteServer` | **Experimental.** Say the server runs on another machine than your browser (an SSH tunnel — see [Run the server on another machine](remote.html)). Then the actions that act on the server's screen are withheld: the path menu's *Insert a file path* and *Reveal in the file manager* and the launch form's folder button are hidden; a header button, a key or the Files pane asking for the file dialog, the file manager or the OS app says why instead; and a dropped file is always uploaded, never inserted as your machine's path. The launcher opens no browser on the server, and Google sign-in points to `npx mulmoterminal google login` on the server. **Off unless set to `true`**; the box is under Settings → **Sessions and background tasks**. |
 | `cockpitLines` | How many lines each cockpit-roster row shows before clamping (default `2 / 2 / 3` → [Cockpit roster line counts](#cockpit-lines)) |
 | `cockpitCompact` | `true` cuts each cockpit-roster row to its header and the session name (default `false` → [Compact rows](#cockpit-compact)) |

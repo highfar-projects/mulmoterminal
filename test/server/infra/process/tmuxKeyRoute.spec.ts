@@ -2,29 +2,52 @@
 // Whether a key through our tmux client reaches the pane (#4027): the probes at the process boundary,
 // and the rule that reads them. Every state tmux does not report plainly counts as "cannot say".
 import { describe, expect, it, vi } from "vitest";
-import { keysReachPane, parseClients, parsePaneInput } from "../../../../server/infra/process/tmux-key-route";
+import { PORT } from "../../../../server/config/env";
+import { EXIT_RECORDER_NAME } from "../../../../server/infra/process/tmux-pane-exit";
+import { IS_AGENTS_PANE_FORMAT, isAgentPaneAlone, keysReachPane, parseClients, parsePaneInput } from "../../../../server/infra/process/tmux-key-route";
 
 // Each probe answers something different, so a probe wired to the wrong parser cannot pass.
 const STDOUT: Record<string, string> = {
   "display-message": "0|1\n",
   "list-clients": "41|0|root\n42|1|prefix\n",
   "capture-pane": "captured pane\n",
+  "show-environment": "",
 };
-const answer = (args: string[]) => ({ status: 0, stdout: STDOUT[args.find((arg) => arg in STDOUT) ?? ""] ?? "", stderr: "" });
-const spawned = vi.hoisted(() => ({ sync: [] as { args: string[]; timeoutMs: number | undefined }[], async: [] as string[][] }));
+let status: number | null = 0;
+const answer = (args: string[]) => ({
+  status,
+  stdout: STDOUT[args.find((arg) => arg in STDOUT) ?? ""] ?? "",
+  stderr: "",
+});
+const spawned = vi.hoisted(() => ({
+  sync: [] as { args: string[]; timeoutMs: number | undefined }[],
+  async: [] as string[][],
+  asyncBounds: [] as (number | undefined)[],
+}));
 vi.mock("../../../../server/infra/process/spawnCapture.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   spawnCapture: (_file: string, args: string[], options: { timeoutMs?: number } = {}) => {
     spawned.sync.push({ args, timeoutMs: options.timeoutMs });
     return answer(args);
   },
-  spawnCaptureAsync: async (_file: string, args: string[]) => {
+  spawnCaptureAsync: async (_file: string, args: string[], options: { timeoutMs?: number } = {}) => {
     spawned.async.push(args);
+    spawned.asyncBounds.push(options.timeoutMs);
     return answer(args);
   },
 }));
 
-const { tmuxCaptureVisiblePaneAsync, tmuxKeyRouteAsync, tmuxKeyRouteNow } = await import("../../../../server/infra/process/tmux");
+const {
+  tmuxAgentPaneAlone,
+  tmuxBracketedPaste,
+  tmuxClientShows,
+  tmuxSessionShownBy,
+  tmuxStartedHere,
+  tmuxCaptureAgentScreenAsync,
+  tmuxCaptureVisiblePaneAsync,
+  tmuxKeyRouteAsync,
+  tmuxKeyRouteNow,
+} = await import("../../../../server/infra/process/tmux");
 const ID = "11111111-2222-4333-8444-555555555555";
 
 // Each probe must name the exact pane or session: `=mt-<id>:` is the pane, `=mt-<id>` the session.
@@ -61,12 +84,121 @@ describe("the tmux probes", () => {
   });
 });
 
+describe("tmuxAgentPaneAlone", () => {
+  it("asks for the panes, the windows and the pane's own command beside the write, in a short bound", () => {
+    spawned.sync = [];
+    expect(tmuxAgentPaneAlone(ID, true)).toBe(false);
+    expect(spawned.sync.map(({ args }) => probeOf(args))).toEqual([
+      ["display-message", "-p", "-t", PANE_TARGET, `#{window_panes}|#{session_windows}|#{m:*${EXIT_RECORDER_NAME}*#{session_name}*,#{pane_start_command}}`],
+    ]);
+    expect(spawned.sync.every(({ timeoutMs }) => timeoutMs !== undefined && timeoutMs <= 1000)).toBe(true);
+  });
+});
+
+describe("a probe that failed", () => {
+  it("says nothing, whatever it printed", () => {
+    const [pane, env] = [STDOUT["display-message"] ?? "", STDOUT["show-environment"] ?? ""];
+    [STDOUT["display-message"], STDOUT["show-environment"]] = ["1|1|1\n", `MULMOTERMINAL_PORT=${String(PORT)}\n`];
+    expect([tmuxAgentPaneAlone(ID, true), tmuxStartedHere(ID)]).toEqual([true, true]);
+    status = 1;
+    expect([tmuxAgentPaneAlone(ID, true), tmuxStartedHere(ID)]).toEqual([false, false]);
+    status = 0;
+    [STDOUT["display-message"], STDOUT["show-environment"]] = [pane, env];
+  });
+});
+
+describe("tmuxBracketedPaste", () => {
+  it("is asked in a short bound, since a message's Enter may be waiting", () => {
+    spawned.sync = [];
+    tmuxBracketedPaste(ID);
+    expect(spawned.sync.map(({ args }) => probeOf(args))).toEqual([["display-message", "-p", "-t", PANE_TARGET, "#{bracket_paste_flag}"]]);
+    expect(spawned.sync.every(({ timeoutMs }) => timeoutMs !== undefined && timeoutMs <= 1000)).toBe(true);
+  });
+});
+
+describe("tmuxClientShows", () => {
+  it("is known only of a client that is listed, by its session", () => {
+    const clients = STDOUT["list-clients"];
+    STDOUT["list-clients"] = `41|mt-${ID}\n42|mt-${ID}0\n43|other\n`;
+    spawned.sync = [];
+    const shows = () => [41, 42, 43, 4].map((client) => tmuxClientShows(ID, client));
+    expect(shows()).toEqual([true, false, false, null]);
+    expect(spawned.sync.every(({ timeoutMs }) => timeoutMs !== undefined && timeoutMs <= 1000)).toBe(true);
+    status = 1;
+    expect(shows()).toEqual([null, null, null, null]);
+    status = 0;
+    STDOUT["list-clients"] = clients;
+  });
+});
+
+describe("tmuxSessionShownBy", () => {
+  it("is the session of that very client, and only one of ours", async () => {
+    const clients = STDOUT["list-clients"];
+    STDOUT["list-clients"] = `141|mt-${ID}0\n41|mt-${ID}\n43|other\n`;
+    const shown = () => Promise.all([41, 141, 43, 4].map((client) => tmuxSessionShownBy(client)));
+    expect(await shown()).toEqual([ID, `${ID}0`, null, null]);
+    [spawned.async, spawned.asyncBounds] = [[], []];
+    await tmuxSessionShownBy(41);
+    expect([spawned.async.map(probeOf), spawned.asyncBounds]).toEqual([[["list-clients", "-F", "#{client_pid}|#{session_name}"]], [1000]]);
+    status = 1;
+    expect(await shown()).toEqual([null, null, null, null]);
+    status = 0;
+    STDOUT["list-clients"] = clients;
+  });
+});
+
+describe("tmuxCaptureAgentScreenAsync", () => {
+  it("is the screen only where the pane is the agent's, asked and captured in one short run", async () => {
+    const pane = STDOUT["display-message"];
+    const read = async (stdout: string) => {
+      STDOUT["display-message"] = stdout;
+      return tmuxCaptureAgentScreenAsync(ID);
+    };
+    Object.assign(spawned, { async: [], asyncBounds: [] });
+    expect(await read("1\n❯ 1. Yes\n  2. No\n")).toBe("❯ 1. Yes\n  2. No\n");
+    expect(spawned.async.map(probeOf)).toEqual([
+      ["display-message", "-p", "-t", PANE_TARGET, IS_AGENTS_PANE_FORMAT, ";", "capture-pane", "-p", "-e", "-t", PANE_TARGET],
+    ]);
+    expect(spawned.asyncBounds.every((bound) => bound !== undefined && bound <= 1000)).toBe(true);
+    expect([await read("0\n$ \n"), await read("")]).toEqual([null, null]);
+    status = 1;
+    expect(await read("1\n❯ ")).toBeNull();
+    status = 0;
+    STDOUT["display-message"] = pane;
+  });
+});
+
+describe("tmuxStartedHere", () => {
+  it("is for a session that carries this server's own port, asked in a short bound", () => {
+    spawned.sync = [];
+    const own = String(PORT);
+    const said = [`MULMOTERMINAL_PORT=${own}\n`, `MULMOTERMINAL_PORT=${own}1\n`, "-MULMOTERMINAL_PORT\n", ""].map((stdout) => {
+      STDOUT["show-environment"] = stdout;
+      return tmuxStartedHere(ID);
+    });
+    expect(said).toEqual([true, false, false, false]);
+    expect(spawned.sync.map(({ args }) => probeOf(args))[0]).toEqual(["show-environment", "-t", SESSION_TARGET, "MULMOTERMINAL_PORT"]);
+    expect(spawned.sync.every(({ timeoutMs }) => timeoutMs !== undefined && timeoutMs <= 1000)).toBe(true);
+  });
+});
+
 describe("parsePaneInput", () => {
   it("reads the mode count and the input flag, and nothing else", () => {
     expect(parsePaneInput("0|0\n")).toEqual({ inMode: false, inputOff: false });
     expect(parsePaneInput("1|0")).toEqual({ inMode: true, inputOff: false });
     expect(parsePaneInput("0|1")).toEqual({ inMode: false, inputOff: true });
     ["", "0", "0|", "x|0", "0|x"].forEach((stdout) => expect(parsePaneInput(stdout), stdout).toBeNull());
+  });
+});
+
+describe("isAgentPaneAlone", () => {
+  it("is for a session's only pane, and one its recorder started where there is a recorder", () => {
+    expect(isAgentPaneAlone("1|1|1\n", true)).toBe(true);
+    // The user split it, and the agent's own pane has ended: what is left is their shell.
+    expect(isAgentPaneAlone("1|1|0", true)).toBe(false);
+    expect(isAgentPaneAlone("1|1|0", false)).toBe(true);
+    ["2|1|1", "1|2|1", "1|1", "", "||1"].forEach((stdout) => expect(isAgentPaneAlone(stdout, true), stdout).toBe(false));
+    ["2|1|0", "1|2|0", ""].forEach((stdout) => expect(isAgentPaneAlone(stdout, false), stdout).toBe(false));
   });
 });
 

@@ -33,6 +33,10 @@ export const TRANSCRIPT_LINE_BUDGET = 250;
  *  budget on its own. */
 export const TOOL_RESULT_MAX_LINES = 6;
 
+/** The same cap in encoded bytes: a result can be one enormous line (minified JSON, base64), and
+ *  uncapped it spends the whole reply, so `clipTurn` leaves out the other tool rows. */
+export const TOOL_RESULT_MAX_BYTES = 4 * 1024;
+
 /** The second bound, and it is not the same bound as the line budget: decision 2 does not cap a
  *  `text` block's LINES at all, and one measured record held 4.5 MB (#1692). The reply is written to
  *  a Firestore command doc, which rejects anything over 1 MiB, so a view inside the line budget could
@@ -89,12 +93,16 @@ const contentBlocks = (content: unknown): unknown[] | null => {
 // opposite case — see resultText.)
 const proseRows = (value: unknown, kind: TranscriptRowKind): TranscriptRow[] => (typeof value === "string" && value !== "" ? [{ kind, text: value }] : []);
 
-// One element of a tool_result's array content. A `text` part contributes its text; anything else is
-// rendered by describeValue, so a shape we have not seen is SHOWN rather than silently skipped —
-// including the circular case, which it answers for instead of throwing.
+const IMAGE_PLACEHOLDER = "[image]";
+
+// One element of a tool_result's array content. A `text` part contributes its text; an image is only
+// named, since its payload is base64; anything else is rendered by describeValue, so a shape we have
+// not seen is SHOWN rather than silently skipped — including the circular case, which it answers for
+// instead of throwing.
 const resultPiece = (part: unknown): string[] => {
   if (part === undefined) return []; // there is no rendering of "absent" worth a line
   if (isRecord(part) && typeof part.text === "string") return [part.text];
+  if (isRecord(part) && part.type === "image") return [IMAGE_PLACEHOLDER];
   return [describeValue(part)];
 };
 
@@ -110,16 +118,17 @@ function resultText(content: unknown): string | null {
   return joined === "" ? null : joined;
 }
 
-/** The first TOOL_RESULT_MAX_LINES of `split("\n")` — a trailing newline's empty element counts, or
- *  a result "capped at 6" would arrive with 7.
+/** The first TOOL_RESULT_MAX_LINES of `split("\n")`, within TOOL_RESULT_MAX_BYTES — a trailing
+ *  newline's empty element counts, or a result "capped at 6" would arrive with 7.
  *
  *  Exported because codex's `function_call_output` is the same kind of thing and deserves the same
  *  cap (transcript-view-codex.ts). One tool result should not be shown at six lines for one agent
  *  and whole for another. */
 export function toolResultRow(text: string): TranscriptRow {
-  const lines = text.split("\n");
-  if (lines.length <= TOOL_RESULT_MAX_LINES) return { kind: "tool", text };
-  return { kind: "tool", text: lines.slice(0, TOOL_RESULT_MAX_LINES).join("\n"), clipped: true };
+  // Cut before splitting: a result can be megabytes, and a character never encodes to less than a byte.
+  const firstLines = text.slice(0, TOOL_RESULT_MAX_BYTES).split("\n", TOOL_RESULT_MAX_LINES).join("\n");
+  const head = clipToEncodedBytes(firstLines, TOOL_RESULT_MAX_BYTES);
+  return head === text ? { kind: "tool", text } : { kind: "tool", text: head, clipped: true };
 }
 
 /** How much of a tool CALL's arguments is shown. Argument fields are unbounded — one measured at
@@ -394,9 +403,7 @@ function nextCharStart(buf: Buffer, at: number): number {
  *  arithmetic from one to the other, so this searches: encoded length grows monotonically with the
  *  prefix, which is exactly what a binary search needs. Every candidate is cut on a character
  *  boundary, so the answer is valid UTF-8 whichever one wins.
- *
- *  It runs only when a single turn is over the cap on its own, which is the pathological case the
- *  4.5 MB record of #1692 makes real. */
+ */
 export function clipToEncodedBytes(text: string, maxBytes: number): string {
   if (maxBytes <= 0) return "";
   if (encodedBytes(text) <= maxBytes) return text;
@@ -418,9 +425,8 @@ export function clipToEncodedBytes(text: string, maxBytes: number): string {
 }
 
 // The newest turn does not fit even alone. It is the one turn that must survive (decision 1), so its
-// ROWS pay instead: spent from the start, because a turn opens with the prompt that asked for it and
-// nothing after that reads without it. The row the budget runs out inside is cut and marked rather
-// than removed, so the view shows where it stops.
+// ROWS pay instead, in the order a reader misses them least: the oldest tool rows go first, and only
+// when what was SAID is too big by itself is any of that cut.
 //
 // A trailing interruption row is kept whole and paid for first: it is the only thing that tells
 // either client the turn stopped, and a turn the user interrupted in the terminal has no other.
@@ -429,25 +435,65 @@ function clipTurn(turn: TranscriptTurn): TranscriptTurn {
   const stop = last?.interruption === true ? last : null;
   const body = stop ? turn.rows.slice(0, -1) : turn.rows;
   const budget = CONTENT_BYTE_CAP - TURN_OVERHEAD_BYTES - encodedBytes(turn.at ?? "") - (stop ? rowBytes(stop) : 0);
-  const rows = clipRows(body, budget);
-  return { ...turn, rows: stop ? [...rows, stop] : rows };
+  const rows = clipSpeech(dropOldestTools(body, budget), budget);
+  return { ...turn, rows: [...rows, ...(stop ? [stop] : [])] };
 }
 
-function clipRows(rows: readonly TranscriptRow[], budget: number): TranscriptRow[] {
-  const kept: TranscriptRow[] = [];
-  let remaining = budget;
-  rows.forEach((row) => {
-    if (remaining <= 0) return;
-    const size = rowBytes(row);
-    if (size <= remaining) {
-      kept.push(row);
-      remaining -= size;
-      return;
-    }
-    kept.push({ ...row, text: clipToEncodedBytes(row.text, remaining - ROW_OVERHEAD_BYTES), clipped: true });
-    remaining = 0;
+const rowsBytes = (rows: readonly TranscriptRow[]): number => rows.reduce((n, row) => n + rowBytes(row), 0);
+
+const EMPTY_ROW_BYTES = rowBytes({ kind: "assistant", text: "" });
+
+const omittedRow = (count: number): TranscriptRow => ({ kind: "tool", text: `[earlier tool rows left out: ${count}]`, omitted: count });
+
+// As many of the oldest tool rows as it takes to fit, with ONE mark where the first of them was: a
+// mark per gap would be most of what is left of a turn that alternates between a word and a tool.
+function dropOldestTools(rows: readonly TranscriptRow[], budget: number): readonly TranscriptRow[] {
+  const tools = rows.flatMap((row, index) => (row.kind === "tool" ? [index] : []));
+  const excess = rowsBytes(rows) - budget;
+  if (excess <= 0 || tools.length === 0) return rows;
+  const { dropped } = tools.reduce<{ dropped: Set<number>; freed: number }>(
+    (state, index) => {
+      const row = rows[index];
+      if (!row || state.freed >= excess + rowBytes(omittedRow(state.dropped.size))) return state;
+      return { dropped: state.dropped.add(index), freed: state.freed + rowBytes(row) };
+    },
+    { dropped: new Set(), freed: 0 },
+  );
+  return rows.flatMap((row, index) => {
+    if (index === tools[0]) return [omittedRow(dropped.size)];
+    return dropped.has(index) ? [] : [row];
   });
-  return kept;
+}
+
+// Cut from the start, as a turn reads, except that the last reply is what the turn came to: up to
+// half the budget is held back for it, and it takes whatever the rows before it leave.
+function clipSpeech(rows: readonly TranscriptRow[], budget: number): readonly TranscriptRow[] {
+  if (rowsBytes(rows) <= budget) return rows;
+  const reply = rows.findLastIndex((row) => row.kind === "assistant");
+  if (reply <= 0) return clipRows(rows, budget);
+  const ending = rows.slice(reply);
+  const opening = clipRows(rows.slice(0, reply), budget - Math.min(rowsBytes(ending), Math.floor(budget / 2)));
+  return [...opening, ...clipRows(ending, budget - rowsBytes(opening))];
+}
+
+// Whole rows from the start, then the row the budget runs out inside, cut and marked. Two things are
+// paid for before any of them: the row that carries the cut, so that none is ever left out unsaid,
+// and the mark for left-out tool rows, which stays whole wherever the cut lands.
+function clipRows(rows: readonly TranscriptRow[], budget: number): readonly TranscriptRow[] {
+  if (rowsBytes(rows) <= budget) return rows;
+  const isMark = (row: TranscriptRow): boolean => row.omitted !== undefined;
+  let remaining = budget - EMPTY_ROW_BYTES - rowsBytes(rows.filter(isMark));
+  let cut = false;
+  return rows.flatMap((row) => {
+    if (isMark(row)) return [row];
+    if (cut) return [];
+    const size = rowBytes(row);
+    cut = size > remaining;
+    // Short of the whole text even where the text alone would fit: `clipped` says some of it is gone.
+    if (cut) return [{ ...row, text: clipToEncodedBytes(row.text, Math.min(remaining, encodedBytes(row.text) - 1)), clipped: true }];
+    remaining -= size;
+    return [row];
+  });
 }
 
 // The newest turns that fit, stopped at the first that does not — the same rule the screen path's

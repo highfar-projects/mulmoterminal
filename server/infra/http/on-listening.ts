@@ -13,6 +13,7 @@ import { measureTmuxWidths } from "../process/tmuxWidthProbe.js";
 import { rearmReapSchedule, startReapSchedule } from "../../session/reaping/reap-schedule.js";
 import { survivingAfterSweep } from "../../session/reaping/reap-idle-sessions.js";
 import { pruneOrphanSettings } from "../../session/session-settings.js";
+import { forgetQuestionsOfClosed } from "../../session/asked/asked-on-host.js";
 import { pruneOrphanDrops } from "../../session/session-drops.js";
 import { wireMachineGlobalHooks } from "../../agents/machine-global-hooks.js";
 import { startUpdateStatusRefresh } from "../../config/update-status.js";
@@ -25,6 +26,8 @@ export interface ListeningDeps {
   loopbackServers: readonly http.Server[];
   /** The origin set the boot decided on, so the warning describes the rule actually enforced. */
   browserHostnames: ReadonlySet<string>;
+  /** Goes on with the work this server's address names on disk. */
+  startSavedWork: () => void;
 }
 
 function announce({ server, loopbackServers, browserHostnames }: ListeningDeps): void {
@@ -93,6 +96,9 @@ export function onListening(deps: ListeningDeps): void {
   // repaired at startup. server/agents/machine-global-hooks.ts says why each half exists.
   wireMachineGlobalHooks(PORT);
   pruneOrphansOfDeadServers(liveSessionIds);
+  // Only now is the address, and so the file, known to be this server's.
+  void forgetQuestionsOfClosed();
+  deps.startSavedWork();
   // Run the update check for the header badge, at startup and on a timer (best-effort,
   // non-blocking). Works under `yarn dev` too, where the launcher — which used to be the only
   // checker — isn't involved.

@@ -42,6 +42,7 @@ import type { ToolGroup } from "../../common/toolGroups.js";
 import { carriesFullGuiMcp } from "./spawn/setup/mcp-config.js";
 import type { Activity, KnownSession, PtyEntry } from "./types.js";
 import type { PermissionAsk } from "./permissionPrompt.js";
+import { noteRestoredWorking } from "./activity/restored-working.js";
 
 // Per-session "working" state, driven by agent hooks (see /api/hook):
 // UserPromptSubmit => the agent started thinking; Stop => it finished. Claude sends those names;
@@ -52,9 +53,6 @@ export const activity = new Map<string, Activity>(); // id -> { working, event, 
 // event moves only with a flag, and `waiting` doubles as the unread mark — so a cell nobody looks at
 // keeps it set from its first Stop, and a later Notification moves nothing there.
 export const lastHookEvent = new Map<string, string>();
-
-// The AskUserQuestion dialogs each session has open, by tool_use_id (open-questions.ts).
-export const openQuestions = new Map<string, ReadonlySet<string>>();
 
 // The permission dialog each session was last asked about, until the asking agent's next hook moves it on (#4027).
 export const permissionAsks = new Map<string, PermissionAsk>();
@@ -209,15 +207,16 @@ function hydrateIdLog(file: string, into: Set<string>): Promise<void> {
 // loses whichever of the two finishes first however small the window is made. An append
 // needs no read, and nothing here is ever removed. Each log gets its own chain so its
 // writes stay ordered and a failure is logged without stopping the next one.
-function idLogAppender(file: string, label: string): (id: string) => void {
+function idLogAppender(file: string, label: string): ((id: string) => void) & { idle: () => Promise<void> } {
   let persist: Promise<void> = Promise.resolve();
   trackPersistQueue(() => persist);
-  return (id: string) => {
+  const append = (id: string): void => {
     persist = persist
       .then(() => fs.mkdir(MULMOTERMINAL_HOME, { recursive: true }))
       .then(() => fs.appendFile(file, sessionIdLogLine(id)))
       .catch((e) => console.error(`[${label}] failed to persist: ${messageOf(e)}`));
   };
+  return Object.assign(append, { idle: () => persist });
 }
 
 // Session ids that belong to the multi-terminal GRID — dev terminals, spawned with
@@ -351,9 +350,13 @@ const placedSessions = new Set<string>();
 
 /** Note that the server spawned a VISIBLE session nobody has a cell for yet. The agent travels
  *  with the id for the same reason it does everywhere else: the cell has to reconnect on the right
- *  endpoint, and by the time this is read the running process may be gone. */
-export function markUnplacedSession(id: string, agent: UnplacedKind = "claude", reveal = true): void {
-  if (!isValidSessionId(id) || unplacedSessions.has(id)) return;
+ *  endpoint, and by the time this is read the running process may be gone. So is its directory (`cwd`),
+ *  which a cell would otherwise be the first to record. */
+export function markUnplacedSession(id: string, agent: UnplacedKind = "claude", reveal = true, cwd?: string): void {
+  if (!isValidSessionId(id)) return;
+  // Also for one that is marked already: the two are written apart, and a stop in between leaves the mark alone.
+  if (cwd && !sessionCwds.has(id)) rememberSessionCwd(id, cwd);
+  if (unplacedSessions.has(id)) return;
   const mark = { agent, reveal };
   unplacedSessions.set(id, mark);
   appendUnplacedSession(id, mark);
@@ -374,9 +377,17 @@ export function markSessionPlaced(id: string): void {
   placedSessions.add(id);
   appendPlacedSession(id);
 }
+/** Its agent was started anew, so a cell it had before says nothing any more. */
+export function unmarkPlaced(id: string): void {
+  placedSessions.delete(id);
+  // How it was to be shown then says nothing either.
+  unplacedSessions.delete(id);
+}
 const PLACED_SESSIONS_FILE = path.join(MULMOTERMINAL_HOME, "placed-sessions.json");
 export const placedSessionsHydrated = hydrateIdLog(PLACED_SESSIONS_FILE, placedSessions);
 const appendPlacedSession = idLogAppender(PLACED_SESSIONS_FILE, "placed-sessions");
+/** Resolves when every mark made so far is on disk. */
+export const placedSessionsSaved = appendPlacedSession.idle;
 
 /**
  * A viewer now has this session, so it stops waiting for a home (see the unplaced marker).
@@ -409,8 +420,14 @@ export function unpinSession(id: string): void {
 }
 export const isPinnedSession = (id: string): boolean => pinnedSessions.has(id);
 
+let isWithheld: ((id: string) => boolean) | null = null;
+/** Sessions that no page is to give a cell yet. Whoever withholds them says when to ask again (`SESSION_UNPLACED_CHANNEL`). */
+export function withholdUnplaced(rule: ((id: string) => boolean) | null): void {
+  isWithheld = rule;
+}
+
 export function unplacedSessionRows(): { id: string; agent: UnplacedKind; reveal: boolean }[] {
-  return [...unplacedSessions].filter(([id]) => !placedSessions.has(id)).map(([id, { agent, reveal }]) => ({ id, agent, reveal }));
+  return [...unplacedSessions].filter(([id]) => !placedSessions.has(id) && !isWithheld?.(id)).map(([id, { agent, reveal }]) => ({ id, agent, reveal }));
 }
 
 /** Whether the phone may list this session: a grid cell, or one on its way to being one.
@@ -1104,22 +1121,28 @@ export function resetSessionToolGroups(sessionId: string): void {
 // so a grid ordered by it comes back in the order it had. `waiting` matters because
 // Claude won't re-fire Notification while already sitting at a prompt; `working` because a
 // turn usually outlives the ~1s restart and its later Stop hook self-corrects a stale flag
-// (the only stale case is a turn that finished DURING the restart window — corrected on the
-// user's next turn). Read paths await hydration (see /api/activity, /api/session) so a
+// (one that finished DURING the restart window is corrected when its session is attached again:
+// activity/finished-while-down.ts). Read paths await hydration (see /api/activity, /api/session) so a
 // reconnect re-fetch can't race it back to idle. Mirrors the dev-terminal-sessions pattern.
 const ACTIVITY_STATE_FILE = path.join(MULMOTERMINAL_HOME, "activity-state.json");
 export const activityStateHydrated: Promise<void> = (async () => {
   try {
     const parsed: unknown = JSON.parse(await fs.readFile(ACTIVITY_STATE_FILE, "utf8"));
-    for (const { id, ...restored } of parseActivityState(parsed, (x) => SESSION_ID_RE.test(x))) {
+    const sessions = parseActivityState(parsed, (x) => SESSION_ID_RE.test(x));
+    noteRestoredWorking(sessions);
+    for (const { id, ...restored } of sessions) {
       // Don't clobber a live update that already landed while hydration was in flight. `at` is the
       // stamp the file kept, or none: the restart's own time would read as the state's start.
       if (!activity.has(id)) activity.set(id, restored);
     }
   } catch {
-    // no file yet / unreadable => nothing to restore
+    noteRestoredWorking([]); // no file yet / unreadable => nothing to restore
   }
 })();
+
+/** What a published row reads synchronously. Awaited before the server listens: until then a row would say of a session what
+ *  is only not read yet, that it has no memo or that it is not a quiet one. */
+export const publishedRowsHydrated: Promise<unknown> = Promise.all([quietSessionsHydrated, activityStateHydrated, sessionMemosHydrated]);
 
 // The sessions THIS process drives (every id it has flagged working/waiting). The file is
 // shared with any other server rooted at the same MULMOTERMINAL_HOME, and hydration pulls the

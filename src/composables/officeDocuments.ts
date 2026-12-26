@@ -6,12 +6,13 @@ import {
   officeConversationsOf,
   officeDocumentRows,
   officeVersionRows,
+  shownAtOf,
   type OfficeConversations,
   type OfficeDocumentRow,
   type OfficeVersionRow,
 } from "../../common/officeDocuments";
-import { newOfficeChat, officeCells, officeCellUid, officeHasRoom, officeShownUid, openOfficeChat } from "../components/officeCell";
-import type { GridState } from "../components/gridTabs";
+import { chatHolder, newOfficeChat, officeCells, officeCellUid, officeHasRoom, officeShownUid, openOfficeChat } from "../components/officeCell";
+import type { Cell, GridState } from "../components/gridTabs";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { officeGrid, type Bound } from "./officeChats";
 import { readResumableList, readSessionOccupancy } from "./useDirLists";
@@ -77,13 +78,17 @@ function cellsAbout(grid: Bound, dir: string, doc: OfficeDocumentRow): { uid: nu
   return officeCells(grid.state.value.cells, dir).flatMap((cell) => (doc.sessions.includes(cell.session) ? [{ uid: cell.uid, session: cell.session }] : []));
 }
 
+function enlarge(grid: Bound, uid: number): void {
+  if (grid.state.value.expanded !== uid) grid.state.value = { ...grid.state.value, expanded: uid };
+}
+
 /** Bring a conversation already on screen for the document to the front, and answer its session:
  *  `preferred` when it is one of them, else the first. */
 function showOpenConversation(grid: Bound, dir: string, doc: OfficeDocumentRow, preferred: string | null): string | null {
   const about = cellsAbout(grid, dir, doc);
   const cell = about.find((each) => each.session === preferred) ?? about[0];
   if (!cell) return null;
-  if (grid.state.value.expanded !== cell.uid) grid.state.value = { ...grid.state.value, expanded: cell.uid };
+  enlarge(grid, cell.uid);
   return cell.session;
 }
 
@@ -105,17 +110,32 @@ function closeClosed(grid: Bound, dir: string, doc: OfficeDocumentRow, closed: r
   for (const cell of gone) grid.close(cell.uid);
 }
 
-/** Resume `session`, a conversation with no cell here, in a cell of its own, and answer the session
- *  the cell runs. Null when another window holds it, when who holds it cannot be read, or when the
- *  grid is full: a new conversation is the answer to all three. */
-async function resumed(grid: Bound, dir: string, session: string): Promise<string | null> {
+type WentBack = { session: string; outcome: "opened" | "shown" };
+
+/** The conversation in `cell` on screen, or null when it is not one of the office's own. */
+function shownIn(grid: Bound, dir: string, cell: Cell): WentBack | null {
+  const [chat] = officeCells([cell], dir);
+  if (!chat) return null;
+  enlarge(grid, chat.uid);
+  return { session: chat.session, outcome: "shown" };
+}
+
+/** Go back to the conversation `session`: in the cell it has, else resumed in one of its own. The cell is looked for once the
+ *  server has answered, as it can have come meanwhile. Null when that cell is not one of the office's own, when another window
+ *  holds the conversation, when who holds it cannot be read, or when the grid is full: `open` finds the document another
+ *  conversation. Null as well once `stopped` answers, which `open` asks again. */
+async function wentBackTo(grid: Bound, dir: string, session: string, stopped: Stopped): Promise<WentBack | null> {
   const held = await readSessionOccupancy(session);
-  if (!held || held.attached || grid.workspace.value !== dir) return null;
+  if (stopped()) return null;
+  const holder = chatHolder(grid.state.value.cells, session, held?.runningKey);
+  if (holder) return shownIn(grid, dir, holder);
+  if (!held || held.attached) return null;
   const chat = { id: held.runningKey ?? session, title: "", mtime: null, account: null, state: "free" as const, uid: null };
   const placed = openOfficeChat(grid.state.value, chat, dir);
   if (placed === grid.state.value || placed.expanded === null) return null;
   grid.state.value = placed;
-  return sessionWhenKnown(grid.state, placed.expanded);
+  const running = await sessionWhenKnown(grid.state, placed.expanded);
+  return running ? { session: running, outcome: "opened" } : null;
 }
 
 async function newConversation(grid: Bound, dir: string): Promise<string | null> {
@@ -125,16 +145,36 @@ async function newConversation(grid: Bound, dir: string): Promise<string | null>
   return sessionWhenKnown(grid.state, placed.expanded);
 }
 
-async function post(path: string, body: unknown): Promise<boolean> {
+async function post(path: string, body: unknown): Promise<Response | null> {
   try {
     const res = await fetchWithTimeout(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    return res.ok;
+    return res.ok ? res : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-export type OpenOutcome = "opened" | "shown" | "full" | "failed";
+/** When the server showed the document, or null when its answer could not be read. The time of this browser is not used then:
+ *  its clock may be ahead of the server's, and the next document opened would seem to be the earlier one. */
+const readShownAt = (res: Response): Promise<number | null> =>
+  res.json().then(
+    (answer: unknown) => shownAtOf(answer, Date.now()),
+    () => null,
+  );
+
+/** `dropped`: the user left before the document was opened in a conversation. */
+export type OpenOutcome = "opened" | "shown" | "full" | "failed" | "dropped";
+
+/** Why opening goes no further, or null while it does. Asked after each wait, before anything in the grid is changed. */
+type Stopped = () => "failed" | "dropped" | null;
+
+/** The workspace arrives with the config, which can be read again while anything is awaited; `wanted` says no once the user left. */
+const stoppedWhen =
+  (grid: Bound, dir: string, wanted: () => boolean): Stopped =>
+  () => {
+    if (grid.workspace.value !== dir) return "failed";
+    return wanted() ? null : "dropped";
+  };
 
 /** The document in a conversation nothing has been said in: the one on screen when it is unused,
  *  else a new one. */
@@ -143,13 +183,15 @@ async function openInNew(
   dir: string,
   openIn: (session: string) => Promise<boolean>,
   documents: readonly OfficeDocumentRow[],
+  stopped: Stopped,
 ): Promise<OpenOutcome> {
-  const stillOn = (): boolean => grid.workspace.value === dir;
   const unused = await unusedCurrentSession(grid, dir, documents);
-  if (!stillOn()) return "failed";
+  const stop = stopped();
+  if (stop) return stop;
   if (!unused && !officeHasRoom(grid.state.value)) return "full";
   const session = unused ?? (await newConversation(grid, dir));
-  if (!session || !stillOn()) return "failed";
+  // Not `stopped`: a conversation started for the document would be left empty, and its card takes no screen (`mayEnlargeTile`).
+  if (!session || grid.workspace.value !== dir) return "failed";
   if (!(await openIn(session))) return "failed";
   // The conversation is about the document from here: where it begins can say so (officeChatStart.ts).
   officeDocumentsChanged();
@@ -253,30 +295,33 @@ export function useOfficeDocuments() {
   /** Show the document beside a conversation about it: the one still open (on screen, or resumed),
    *  else a fresh one, which starts from the note the last one left (officeChatStart.ts). A
    *  conversation is closed by time or by size (common/officeDocuments.ts), decided here, when the
-   *  document is opened: nothing is taken from under someone who is reading it. */
-  async function open(doc: OfficeDocumentRow): Promise<OpenOutcome> {
+   *  document is opened: nothing is taken from under someone who is reading it.
+   *
+   *  Once `wanted` says no, the user has gone elsewhere: no conversation is closed, started or brought to the screen. */
+  async function open(doc: OfficeDocumentRow, wanted: () => boolean = () => true): Promise<OpenOutcome> {
     const grid = officeGrid();
     const dir = grid?.workspace.value;
     if (!grid || !dir) return "failed";
     const openIn = async (session: string): Promise<boolean> => {
       const opened = await post(`${OFFICE_DOCUMENTS_ROUTE}/${encodeURIComponent(doc.id)}/open`, { sessionId: session });
-      if (opened) noteOpenedIn(session, doc.id);
-      return opened;
+      if (opened) noteOpenedIn(session, doc.id, await readShownAt(opened));
+      return opened !== null;
     };
-    // The workspace arrives with the config, which can be read again while anything is awaited.
-    const stillOn = (): boolean => grid.workspace.value === dir;
+    const stopped = stoppedWhen(grid, dir, wanted);
     const about = await conversationsAbout(doc);
-    if (!stillOn()) return "failed";
+    const stop = stopped();
+    if (stop) return stop;
     closeClosed(grid, dir, doc, about.closed);
     // A conversation can be about several documents: its pane is still to be shown this one.
     const onScreen = cellsAbout(grid, dir, doc).map((cell) => cell.session);
-    const back = about.open !== null && !onScreen.includes(about.open) ? await resumed(grid, dir, about.open) : null;
-    // Asking who holds it was awaited: the workspace may not be the one the document is in any more.
-    if (!stillOn()) return "failed";
-    if (back) return (await openIn(back)) ? "opened" : "failed";
+    const back = about.open !== null && !onScreen.includes(about.open) ? await wentBackTo(grid, dir, about.open, stopped) : null;
+    // Asked again, as that waited. A conversation already resumed for the document gets it, wherever the user is by now.
+    const stopLate = stopped();
+    if (stopLate === "failed" || (stopLate && !back)) return stopLate;
+    if (back) return (await openIn(back.session)) ? back.outcome : "failed";
     const shown = showOpenConversation(grid, dir, doc, about.open);
     if (shown) return (await openIn(shown)) ? "shown" : "failed";
-    return openInNew(grid, dir, openIn, documents.value);
+    return openInNew(grid, dir, openIn, documents.value, stopped);
   }
 
   /** Take the document off the list on the server (its file stays), and off this list. A document
@@ -304,7 +349,7 @@ export function useOfficeDocuments() {
 
   /** Write version `n` back to the document's file. The list is read again, so the row shows the change. */
   async function restore(doc: OfficeDocumentRow, n: number): Promise<boolean> {
-    const restored = await post(`${OFFICE_DOCUMENTS_ROUTE}/${encodeURIComponent(doc.id)}/versions/${n}/restore`, {});
+    const restored = (await post(`${OFFICE_DOCUMENTS_ROUTE}/${encodeURIComponent(doc.id)}/versions/${n}/restore`, {})) !== null;
     if (restored) await load();
     return restored;
   }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /* eslint-disable max-lines -- CellLaunchForm is ~600 lines, pre-existing (see #1423) */
-import { computed, onMounted, onUnmounted, ref, useId, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from "vue";
 import { useDirColors, useDirIcons, useDirPriorities } from "../composables/useDirConfig";
 import DirIcon from "./DirIcon.vue";
 import { useResumableSessions, useDirScripts, useDirLaunchConfigs, useDirWorktrees, type ResumableSession, type Worktree } from "../composables/useDirLists";
@@ -42,7 +42,13 @@ import { worktreeRequestFailure } from "./cellChromeRules";
 import { offerDevcontainerIfNeeded } from "../composables/useDevcontainerOffer";
 import { fetchWithTimeout, SLOW_COMMAND_TIMEOUT_MS } from "../utils/fetchWithTimeout";
 import { isRequestTimeout } from "../utils/requestTimeout";
+import { onScreenNow, type OnScreen } from "../composables/onScreen";
 import { useDirSuggest } from "../composables/useDirSuggest";
+import { useMissingDir, type StartInDir } from "../composables/useMissingDir";
+import { missingDirMode } from "../composables/missingDirMode";
+import { isImeConfirming } from "../composables/imeComposition";
+import type { MissingDirChoice as MissingDirAnswer } from "../../common/missingDir";
+import MissingDirChoice from "./MissingDirChoice.vue";
 import { dirSuggestKeyAction, type DirSuggestKey } from "./dirSuggestKeys";
 
 // What an EMPTY grid cell shows: pick a directory, pick what to run in it, and start — or resume
@@ -95,16 +101,18 @@ const emit = defineEmits<{
   // `start`: start what the Agent Picker picked, in this dir. EVERY launch in this form goes through
   // here — the dir field, a preset chip and a worktree alike — so the cell decides once what the
   // picked agent means (a shell replaces the cell; an agent runs in it).
-  (e: "update:account" | "start", value: string | null): void;
+  // `asked` is the screen when it was asked for, where that was before a wait.
+  (e: "start", value: string | null, asked?: OnScreen): void;
+  (e: "update:account", value: string | null): void;
   // Attach to an existing session, in the cwd its row was listed for. `agent` says which endpoint
   // that session speaks — a worktree row reads it off the session it found, a resume row is one of
   // the picked agent's own conversations (#1417). Resuming a codex conversation as Claude would
   // connect the wrong endpoint to a live id, so neither row may leave it out.
   // `account` is the login the row was found under, so the cell can say so; the server keeps the
   // session on that login whatever is sent.
-  (e: "resume", value: ResumeRequest): void;
+  (e: "resume", value: ResumeRequest, asked?: OnScreen): void;
   (e: "run", value: RunCommand): void;
-  (e: "launch", value: LaunchPick): void;
+  (e: "launch", value: LaunchPick, asked?: OnScreen): void;
   // `retry-config`: read the config again after it could not be read at all — the button on the
   // notice below. The shell owns the read; this only asks for another one.
   (e: "close" | "retry-config"): void;
@@ -163,8 +171,8 @@ const blockedNotice = computed(() => {
   return t(REASON_MESSAGE[blocked.reason], { agent: label });
 });
 
-const startAt = (path: string | null): void => {
-  if (!blockedAgent.value) emit("start", path);
+const startAt = (path: string | null, asked?: OnScreen): void => {
+  if (!blockedAgent.value) emit("start", path, asked);
 };
 
 // v-model over a prop the cell owns: typing reports the new path up, and the field shows what
@@ -240,8 +248,8 @@ const takenWorktreeAt = (dir: string | null): string | null => {
 };
 
 // An empty field is the workspace default and needs no asking. A typed path is checked even when
-// Enter beats the idle timer, so a mistyped directory is refused here rather than by the server
-// after a cell has already opened for it.
+// Enter beats the idle timer, so a mistyped directory is caught here rather than refused by the
+// server after a cell has already opened for it.
 const dirSuggest = useDirSuggest(() => props.dir);
 const { suggestions: dirSuggestions, missing: dirMissing } = dirSuggest;
 
@@ -256,20 +264,49 @@ const { suggestions: dirSuggestions, missing: dirMissing } = dirSuggest;
 // The check opens a gap a synchronous launch never had: a second Enter during it would start a
 // second session, and text typed during it would be launched under the answer for the old text.
 const launchCheckPending = ref(false);
-const startHere = async (): Promise<void> => {
+const { waiting: missingDirWaiting, creating: creatingDir, problem: missingDirProblem, ...missingDir } = useMissingDir(() => props.dir, dirSuggest.ask);
+// `offerFor` (fork): the directory to offer its devcontainer for, once it is known to exist — see above.
+const startInTargetDir = async (start: StartInDir, offerFor: string | null = null): Promise<void> => {
   if (launchCheckPending.value) return;
   const typed = props.dir;
-  const path = targetDir.value;
-  if (takenWorktreeAt(path)) return;
+  const stillWanted = missingDir.sinceNow();
+  const keyboardAt = document.activeElement;
   launchCheckPending.value = true;
+  const asked = onScreenNow();
   try {
-    if (typed.trim() && !(await dirSuggest.confirmLaunchable(typed))) return;
-    if (path && launchesAgent.value && !blockedAgent.value) await offerDevcontainerIfNeeded(path);
-    if (props.dir === typed) startAt(path);
+    const launchable = !typed.trim() || (await dirSuggest.confirmLaunchable(typed));
+    if (!stillWanted()) return;
+    // The body has it when the pressed button was disabled for the check.
+    const keyboardStayed = [keyboardAt, document.body].includes(document.activeElement);
+    if (launchable && offerFor) await offerDevcontainerIfNeeded(offerFor);
+    if (launchable) start(asked);
+    else await missingDir.open({ path: typed, start, asked, keyboardStayed });
   } finally {
     launchCheckPending.value = false;
   }
 };
+
+const startHere = async (): Promise<void> => {
+  const path = targetDir.value;
+  if (takenWorktreeAt(path) || blockedAgent.value) return;
+  await startInTargetDir((asked) => startAt(path, asked), path && launchesAgent.value ? path : null);
+};
+
+// One press is one action. Held, an Enter would answer the question it had just opened, or start again
+// in the folder a failed `git init` had left behind. One that accepts an IME candidate is part of the typing.
+function ignoreUnmeantEnter(event: KeyboardEvent): void {
+  if (event.repeat) event.preventDefault();
+  if (event.repeat || isImeConfirming(event)) event.stopPropagation();
+}
+
+const missingDirNotice = computed(() => t(`missingDir.notice.${missingDirMode.value}`));
+const dirInput = ref<HTMLInputElement | null>(null);
+// The answered buttons are gone, and the keyboard with them, when the form is still here afterwards.
+async function answerMissingDir(choice: MissingDirAnswer, remember: boolean): Promise<void> {
+  await missingDir.choose(choice, remember);
+  await nextTick();
+  if (document.activeElement === document.body) dirInput.value?.focus();
+}
 
 const dirSuggestListId = `cell-dir-suggestions-${useId()}`;
 // The checkbox's aria-label names the server, which replaces the label's text as its name; the visible
@@ -306,7 +343,11 @@ function onDirKey(key: DirSuggestKey, event: KeyboardEvent): void {
   if (action.kind === "move") highlightedSuggestion.value = action.index;
   else if (action.kind === "accept") acceptSuggestion(action.index);
   else if (action.kind === "close") dirSuggest.dismiss();
-  else if (key === "Enter") void startHere();
+  else if (key === "Enter") {
+    // The question can open within this key press, and its button would take the rest of it as a click.
+    event.preventDefault();
+    void startHere();
+  }
 }
 
 const {
@@ -505,7 +546,8 @@ const chipLaunchLabel = (p: LaunchChip): string => {
 // empty cell into a persistent launcher cell (index is the server allowlist position).
 function launchProgram(index: number): void {
   const launcher = props.launchers?.[index];
-  if (launcher) emit("launch", { launcher: { index, label: launcher.label }, cwd: targetDir.value });
+  const pick = launcher && { launcher: { index, label: launcher.label }, cwd: targetDir.value };
+  if (pick) void startInTargetDir((asked) => emit("launch", pick, asked));
 }
 
 // Not while the list is loading: a remembered chip names a script by an index that an edit to
@@ -706,6 +748,7 @@ async function createWorktreeAndLaunch(): Promise<void> {
 }
 
 async function requestWorktree(repoDir: string, task: string): Promise<void> {
+  const asked = onScreenNow();
   worktreeError.value = null;
   try {
     const res = await fetchWithTimeout(
@@ -741,7 +784,7 @@ async function requestWorktree(repoDir: string, task: string): Promise<void> {
     // second round trip to /api/devcontainer/status for a directory that was just created and
     // can't have answered the offer yet.
     if (isRecord(body) && body.hasDevcontainer === true) await offerDevcontainerIfNeeded(path);
-    startAt(path);
+    startAt(path, asked);
   } catch (e) {
     reportWorktreeFailure(repoDir, requestFailureText(e));
   }
@@ -757,15 +800,16 @@ const openWorktree = async (w: Worktree): Promise<void> => {
   const action = worktreeAction(w.session);
   if (action === "busy") return;
   await runWorktreeAction(openKey(w), async () => {
+    const asked = onScreenNow();
     await syncMcpGroupsInto(w.path);
     if (action === "resume" && w.session) {
-      emit("resume", { id: w.session.id, cwd: w.path, agent: w.session.agent });
+      emit("resume", { id: w.session.id, cwd: w.path, agent: w.session.agent }, asked);
       return;
     }
     // A fresh session in an existing worktree — listWorktrees doesn't carry hasDevcontainer the
     // way createWorktree's own answer does, so this asks fresh rather than skipping the offer.
     await offerDevcontainerIfNeeded(w.path);
-    startAt(w.path);
+    startAt(w.path, asked);
   });
 };
 
@@ -813,7 +857,11 @@ async function requestRemove(repoDir: string | null, w: Worktree): Promise<void>
 </script>
 
 <template>
-  <div data-testid="cell-launch" class="flex min-h-0 flex-1 flex-col items-center justify-start gap-2 overflow-y-auto p-4">
+  <div
+    data-testid="cell-launch"
+    class="flex min-h-0 flex-1 flex-col items-center justify-start gap-2 overflow-y-auto p-4"
+    @keydown.enter.capture="ignoreUnmeantEnter"
+  >
     <button
       v-if="cancellable"
       type="button"
@@ -974,6 +1022,7 @@ async function requestRemove(repoDir: string | null, w: Worktree): Promise<void>
       <span class="flex w-full items-stretch gap-1.5">
         <span class="relative min-w-0 flex-auto">
           <input
+            ref="dirInput"
             v-model="dirField"
             data-testid="cell-dir-input"
             class="box-border w-full rounded-md border border-border bg-input px-2.5 py-[7px] font-mono text-[12px] text-fg focus:border-accent focus:outline-none"
@@ -1036,8 +1085,8 @@ async function requestRemove(repoDir: string | null, w: Worktree): Promise<void>
           type="button"
           data-testid="cell-dir-go"
           class="inline-flex flex-none cursor-pointer items-center justify-center rounded-md border border-border bg-elevated px-2 text-secondary enabled:hover:border-accent enabled:hover:bg-hover enabled:hover:text-fg disabled:cursor-default disabled:opacity-40"
-          :disabled="!dir.trim() || !!takenWorktreeAt(targetDir) || !!blockedAgent || dirMissing"
-          :data-tip="takenWorktreeAt(targetDir) ?? (dirMissing ? t('launch.dirMissing') : t('tips.launch.start'))"
+          :disabled="!dir.trim() || !!takenWorktreeAt(targetDir) || !!blockedAgent || creatingDir || (dirMissing && missingDirMode === 'refuse')"
+          :data-tip="takenWorktreeAt(targetDir) ?? (dirMissing ? missingDirNotice : t('tips.launch.start'))"
           :aria-label="t('tips.launch.startAria')"
           @click="startHere"
         >
@@ -1049,11 +1098,23 @@ async function requestRemove(repoDir: string | null, w: Worktree): Promise<void>
       <span v-if="takenWorktreeAt(targetDir)" data-testid="cell-dir-busy" class="font-sans text-[11px] leading-snug text-amber">{{
         takenWorktreeAt(targetDir)
       }}</span>
-      <span v-if="dirMissing" data-testid="cell-dir-missing" role="status" class="font-sans text-[11px] leading-snug text-amber">{{
-        t("launch.dirMissing")
+      <span v-if="dirMissing && !missingDirWaiting" data-testid="cell-dir-missing" role="status" class="font-sans text-[11px] leading-snug text-amber">{{
+        missingDirNotice
+      }}</span>
+      <span v-if="missingDirProblem" data-testid="missing-dir-problem" role="alert" class="break-all font-sans text-[11px] leading-snug text-amber">{{
+        t(`missingDir.problem.${missingDirProblem.reason}`, { detail: missingDirProblem.detail })
       }}</span>
       <span v-if="pickError" data-testid="cell-dir-pick-error" role="alert" class="font-sans text-[11px] leading-snug text-amber">{{ pickError }}</span>
     </label>
+    <!-- Outside the label, which would hand a click on its text to the field. -->
+    <MissingDirChoice
+      v-if="missingDirWaiting"
+      :class="LAUNCH_ROW"
+      :path="missingDirWaiting.path"
+      :creating="creatingDir"
+      :take-keyboard="missingDirWaiting.keyboardStayed"
+      @choose="answerMissingDir"
+    />
     <!-- Codex has its own model configuration and doesn't read this one. Keyed on the AGENT
          PICKER, not on the agent the cell will run: that reads "claude" while Shell is picked (a
          shell has no agent), and a model picker over a shell would offer a choice nothing acts

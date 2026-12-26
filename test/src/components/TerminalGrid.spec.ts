@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { pressedControl } from "../../../src/composables/pressedControl";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
 import { mount, flushPromises, DOMWrapper } from "@vue/test-utils";
 import { h, nextTick, type VNode } from "vue";
 import TerminalGrid, { type CockpitRow } from "../../../src/components/TerminalGrid.vue";
@@ -7,6 +8,7 @@ import type { Cell } from "../../../src/components/gridTabs.js";
 import type { RunCommand } from "../../../src/components/runCommand.js";
 import { setCockpitLines } from "../../../src/composables/cockpitLines";
 import { setCockpitCompact } from "../../../src/composables/cockpitCompact";
+import { setConversationPaneCoversTerminal } from "../../../src/composables/conversationPaneCover";
 import { connView } from "../../../src/composables/useTerminalConnections";
 import { oneFile } from "./filesPaneFixture";
 import type { FilesPaneState } from "../../../src/components/filesPaneState";
@@ -46,6 +48,7 @@ vi.mock("../../../src/components/TerminalCell.vue", () => ({
       "uid",
       "expanded",
       "initialSessionId",
+      "opened",
       "initialCwd",
       "defaultCwd",
       "presets",
@@ -89,7 +92,7 @@ vi.mock("../../../src/components/CommandCell.vue", () => ({
 vi.mock("../../../src/components/LauncherCell.vue", () => ({
   default: {
     name: "LauncherCell",
-    props: ["uid", "expanded", "launcher", "session", "cwd", "home", "reorderable"],
+    props: ["uid", "expanded", "launcher", "session", "opened", "cwd", "home", "reorderable"],
     emits: ["toggle-expand", "close", "move", "status", "session"],
     template: '<div class="stub-launcher-cell" />',
   },
@@ -148,6 +151,14 @@ describe("TerminalGrid (page renderer)", () => {
     expect(cs[1].props("expanded")).toBe(true);
   });
 
+  it("tells each cell whether the user has just opened its session (#4216)", () => {
+    const launcher = { index: 0, label: "zsh" };
+    const cells = [{ ...cell(0, "s0"), opened: true }, cell(1, "s1"), { ...cell(2, "s2"), launcher, opened: true }, { ...cell(3, "s3"), launcher }];
+    const w = mountGrid(cells);
+    expect(cellsOf(w).map((c) => c.props("opened"))).toEqual([true, false]);
+    expect(w.findAllComponents({ name: "LauncherCell" }).map((c) => c.props("opened"))).toEqual([true, false]);
+  });
+
   it("re-emits each cell event tagged with the cell uid", () => {
     const w = mountGrid([cell(7, "s")]);
     cellsOf(w)[0].vm.$emit("session", "new");
@@ -179,6 +190,21 @@ describe("TerminalGrid (page renderer)", () => {
     const rows = w.findAll('[data-testid="cockpit-row"]');
     expect(rows[1].classes()).toContain("opacity-45");
     expect(rows[0].classes()).not.toContain("opacity-45");
+  });
+
+  it.each(["cockpit-row", "cockpit-rail-item"])("asks to enlarge as the roster row that was pressed: %s", async (testId) => {
+    if (testId === "cockpit-rail-item") localStorage.setItem("roster_collapsed", "1");
+    const w = mountCockpit([cell(0, "s0"), cell(1, "s1")], 0, [rosterRow(0), rosterRow(1)]);
+    await nextTick();
+    const asked: (EventTarget | null)[] = [];
+    await w.setProps({ "onToggle-expand": () => asked.push(pressedControl()) });
+    const rows = w.findAll(`[data-testid="${testId}"]`);
+    await rows[1].trigger("click");
+    await rows[1].trigger("keydown", { key: "Enter" });
+    await rows[1].trigger("keydown", { key: " " });
+    await rows[0].trigger("click");
+    localStorage.removeItem("roster_collapsed");
+    expect(asked).toEqual([rows[1].element, rows[1].element, rows[1].element]);
   });
 
   // The name other Claude Code sessions message a cell by (#3237) rides the row's meta into its
@@ -1245,6 +1271,8 @@ describe("file pane beside the enlarged cell", () => {
 
     // Only beside an enlarged terminal: covering every tile is not a view of the grid any more.
     it("never takes the full width, even for the conversation", async () => {
+      setConversationPaneCoversTerminal(true);
+      onTestFinished(() => setConversationPaneCoversTerminal(false));
       const w = mountCockpit(tiles(), null, []);
       await press(w, 0, "toggle-transcript");
       expect(w.find(".zoom-main").element.parentElement?.className).not.toContain("pane-full");

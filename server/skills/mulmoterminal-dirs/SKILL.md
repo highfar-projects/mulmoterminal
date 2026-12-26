@@ -1,6 +1,6 @@
 ---
 name: mulmoterminal-dirs
-description: Colour-code and order the directories you actually work in, from wherever you are. Writes each project's `<project>/.mulmoterminal.json` — name badge, project icon image, the seven chrome colours, xterm palette (`theme` / `colors`), terminal font size, `orderPriority` (where it sits in the grid and in the launcher's chips), the grid's own user-defined orders (`gridOrders` in `~/.mulmoterminal/config.json`, offered in the order menu), and `worktreeEnv` (a value of its own per git worktree for each declared variable — a dev-server port, a database name — so two `yarn dev` do not fight over 3000). Starts from your recent MulmoTerminal directories rather than just the current one, reads the configs you already have, works out the convention you have been following, and continues it for the ones that are unset or off-pattern — so a newly cloned repo gets the colour and rank it should have had. Also owns what the header shows once a STATUS takes the background over — `headerStatusColors` (a colour per working / done / blocked) and `headerStatusTint` — in a project's file and as the global default in `~/.mulmoterminal/config.json`. Use when the user wants to colour-code, theme, rename, reorder, or resize projects in MulmoTerminal — "give this project a colour", "colour-code my repos", "keep my main repos at the top", "put working cells first, then the newest finished", "a new cell order", "the new clone has no colour", "make them consistent", "terminal text is too small", "two worktrees fight over port 3000", "give each worktree its own port / database" — or when the header is hard to read or changes colour while a session is running — "I can't read the header while it's working", "the colour changes when it runs", "keep my header colour while running". For inventing a NEW reusable colour scheme that shows up in Settings, use mulmoterminal-theme instead.
+description: Colour-code and order the directories you actually work in, from wherever you are. Writes each project's `<project>/.mulmoterminal.json` — name badge, project icon image, the seven chrome colours, xterm palette (`theme` / `colors`), terminal font size, `orderPriority` (where it sits in the grid and in the launcher's chips), the grid's own user-defined orders (`gridOrders` in `~/.mulmoterminal/config.json`, offered in the order menu), and `worktreeEnv` (a value of its own per git worktree for each declared variable — a dev-server port, a database name — so two `yarn dev` do not fight over 3000). Starts from your recent MulmoTerminal directories rather than just the current one, reads the configs you already have, works out the convention you have been following, and continues it for the ones that are unset or off-pattern — so a newly cloned repo gets the colour and rank it should have had. Also owns what the header shows once a STATUS takes the background over — `headerStatusColors` (a colour per working / done / blocked) and `headerStatusTint` — in a project's file and as the global default in `~/.mulmoterminal/config.json`. Use when the user wants to colour-code, theme, rename, reorder, or resize projects in MulmoTerminal — "give this project a colour", "colour-code my repos", "keep my main repos at the top", "put working cells first, then the newest finished", "a new cell order", "the new clone has no colour", "make them consistent", "terminal text is too small", "two worktrees fight over port 3000", "give each worktree its own port / database" — or what starting in a folder that does not exist does (`missingDir`) — "create the folder when I open a session", "always git init a new folder" — or when the header is hard to read or changes colour while a session is running — "I can't read the header while it's working", "the colour changes when it runs", "keep my header colour while running". For inventing a NEW reusable colour scheme that shows up in Settings, use mulmoterminal-theme instead.
 ---
 
 # Colour and order the directories you work in
@@ -413,6 +413,25 @@ Ask what the user wants first in their words — what goes on top, what they wan
 and propose the keys back in plain terms before writing ("working ones stay at the top in the order
 you left them; below them, whatever finished or is waiting for you, latest first; idle ones last").
 
+### A folder that does not exist yet — `missingDir` (global)
+
+What the launch form does when something is started in a folder that is not there. In
+`~/.mulmoterminal/config.json`, or **Settings → Sessions and background tasks → When the folder does
+not exist**:
+
+```json
+{ "missingDir": "create-git" }
+```
+
+- `"ask"` (default) — offers to create it, to create it and run `git init`, or to cancel. The form's
+  own checkbox saves the answer here.
+- `"create"` / `"create-git"` — does that without asking. **A mistyped path becomes a folder too**,
+  its missing parents included, so say so before setting one.
+- `"refuse"` — never creates; the form says the folder is missing.
+
+A folder that already exists is never touched, and never gets a `git init`. It does not apply to a
+terminal on another host, or to the start button of a recent-directory chip.
+
 ### Terminal font size — `fontSize`
 
 Integer px, **8–32**, overriding the user's Settings value for this directory. Out of range is
@@ -486,7 +505,7 @@ default and renders nothing where no `worktreeEnv` is declared, so there is noth
 A managed git worktree (`~/.mulmoterminal/worktrees/<repo>-<hash>/<task>`) gets its own
 `.mulmoterminal.local.json` when MulmoTerminal creates it, derived from the project's: identity keys
 (`name` / `icon` / `theme` / `colors` / `fontSize` / `fontFamily` / `provider` / `model` /
-`worktreeEnv` / `review`) as written, the seven chrome colours rotated **12° further per worktree**, and
+`worktreeEnv` / `review` / `release`) as written, the seven chrome colours rotated **12° further per worktree**, and
 `orderPriority` at the project's rank **+ 1**. `sound` / `sounds` / `addDirs` are not carried.
 
 Two consequences for this skill:
@@ -507,7 +526,7 @@ Two consequences for this skill:
 `buttons` / `chips` → `mulmoterminal-header`. `provider` / `model` → `mulmoterminal-model`.
 `sound` / `sounds` → `mulmoterminal-notify`. `skills` (the header Skill menu's allowlist and order),
 `decks` (the header Mulmo menu's decks), `outputs` (the header Outputs menu's folders), `mobileFiles` (files the phone may open), `appendSystemPrompt`
-(this directory's closing-summary override) and `review` (how its PRs are reviewed) → `mulmoterminal-config`.
+(this directory's closing-summary override), `review` (how its PRs are reviewed) and `release` (when its next release is prepared) → `mulmoterminal-config`.
 **Preserve them when you merge** — this skill writes appearance keys and must not drop the rest.
 
 ## Example — continuing a convention

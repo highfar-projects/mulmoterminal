@@ -7,15 +7,19 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 import { createSessionLifecycle, holdsWidthNow } from "../../../server/session/lifecycle.js";
+import { noteFinishedTurn } from "../../../server/session/activity/finished-while-down.js";
+import { buildActivitySnapshot, parseActivityState } from "../../../server/session/activity/activity-state.js";
+import { noteRestoredWorking, noteTurnHeard, restoredWorkingAt } from "../../../server/session/activity/restored-working.js";
+import type { OpenDialog } from "../../../server/session/activity/open-dialogs.js";
 import type { WorkPhase } from "../../../server/session/activity/workPhase.js";
 import {
   antigravityConfirmedConversations,
   antigravityUncheckedSurvivors,
   activity,
   lastHookEvent,
-  openQuestions,
   permissionAsks,
   aiTitles,
+  activityStateHydrated,
   hiddenSessions,
   knownSessions,
   lastPrompts,
@@ -26,10 +30,15 @@ import {
   unpinSession,
 } from "../../../server/session/registry.js";
 import { clearedTranscripts, forgetClearedTranscript, markTranscriptCleared } from "../../../server/session/transcript/cleared-transcripts.js";
+import { noteBox, textLeftInBox } from "../../../server/session/left-in-box.js";
+import { keepForWork } from "../../../server/session/kept-for-work.js";
+import { agentHereIn } from "../../../server/session/alone-in-dir.js";
+import { heldSessions } from "../../../server/session/agents-at-work.js";
+import { endingAgents } from "../../../server/session/pty/ending-ptys.js";
 import { killPty } from "../../../server/session/pty/pty-kill.js";
-import { tmuxKillSession } from "../../../server/infra/process/tmux.js";
+import { tmuxAgentsHeld, tmuxKill } from "../../../server/infra/process/tmux.js";
 
-vi.mock("../../../server/infra/process/tmux.js", () => ({ tmuxKillSession: vi.fn() }));
+vi.mock("../../../server/infra/process/tmux.js", () => ({ tmuxKill: vi.fn(() => "ended"), tmuxAgentsHeld: vi.fn() }));
 vi.mock("../../../server/session/pty/pty-kill.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../server/session/pty/pty-kill.js")>()),
   killPty: vi.fn(),
@@ -45,6 +54,8 @@ vi.mock("../../../server/session/session-reads.js", () => ({
 }));
 
 const ID = "11111111-2222-4333-8444-555555555555";
+// Not one that another case has left ending.
+const SURVIVOR = "99999999-2222-4333-8444-555555555555";
 
 const makeDeps = (workPhase: WorkPhase | null = null) => ({
   publish: vi.fn(),
@@ -60,12 +71,12 @@ const makeDeps = (workPhase: WorkPhase | null = null) => ({
 const fakeEntry = (over: Record<string, unknown> = {}) => ({ term: { kill: vi.fn() }, ws: null, cwd: "/work", tmux: false, agent: "claude", ...over }) as never;
 
 const clearRegistry = () => {
-  for (const map of [ptys, activity, lastHookEvent, openQuestions, permissionAsks, knownSessions, lastPrompts, lastResponses, aiTitles, launchChoices])
-    map.clear();
+  for (const map of [ptys, activity, lastHookEvent, permissionAsks, knownSessions, lastPrompts, lastResponses, aiTitles, launchChoices]) map.clear();
   hiddenSessions.clear();
   clearedTranscripts.clear();
 };
 
+await activityStateHydrated;
 beforeEach(clearRegistry);
 afterEach(() => {
   vi.useRealTimers();
@@ -80,7 +91,6 @@ describe("reap", () => {
     lastPrompts.set(ID, "p");
     lastResponses.set(ID, "r");
     launchChoices.set(ID, { provider: "openrouter", model: "m" });
-    openQuestions.set(ID, new Set(["q1"]));
     permissionAsks.set(ID, { toolName: "Bash", toolInput: { command: "touch x" } });
     antigravityConfirmedConversations.set(ID, "11723809-6245-4649-a089-d243228ab19b");
     antigravityUncheckedSurvivors.add(ID);
@@ -92,8 +102,7 @@ describe("reap", () => {
 
     // A leak here is a session that lingers in the sidebar, or a provider token's settings
     // file left on disk.
-    expect([ptys.has(ID), knownSessions.has(ID), lastPrompts.has(ID), lastResponses.has(ID), launchChoices.has(ID), openQuestions.has(ID)]).toEqual([
-      false,
+    expect([ptys.has(ID), knownSessions.has(ID), lastPrompts.has(ID), lastResponses.has(ID), launchChoices.has(ID)]).toEqual([
       false,
       false,
       false,
@@ -124,17 +133,44 @@ describe("reap", () => {
     vi.mocked(killPty).mockClear();
     const direct = fakeEntry({ tmux: false });
     ptys.set(ID, direct);
-    createSessionLifecycle(makeDeps()).reap(ID);
+    expect(createSessionLifecycle(makeDeps()).reap(ID)).toBe(true);
     expect(killPty).toHaveBeenCalledTimes(1);
     expect((direct as { term: { kill: ReturnType<typeof vi.fn> } }).term.kill).not.toHaveBeenCalled();
+    // It is in its directory until it has ended.
+    expect(endingAgents().at(-1)).toEqual([ID, expect.objectContaining({ cwd: "/work", term: (direct as { term: unknown }).term })]);
 
     vi.mocked(killPty).mockClear();
     const underTmux = fakeEntry({ tmux: true });
     ptys.set(ID, underTmux);
-    createSessionLifecycle(makeDeps()).reap(ID);
+    vi.mocked(tmuxKill).mockReturnValueOnce("unknown");
+    expect(createSessionLifecycle(makeDeps()).reap(ID)).toBe(false);
     expect(killPty).not.toHaveBeenCalled();
     expect((underTmux as { term: { kill: ReturnType<typeof vi.fn> } }).term.kill).toHaveBeenCalledTimes(1);
-    expect(tmuxKillSession).toHaveBeenCalledWith(ID);
+    expect(tmuxKill).toHaveBeenCalledWith(ID);
+    // There is nothing here to end any more.
+    expect(createSessionLifecycle(makeDeps()).reap(ID)).toBe(false);
+  });
+
+  it.each<[string, string[] | null, boolean]>([
+    ["says that it does not hold it", [], false],
+    ["says that it still holds it", [SURVIVOR], true],
+    ["still does not answer", null, true],
+  ])("knows where the agent of a session is that tmux may not have ended, until it %s", async (_what, held, isThere) => {
+    const cwd = `/survivor/${held}`;
+    ptys.set(SURVIVOR, fakeEntry({ tmux: true, cwd }));
+    vi.mocked(tmuxKill).mockReturnValueOnce("unknown");
+    createSessionLifecycle(makeDeps()).reap(SURVIVOR);
+    expect(agentHereIn(cwd)).toBe(SURVIVOR);
+    vi.mocked(tmuxAgentsHeld).mockResolvedValueOnce(held);
+    await heldSessions.look();
+    expect(agentHereIn(cwd)).toBe(isThere ? SURVIVOR : undefined);
+  });
+
+  it("knows of no agent in a session that tmux says it does not hold", () => {
+    ptys.set(ID, fakeEntry({ tmux: true, cwd: "/gone" }));
+    vi.mocked(tmuxKill).mockReturnValueOnce("absent");
+    expect(createSessionLifecycle(makeDeps()).reap(ID)).toBe(false);
+    expect(agentHereIn("/gone")).toBeUndefined();
   });
 
   // Restart is reap then spawn, and the spawn reads the mark to resume the conversation the cell
@@ -153,6 +189,13 @@ describe("reap", () => {
     ptys.set(ID, fakeEntry({ headlessMirror: { dispose } }));
     createSessionLifecycle(makeDeps()).reap(ID);
     expect(dispose).toHaveBeenCalled();
+  });
+
+  it("keeps the record of an unseen session, but not the dialog that went with its process", () => {
+    ptys.set(ID, fakeEntry());
+    activity.set(ID, { working: false, waiting: true, event: "Notification", at: 1, dialogs: [{ kind: "permission", at: 1 }] });
+    createSessionLifecycle(makeDeps()).reap(ID);
+    expect(activity.get(ID)).toEqual({ working: false, waiting: true, event: "Notification", at: 1 });
   });
 
   it("does nothing for a session that was already reaped", () => {
@@ -177,6 +220,20 @@ describe("reap", () => {
     lifecycle.reap(ID);
     expect(activity.has(ID)).toBe(false);
   });
+});
+
+it.each([
+  ["forgets", "a program it ran itself", false, false],
+  ["forgets", "a tmux session that was ended", true, true],
+  ["keeps", "a tmux session that may have survived", true, false],
+])("%s text that was left in the input box of %s", (what, _whose, tmux, ended) => {
+  vi.mocked(tmuxKill).mockReturnValueOnce(ended ? "ended" : "unknown");
+  ptys.set(ID, fakeEntry({ tmux }));
+  noteBox(ID, true);
+  createSessionLifecycle(makeDeps()).reap(ID);
+  expect(textLeftInBox(ID)).toBe(what === "keeps");
+  noteBox(ID, false);
+  vi.mocked(tmuxKill).mockReset();
 });
 
 describe("setWorking / setWaiting", () => {
@@ -209,29 +266,6 @@ describe("setWorking / setWaiting", () => {
     expect(onWidthHoldEnded).toHaveBeenCalledTimes(1);
   });
 
-  // The user has to read a question to answer it, so its screen gets the width at once (#3848).
-  it("reports the end of the width hold when a dialog opens mid-turn, and not again at the turn's end", () => {
-    const onWidthHoldEnded = vi.fn();
-    const lifecycle = createSessionLifecycle({ ...makeDeps(), onWidthHoldEnded });
-    ptys.set(ID, fakeEntry({ ws: {} }));
-    lifecycle.setWorking(ID, true, "UserPromptSubmit");
-    lifecycle.raiseDialog(ID);
-    expect(onWidthHoldEnded).toHaveBeenCalledExactlyOnceWith(ID);
-    lifecycle.setWorking(ID, false, "Stop");
-    expect(onWidthHoldEnded).toHaveBeenCalledTimes(1);
-  });
-
-  it("reports it again when the turn resumes after the dialog and then ends", () => {
-    const onWidthHoldEnded = vi.fn();
-    const lifecycle = createSessionLifecycle({ ...makeDeps(), onWidthHoldEnded });
-    ptys.set(ID, fakeEntry({ ws: {} }));
-    lifecycle.setWorking(ID, true, "UserPromptSubmit");
-    lifecycle.setWaiting(ID, true, "Notification");
-    lifecycle.setWaiting(ID, false, "PostToolUse");
-    lifecycle.setWorking(ID, false, "Stop");
-    expect(onWidthHoldEnded).toHaveBeenCalledTimes(2);
-  });
-
   // A finished turn left unread keeps `waiting` set into the next turn under another label: that is
   // not a dialog, and the width stays held.
   it("keeps holding while an unread mark, not a dialog, sets waiting mid-turn", () => {
@@ -243,40 +277,26 @@ describe("setWorking / setWaiting", () => {
     expect(onWidthHoldEnded).not.toHaveBeenCalled();
   });
 
-  // #3895: in a viewed cell a dialog raises no `waiting`, so only the newest hook event says it opened.
-  it("reports the end of the width hold when the newest hook opens a dialog, and resumes it after the answer", () => {
-    const onWidthHoldEnded = vi.fn();
-    const lifecycle = createSessionLifecycle({ ...makeDeps(), onWidthHoldEnded });
-    ptys.set(ID, fakeEntry({ ws: {} }));
-    lifecycle.setWorking(ID, true, "UserPromptSubmit");
-    lastHookEvent.set(ID, "Notification");
-    lifecycle.noteHookEventMoved(ID, "PreToolUse", false);
-    expect(onWidthHoldEnded).toHaveBeenCalledExactlyOnceWith(ID);
-    lastHookEvent.set(ID, "PostToolUse");
-    lifecycle.noteHookEventMoved(ID, "Notification", false);
-    expect(onWidthHoldEnded).toHaveBeenCalledTimes(1);
-    lifecycle.setWorking(ID, false, "Stop");
-    expect(onWidthHoldEnded).toHaveBeenCalledTimes(2);
-  });
+  const OPEN = [{ kind: "permission", at: 1 }] as const;
+  const withDialogs = (dialogs: readonly OpenDialog[]): void => void activity.set(ID, { ...activity.get(ID), dialogs });
 
-  // #3848: a background agent's hook moves the newest event off the dialog; the open question keeps
-  // the hold ended until its own answer.
-  it("keeps the width hold ended while a question is open, through another agent's hooks", () => {
+  // #3895: in a viewed cell a dialog raises no `waiting`, so only the record says it opened.
+  it("reports the end of the width hold when a dialog opens, and resumes it after the answer", () => {
     const onWidthHoldEnded = vi.fn();
     const lifecycle = createSessionLifecycle({ ...makeDeps(), onWidthHoldEnded });
     ptys.set(ID, fakeEntry({ ws: {} }));
     lifecycle.setWorking(ID, true, "UserPromptSubmit");
-    lastHookEvent.set(ID, "PreToolUse");
-    openQuestions.set(ID, new Set(["q1"]));
-    lifecycle.noteHookEventMoved(ID, "UserPromptSubmit", false);
+    withDialogs(OPEN);
+    lifecycle.noteDialogsMoved(ID, []);
     expect(onWidthHoldEnded).toHaveBeenCalledExactlyOnceWith(ID);
     lifecycle.setWaiting(ID, true, "PreToolUse");
     expect(holdsWidthNow(ID)).toBe(false);
-    openQuestions.set(ID, new Set());
-    lastHookEvent.set(ID, "PostToolUse");
-    lifecycle.noteHookEventMoved(ID, "PreToolUse", true);
+    withDialogs([]);
+    lifecycle.noteDialogsMoved(ID, OPEN);
     expect(holdsWidthNow(ID)).toBe(true);
     expect(onWidthHoldEnded).toHaveBeenCalledTimes(1);
+    lifecycle.setWorking(ID, false, "Stop");
+    expect(onWidthHoldEnded).toHaveBeenCalledTimes(2);
   });
 
   // The cell viewed after the dialog was raised: clearing `waiting` must not start the hold again.
@@ -285,23 +305,36 @@ describe("setWorking / setWaiting", () => {
     const lifecycle = createSessionLifecycle({ ...makeDeps(), onWidthHoldEnded });
     ptys.set(ID, fakeEntry({ ws: {} }));
     lifecycle.setWorking(ID, true, "UserPromptSubmit");
-    lastHookEvent.set(ID, "Notification");
-    lifecycle.noteHookEventMoved(ID, "PreToolUse", false);
+    withDialogs(OPEN);
+    lifecycle.noteDialogsMoved(ID, []);
     lifecycle.raiseDialog(ID);
     lifecycle.setWaiting(ID, false);
     lifecycle.setWorking(ID, false, "Stop");
     expect(onWidthHoldEnded).toHaveBeenCalledExactlyOnceWith(ID);
   });
 
-  it("does not report a hold ending when the newest hook moves outside a turn, or to anything but a dialog", () => {
+  // Covered or off screen, a cell keeps the dialog's label until the turn ends, though it was answered.
+  it("holds again after the answer in a cell that was marked as waiting", () => {
+    const lifecycle = createSessionLifecycle({ ...makeDeps(), onWidthHoldEnded: vi.fn() });
+    ptys.set(ID, fakeEntry({ ws: {} }));
+    lifecycle.setWorking(ID, true, "UserPromptSubmit");
+    withDialogs(OPEN);
+    lifecycle.raiseDialog(ID);
+    expect(holdsWidthNow(ID)).toBe(false);
+    withDialogs([]);
+    expect(activity.get(ID)).toMatchObject({ waiting: true, event: "Notification" });
+    expect(holdsWidthNow(ID)).toBe(true);
+  });
+
+  it("does not report a hold ending when a dialog opens outside a turn, or beside another", () => {
     const onWidthHoldEnded = vi.fn();
     const lifecycle = createSessionLifecycle({ ...makeDeps(), onWidthHoldEnded });
     ptys.set(ID, fakeEntry({ ws: {} }));
-    lastHookEvent.set(ID, "Notification");
-    lifecycle.noteHookEventMoved(ID, "Stop", false);
+    withDialogs(OPEN);
+    lifecycle.noteDialogsMoved(ID, []);
     lifecycle.setWorking(ID, true, "UserPromptSubmit");
-    lastHookEvent.set(ID, "PreToolUse");
-    lifecycle.noteHookEventMoved(ID, "UserPromptSubmit", false);
+    withDialogs([...OPEN, { kind: "form", at: 2 }]);
+    lifecycle.noteDialogsMoved(ID, OPEN);
     expect(onWidthHoldEnded).not.toHaveBeenCalled();
   });
 
@@ -319,6 +352,18 @@ describe("setWorking / setWaiting", () => {
     expect(() => lifecycle.setWorking(ID, false, "Stop")).not.toThrow();
     expect(activity.get(ID)?.working).toBe(false);
     expect(deps.publish).toHaveBeenCalled();
+  });
+
+  it("says nothing of a prompt it does not know when it corrects a turn that ended unheard, and gives the one it knows", () => {
+    const deps = makeDeps();
+    const correct = () => {
+      activity.set(ID, { working: true });
+      createSessionLifecycle(deps).setWorking(ID, false, "EndedWhileDown");
+      return JSON.parse(JSON.stringify(deps.publish.mock.lastCall?.[1]));
+    };
+    expect(correct()).not.toHaveProperty("lastPrompt");
+    lastPrompts.set(ID, "tidy the shelves");
+    expect(correct()).toMatchObject({ working: false, lastPrompt: "tidy the shelves" });
   });
 
   it("publishes a row when the flag actually changes", () => {
@@ -460,6 +505,112 @@ describe("the reap timer", () => {
     expect(ptys.has(ID)).toBe(false);
   });
 
+  it("keeps a detached session whose next turn starts within the grace", () => {
+    vi.useFakeTimers();
+    const lifecycle = createSessionLifecycle(makeDeps());
+    ptys.set(ID, fakeEntry());
+    activity.set(ID, { working: true, at: 1 });
+    lifecycle.setWorking(ID, false, "Stop");
+    vi.advanceTimersByTime(20_000);
+    lifecycle.setWorking(ID, true, "UserPromptSubmit");
+    vi.advanceTimersByTime(60 * 60_000);
+    expect(ptys.has(ID)).toBe(true);
+  });
+
+  it("no longer takes a session's working for a restored one once it moved, or the session is gone", () => {
+    const lifecycle = createSessionLifecycle(makeDeps());
+    const restore = () => noteRestoredWorking([{ id: ID, working: true, at: 1 }]);
+    restore();
+    lifecycle.setWaiting(ID, true, "Notification");
+    expect(restoredWorkingAt(ID)).toBe(1);
+    lifecycle.setWorking(ID, true, "UserPromptSubmit");
+    expect(restoredWorkingAt(ID)).toBeNull();
+    restore();
+    ptys.set(ID, fakeEntry());
+    lifecycle.reap(ID);
+    expect(restoredWorkingAt(ID)).toBeNull();
+  });
+
+  // The turn ended while no server listened, on a prompt that is over with it and with agents still running.
+  it("is waiting for nobody once its finished turn left agents running, though it had asked the user something", () => {
+    vi.useFakeTimers();
+    const END = Date.now() - 1000;
+    ptys.set(ID, fakeEntry({ ws: null, tmux: true }));
+    activity.set(ID, { working: true, waiting: true, event: "Notification", dialogs: [{ kind: "permission", at: END - 500 }] });
+    noteRestoredWorking([{ id: ID, working: true, at: END - 1000 }]);
+    const lifecycle = createSessionLifecycle(makeDeps());
+    noteFinishedTurn(ID, END, lifecycle, 2);
+    expect(activity.get(ID)).toMatchObject({ working: false, waiting: false, background: 2 });
+  });
+
+  it.each(["Stop", "StopFailure"])("ends a detached session again once the %s of a turn whose start was missed is heard", (event) => {
+    vi.useFakeTimers();
+    ptys.set(ID, fakeEntry());
+    activity.set(ID, { working: false, presumedIdle: true });
+    const lifecycle = createSessionLifecycle(makeDeps());
+    lifecycle.setWaiting(ID, true, event);
+    expect(activity.get(ID)?.presumedIdle).toBe(true);
+    lifecycle.setWorking(ID, false, event);
+    expect(activity.get(ID)?.presumedIdle).toBeUndefined();
+    lifecycle.setWaiting(ID, false);
+    lifecycle.armReapForDetached(ID);
+    vi.advanceTimersByTime(31_000);
+    expect(ptys.has(ID)).toBe(false);
+  });
+
+  it("keeps such a session when only its tmux client is lost, whose exit resets the flag with no turn heard of", () => {
+    vi.useFakeTimers();
+    ptys.set(ID, fakeEntry());
+    activity.set(ID, { working: false, presumedIdle: true });
+    const lifecycle = createSessionLifecycle(makeDeps());
+    lifecycle.setWorking(ID, false);
+    ptys.set(ID, fakeEntry());
+    lifecycle.armReapForDetached(ID);
+    vi.advanceTimersByTime(31_000);
+    expect(activity.get(ID)?.presumedIdle).toBe(true);
+    expect(ptys.has(ID)).toBe(true);
+  });
+
+  it("arms the timer by that end alone, for a session whose output is read", () => {
+    vi.useFakeTimers();
+    ptys.set(ID, fakeEntry());
+    activity.set(ID, { working: false, presumedIdle: true });
+    createSessionLifecycle(makeDeps()).setWorking(ID, false, "Stop");
+    vi.advanceTimersByTime(31_000);
+    expect(ptys.has(ID)).toBe(false);
+  });
+
+  it.each([
+    ["is over", undefined],
+    ["is over, before one that is unread", "UserPromptSubmit"],
+  ])("keeps a session of which only a file says that its turn %s, until something is heard from it", (_what, unread) => {
+    vi.useFakeTimers();
+    const END = Date.now() - 1000;
+    ptys.set(ID, fakeEntry());
+    activity.set(ID, { working: true, waiting: unread !== undefined, event: unread ?? null });
+    noteRestoredWorking([{ id: ID, working: true, at: END - 1000 }]);
+    const lifecycle = createSessionLifecycle(makeDeps());
+    noteFinishedTurn(ID, END, lifecycle);
+    expect(restoredWorkingAt(ID)).toBeNull();
+    expect(activity.get(ID)?.working).toBe(false);
+    lifecycle.armReapForDetached(ID);
+    vi.advanceTimersByTime(7 * 24 * 60 * 60_000);
+    expect(ptys.has(ID)).toBe(true);
+    // As another start of the server finds it, and after a hook that is no turn.
+    const [kept] = parseActivityState(JSON.parse(JSON.stringify(buildActivitySnapshot(activity, () => false))), () => true);
+    activity.set(ID, kept ?? {});
+    noteTurnHeard(ID);
+    lifecycle.armReapForDetached(ID);
+    vi.advanceTimersByTime(7 * 24 * 60 * 60_000);
+    expect(ptys.has(ID)).toBe(true);
+    // Its next turn is this server's own to follow, and it is idle after that like any other.
+    lifecycle.setWaiting(ID, false);
+    lifecycle.setWorking(ID, true, "UserPromptSubmit");
+    lifecycle.setWorking(ID, false, "Stop");
+    vi.advanceTimersByTime(31_000);
+    expect(ptys.has(ID)).toBe(false);
+  });
+
   // A reattach within the window is the whole point: a page reload must not cost the session.
   it("cancels a pending reap", () => {
     vi.useFakeTimers();
@@ -491,6 +642,41 @@ describe("the reap timer", () => {
     lifecycle.armReapForDetached(ID);
     vi.advanceTimersByTime(31_000);
     expect(ptys.has(ID)).toBe(false);
+  });
+
+  // An implementer waits for its review round with its turn ended, and for the user with a dialog open (#4310).
+  it.each([
+    ["its turn ended", { working: false, waiting: true, event: "Stop", at: 1 }],
+    ["it was looked at since", { working: false, waiting: false, event: "Stop", at: 1 }],
+    ["it asks the user", { working: true, waiting: true, event: "Notification", at: 1 }],
+  ])("keeps a session at work however long it waits, when %s, and ends it once the work is over", (_state, record) => {
+    vi.useFakeTimers();
+    let isAtWork = true;
+    keepForWork("test", (id) => id === ID && isAtWork);
+    ptys.set(ID, fakeEntry());
+    activity.set(ID, record);
+    createSessionLifecycle(makeDeps()).armReapForDetached(ID);
+    vi.advanceTimersByTime(24 * 60 * 60_000);
+    expect(ptys.has(ID)).toBe(true);
+    isAtWork = false;
+    vi.advanceTimersByTime(40 * 60_000);
+    expect(ptys.has(ID)).toBe(false);
+  });
+
+  it("keeps a session whose work became known during the grace, and leaves one that is attached", () => {
+    vi.useFakeTimers();
+    let isAtWork = false;
+    keepForWork("test", () => isAtWork);
+    ptys.set(ID, fakeEntry());
+    createSessionLifecycle(makeDeps()).armReapForDetached(ID);
+    isAtWork = true;
+    vi.advanceTimersByTime(60 * 60_000);
+    expect(ptys.has(ID)).toBe(true);
+    ptys.set(ID, fakeEntry({ ws: {} }));
+    isAtWork = false;
+    vi.advanceTimersByTime(60 * 60_000);
+    expect(ptys.has(ID)).toBe(true);
+    keepForWork("test", () => false);
   });
 
   // The timer fires on a session that has since reattached — it must check again, not reap.

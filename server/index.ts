@@ -14,6 +14,7 @@ import { countLiveSessions } from "./agents/token/token-assignment.js";
 import { enforceKeymap } from "./config/keymap/keymap-check.js";
 import {
   tmuxBracketedPaste,
+  tmuxClientShows,
   tmuxCancelCopyMode,
   tmuxPaneMode,
   tmuxPanePidsBySessionAsync,
@@ -41,20 +42,21 @@ import { configuredRemoteUpgrade } from "./backends/hostGateway/configuredRemote
 import { configuredRemoteSessionsRelay, followRemoteSessionChannels } from "./backends/hostGateway/configuredRemoteSessionsRelay.js";
 import { createConnectionHandlers, releaseHeldSize } from "./session/pty/pty-connection.js";
 import { createTmuxSizeSync } from "./session/pty/tmux-size-sync.js";
+import { conversationOf } from "./session/spawn/conversation-of.js";
 import { createIssueSessionSpawner } from "./session/spawn/issue-session-spawn.js";
 import { bindSessionAccount } from "./session/session-home.js";
 import { groupsForDirectoryConfig } from "./infra/process/gui-mcp-registration.js";
 import { syncCursorDirectoryMcp } from "./agents/cursor/cursor-mcp.js";
 import { ensureWorktreeEnv } from "./config/worktree/worktree-env.js";
-import { createPaneModeWatch } from "./session/pty/pane-mode-watch.js";
-import { createPaneModePublisher } from "./session/pty/pane-mode-publish.js";
+import { startPaneModeWatch } from "./session/pty/pane-mode-on-host.js";
 import { createHeatWatch } from "./session/activity/heat-watch.js";
 import type { HeatFrame } from "../common/playfulEffects.js";
 import { listProcessRows } from "./infra/process/process-list.js";
 import { sendFrame } from "./session/ws-frames.js";
 import type { SpawnDeps } from "./session/spawn/spawn-deps.js";
-import { lastHookEvent, ptys, quietSessionsHydrated } from "./session/registry.js";
-import { waitingOnPermission } from "./routes/issueSessionWatch.js";
+import { ptys, publishedRowsHydrated } from "./session/registry.js";
+import { waitsOnDialog } from "./session/overview/waitsOnDialog.js";
+import { agentScreenText } from "./session/permissionPane.js";
 import { agentOfSession } from "./session/list/session-lookup.js";
 import { createToolStores } from "./session/tool-store.js";
 import { startScheduledSessions } from "./session/scheduled/scheduled-sessions-boot.js";
@@ -87,7 +89,8 @@ import { PROMPT_SUBMITTED_CHANNEL, type PromptSubmittedEvent } from "../common/p
 import { PTY_OPENED_CHANNEL, type PtyOpenedEvent } from "../common/ptyOpenedChannel.js";
 import { onPtyRegistered } from "./session/pty/pty-register.js";
 import { publishCellClosesOn } from "./session/cell-close-announce.js";
-import { mountAppRoutes } from "./routes/app-routes.js";
+import { publishUnplacedOn } from "./session/unplaced-announce.js";
+import { closeSessionAndCell, mountAppRoutes } from "./routes/app-routes.js";
 import { GUI_SERVER_ID } from "../common/toolGroups.js";
 import { onListening } from "./infra/http/on-listening.js";
 import { startHookSocketListener } from "./infra/hook-socket.js";
@@ -213,9 +216,11 @@ function redrawFromMirror(id: string): void {
     .catch((err) => console.warn(`[ws] redraw from mirror failed for ${id}: ${messageOf(err)}`));
 }
 // Whether the pane is in tmux copy-mode, for the banner that says why typing does nothing (#2207).
-const paneModeWatch = createPaneModeWatch({
+const paneModeWatch = startPaneModeWatch({
   modeOf: (id) => tmuxPaneMode(id),
-  publish: createPaneModePublisher({ entryOf: (id) => ptys.get(id), bracketedPasteOf: (id) => tmuxBracketedPaste(id) }),
+  entryOf: (id) => ptys.get(id),
+  bracketedPasteOf: tmuxBracketedPaste,
+  isShown: tmuxClientShows,
 });
 
 // playfulEffects: how hard each watched session is working, told to its browser.
@@ -239,7 +244,7 @@ const { reattachPty, handleClientFrame, handleClientClose } = createConnectionHa
   reap: (id) => reap(id),
   setWaiting: (id, waiting, event) => setWaiting(id, waiting, event),
   raiseDialog: (id) => raiseDialog(id),
-  permissionPending: (id) => waitingOnPermission(lastHookEvent.get(id)),
+  permissionPending: (id) => waitsOnDialog(id, agentScreenText),
   armReapForDetached: (id) => armReapForDetached(id),
   terminalModesOf: (id) => tmuxTerminalModes(id),
   redrawTerminal: (id, clientPid) => void tmuxRedrawClient(id, clientPid),
@@ -293,7 +298,7 @@ const lifecycle = createSessionLifecycle({
   forgetPaneMode: (id) => paneModeWatch.forget(id),
   onWidthHoldEnded: (id) => releaseHeldWidth(id),
 });
-const { cancelReap, reap, armReapForDetached, publishActivity, setWorking, setWaiting, raiseDialog, setBackground, noteHookEventMoved } = lifecycle;
+const { cancelReap, reap, armReapForDetached, publishActivity, setWorking, setWaiting, raiseDialog, setBackground, noteDialogsMoved } = lifecycle;
 
 // AI-title bookkeeping (session/list/session-title.ts). publishActivity stays here — it
 // publishes the whole session row, of which the title is one field.
@@ -375,6 +380,7 @@ const spawnIssueSession = createIssueSessionSpawner({
   spawnMusePty,
   groupsFor: groupsForDirectoryConfig,
   syncCursorMcp: syncCursorDirectoryMcp,
+  conversationOf,
   reserveWorktreeEnv: async (cwd) => {
     await ensureWorktreeEnv(cwd);
   },
@@ -449,7 +455,7 @@ const logMove = (sessionId: string, why: string, outcome: LimitRotationOutcome):
   if (outcome !== "not-rotated" && outcome !== "below-limit") console.log(`[token-rotation] ${sessionId} ${why}: ${outcome}`);
 };
 
-mountAppRoutes(app, {
+const startSavedWork = mountAppRoutes(app, {
   distDir: packagePath("dist"),
   outputBufferLimit: OUTPUT_BUFFER_LIMIT,
   isAllowedHost,
@@ -485,7 +491,7 @@ mountAppRoutes(app, {
   setWaiting,
   raiseDialog,
   setBackground,
-  noteHookEventMoved,
+  noteDialogsMoved,
   publishActivity,
 });
 
@@ -506,6 +512,7 @@ const listeners: readonly [http.Server, http.Server, http.Server] = [server, ...
 pubsub = createPubSub(listeners, isAllowedOrigin);
 onPtyRegistered((sessionId, entry) => pubsub?.publish(PTY_OPENED_CHANNEL, { sessionId, cwd: entry.cwd } satisfies PtyOpenedEvent));
 publishCellClosesOn((channel, data) => pubsub?.publish(channel, data));
+publishUnplacedOn((channel, data) => pubsub?.publish(channel, data));
 // A fourth-ish listener, on a Unix socket rather than a port — the only way a devcontainer
 // session's hook can reach this server at all, since its network namespace has no path to
 // loopback (see infra/hook-socket.ts). Not part of `listeners`/pubsub: nothing sockets a
@@ -535,6 +542,7 @@ initRemoteHost({
   outputBufferLimit: OUTPUT_BUFFER_LIMIT,
   publishToOne: (channel, data) => pubsub?.publishToOne(channel, data) ?? false,
   subscriberCount: (channel) => pubsub?.subscriberCount(channel) ?? 0,
+  endAndCloseCell: (sessionId) => closeSessionAndCell({ isAllowedOrigin, reap }, sessionId),
 });
 
 // Mount per-collection fs.watchers → completion bells via the notifier. After the
@@ -597,12 +605,14 @@ server.on("error", (err) => {
 
 // Every published row reads the notify:false marks synchronously, and a worker tmux kept across the
 // restart can end a turn the moment hooks are served: read before then, it would beep (#4046).
-await quietSessionsHydrated;
+// The activity too: a hook heard first would keep the session's restored record from being read (#4225).
+// And the memos: a row of a session attached at once would take its memo from the cell (#4230).
+await publishedRowsHydrated;
 
 // Number(): PORT comes from the environment as a string, and the (port, host, cb) overload
 // takes a number — the (port, cb) form we used before accepted either.
 server.listen(Number(PORT), BIND_HOST, () => {
-  onListening({ server, loopbackServers, browserHostnames });
+  onListening({ server, loopbackServers, browserHostnames, startSavedWork });
   // The devcontainer twin of the loopback reachability problem, and the reason it is a separate
   // call: a session in its own network namespace cannot reach ANY port on this machine, so the hook
   // route is served on a bind-mounted Unix socket as well (infra/hook-socket.ts). No-op on Windows.

@@ -51,6 +51,7 @@ const EMPTY = {
   devcontainer: null,
   devcontainerWorkspaceFolder: null,
   review: null,
+  release: null,
 };
 
 function withConfig(body: unknown): { dir: string; cleanup: () => void } {
@@ -157,6 +158,7 @@ describe("loadDirConfig", () => {
       // export, and a privileged port. Dropping the whole block would take PORT with them.
       worktreeEnv: { PORT: { kind: "port", base: 3000 }, "not a name": { kind: "port", base: 4000 }, LOW: { kind: "port", base: 80 } },
       review: { reviewer: "claude", maxRounds: 4 },
+      release: { afterPrs: 5 },
     });
     writeFileSync(path.join(dir, "a.mp3"), "x");
     expect(loadDirConfig(dir)).toEqual({
@@ -194,6 +196,7 @@ describe("loadDirConfig", () => {
       devcontainer: null,
       devcontainerWorkspaceFolder: null,
       review: { reviewer: "claude", maxRounds: 4, requiredLgtm: 1, skill: "mulmoterminal-review" },
+      release: { afterPrs: 5, afterDays: 14 },
     });
     cleanup();
   });
@@ -573,6 +576,7 @@ describe("dirConfigDetail", () => {
       devcontainer: null,
       devcontainerWorkspaceFolder: null,
       reviewSummary: null,
+      releaseSummary: null,
     });
     rmSync(dir, { recursive: true, force: true });
   });

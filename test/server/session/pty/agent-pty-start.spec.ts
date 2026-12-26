@@ -20,13 +20,16 @@ interface SpawnCall {
 const spawnCalls: SpawnCall[] = [];
 const order: string[] = [];
 const outcome = { tmux: true, reattached: false, pid: 1, throws: false, psmux: false };
+let unsure: { mayHaveAttached?: true } = {};
 
 vi.mock("../../../../server/session/pty/pty-spawn.js", () => ({
+  ptyWouldReattach: () => outcome.reattached,
+  SpawnRefusedError: class extends Error {},
   ptySpawn: (sessionId: string, file: string, args: string[], cwd: string, persistent: boolean, options?: PtySpawnEnv) => {
     order.push("ptySpawn");
     spawnCalls.push({ sessionId, file, args, cwd, persistent, options });
     if (outcome.throws) throw new Error("spawn refused");
-    return { term: { pid: outcome.pid, onData }, tmux: outcome.tmux, reattached: outcome.reattached };
+    return { term: { pid: outcome.pid, onData }, tmux: outcome.tmux, reattached: outcome.reattached, ...unsure };
   },
 }));
 
@@ -41,22 +44,34 @@ const onData = (listener: () => void) => {
   };
 };
 const settled: string[] = [];
+const noted: unknown[][] = [];
+const stillAsking: string[] = [];
 vi.mock("../../../../server/session/agent-startup.js", () => ({
-  noteAgentStarted: () => undefined,
+  noteAgentStarted: (...of: unknown[]) => void noted.push(of),
+  noteStillAsking: (sessionId: string) => void stillAsking.push(sessionId),
   settleAttached: async (sessionId: string) => void settled.push(sessionId),
 }));
 
 // psmux starts panes with no shell to run the exit recorder in.
 vi.mock("../../../../server/infra/process/tmux.js", () => ({ tmuxIsPsmux: () => outcome.psmux, STARTUP_MARK_ENV: "MARK" }));
 
-// Only the pty table: the real registry hydrates its logs from the user's home on import.
-vi.mock("../../../../server/session/registry.js", () => ({ ptys: new Map() }));
+// Only the tables: the real registry hydrates its logs from the user's home on import.
+vi.mock("../../../../server/session/registry.js", () => ({
+  ...{ ptys: new Map(), activity: new Map(), permissionAsks: new Map(), hiddenSessions: new Set() },
+  claimActivityOwnership: () => undefined,
+  persistActivityState: () => undefined,
+}));
 
 const { startAgentPty } = await import("../../../../server/session/pty/agent-pty-start.js");
-const { ptys } = await import("../../../../server/session/registry.js");
+const { startAlone } = await import("../../../../server/session/alone-in-dir.js");
+const { heldSessions } = await import("../../../../server/session/agents-at-work.js");
+const { activity, permissionAsks, ptys } = await import("../../../../server/session/registry.js");
+const { otherWriteCount, noteOtherWrite, watchedDialog, watchOtherWrites } = await import("../../../../server/session/write-to-session.js");
+
+const { noteBox, textLeftInBox } = await import("../../../../server/session/left-in-box.js");
 
 const GENERATED_STARTS = 200;
-/** Only a Claude session is created with the mark: only its first hook can be waited for. */
+/** Every Claude session is created with the mark, and no other unless its spawner says that it may ask something first. */
 const markFor = (agent: string): Record<string, string> => (agent === "claude" ? { MARK: "1" } : {});
 const random = seededRandom(1);
 const { pick } = random;
@@ -71,7 +86,7 @@ const generateStart = (index: number) => {
   return {
     sessionId: `11111111-2222-4333-8444-${String(index).padStart(12, "0")}`,
     ws: null,
-    cwd: pick(["/w", "/home/me/project", "/tmp/with space"]),
+    cwd: pick(["/w", "/w/me/project", "/tmp/with space"]),
     agent: pick(TERMINAL_AGENTS),
     file: pick(["claude", "ollama", "/usr/local/bin/cursor-agent"]),
     args: pick([[], ["--resume", "abc"], ["launch", "claude", "--", "--session-id", `s${index}`]]),
@@ -90,6 +105,8 @@ beforeEach(() => {
   firstOutput.listeners.length = 0;
   firstOutput.disposed = 0;
   settled.length = 0;
+  noted.length = 0;
+  stillAsking.length = 0;
   vi.spyOn(console, "log").mockImplementation((line: string) => {
     order.push("log");
     logged.push(line);
@@ -102,6 +119,27 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("startAgentPty", () => {
+  it("starts nothing for one that is to be alone where another has come", async () => {
+    const start = { ...generateStart(0), cwd: "/wt/another came" };
+    ptys.set("another", { cwd: start.cwd, agent: "claude" } as never);
+    await expect(startAlone(start.sessionId, start.cwd, async () => startAgentPty(start))).rejects.toThrow("already works in");
+    expect(spawnCalls).toEqual([]);
+    expect(ptys.has(start.sessionId)).toBe(false);
+  });
+
+  // It can lose this terminal before anything has looked, and a shell left beside it must not count as the agent for ever.
+  it.each([
+    ["started under the recorder", { reattached: false, psmux: false }, true],
+    ["attached to, which may be of a version before the recorder", { reattached: true, psmux: false }, false],
+    ["started in psmux, which has none", { reattached: false, psmux: true }, false],
+  ])("notes at once that an agent's end can be told by its pane, for one %s", (_what, how, isNoted) => {
+    const noteRecorded = vi.spyOn(heldSessions, "noteRecorded").mockImplementation(() => undefined);
+    Object.assign(outcome, { tmux: true, throws: false, ...how });
+    const start = generateStart(0);
+    startAgentPty(start);
+    expect(noteRecorded.mock.calls).toEqual(isNoted ? [[start.sessionId]] : []);
+  });
+
   it("hands every spawner's choices to the pty and the registry unchanged", () => {
     const agents = new Set<string>();
     for (let index = 1; index <= GENERATED_STARTS; index += 1) {
@@ -154,6 +192,48 @@ describe("startAgentPty", () => {
     expect(agents.size).toBe(TERMINAL_AGENTS.length);
   });
 
+  it.each([
+    ["claude", false, false, { MARK: "1" }, true],
+    ["antigravity", true, false, { MARK: "1" }, true],
+    ["antigravity", false, false, {}, false],
+    ["codex", false, false, {}, false],
+    ["antigravity", true, true, { MARK: "1" }, true],
+  ] as const)("creates a session of %s with the mark when it may show a screen first (%s, psmux %s)", (agent, asksFirst, psmux, mark, awaited) => {
+    Object.assign(outcome, { tmux: true, reattached: false, throws: false, psmux });
+    const start = { ...generateStart(1), agent, spawnEnv: {}, asksFirst };
+    startAgentPty(start);
+    expect(spawnCalls[0]?.options?.env).toEqual({ MULMOTERMINAL_SESSION_ID: start.sessionId, MULMOTERMINAL_SESSION_AGENT: agent, ...mark });
+    expect(noted).toEqual([[start.sessionId, false, awaited]]);
+  });
+
+  it.each([
+    ["claude", false, true],
+    ["claude", true, true],
+    ["antigravity", false, true],
+    ["antigravity", true, false],
+    ["codex", false, false],
+  ] as const)("asks an attached session of %s whether it carries the mark, on psmux %s: %s", (agent, psmux, asked) => {
+    Object.assign(outcome, { tmux: true, reattached: true, throws: false, psmux });
+    const start = { ...generateStart(1), agent, asksFirst: agent === "antigravity" };
+    startAgentPty(start);
+    expect(noted).toEqual([[start.sessionId, true, asked]]);
+  });
+
+  it.each([
+    ["antigravity", true, false, true],
+    ["antigravity", false, false, false],
+    ["antigravity", true, true, false],
+    ["claude", false, false, false],
+  ] as const)("takes an attached %s that may ask first (%s, psmux %s) for one that still asks: %s", (agent, asksFirst, psmux, expected) => {
+    Object.assign(outcome, { tmux: true, reattached: true, throws: false, psmux });
+    const start = { ...generateStart(1), agent, asksFirst };
+    startAgentPty(start);
+    expect(stillAsking).toEqual(expected ? [start.sessionId] : []);
+    Object.assign(outcome, { reattached: false });
+    startAgentPty(start);
+    expect(stillAsking).toHaveLength(expected ? 1 : 0);
+  });
+
   it("asks an attached session for its mark at the pty's first output, once", () => {
     const start = generateStart(1);
     Object.assign(outcome, { tmux: true, reattached: false, throws: false });
@@ -178,5 +258,79 @@ describe("startAgentPty", () => {
       expect(ptys.has(start.sessionId)).toBe(false);
       expect(order).toEqual(["ptySpawn"]);
     }
+  });
+});
+
+// "Not attached" is also what a tmux that did not answer in time gives, and the session may be there after all.
+it("keeps it of a terminal that it may have attached", () => {
+  Object.assign(outcome, { tmux: true, reattached: false, throws: false, psmux: false });
+  unsure = { mayHaveAttached: true };
+  const start = { sessionId: "unsure", ws: null, cwd: "/w", agent: "codex", file: "codex", args: [], spawnEnv: { env: {} }, note: null } as never;
+  expect(startAgentPty(start).entry.mayHaveAttached).toBe(true);
+  unsure = {};
+  expect(startAgentPty(start).entry).not.toHaveProperty("mayHaveAttached");
+});
+
+it.each([[false], [true]])("does not take a start (attached: %s) for the end of text that was left in the box under this id", (reattached) => {
+  Object.assign(outcome, { tmux: true, reattached, throws: false, psmux: false });
+  const start = generateStart(1);
+  noteBox(start.sessionId, true);
+  startAgentPty(start);
+  expect(textLeftInBox(start.sessionId)).toBe(true);
+  noteBox(start.sessionId, false);
+});
+
+// A dialog belongs to the process that opened it (#4225): its client can be lost and the process die after.
+describe("a dialog open under this id", () => {
+  const start = (reattached: boolean): void => {
+    Object.assign(outcome, { reattached, throws: false });
+    activity.set("left", { working: true, presumedIdle: true, dialogs: [{ kind: "question", at: 1, toolUseId: "q1" }] });
+    permissionAsks.set("left", { toolName: "Bash", toolInput: {} });
+    watchOtherWrites("left", "q1");
+    noteOtherWrite("left");
+    startAgentPty({ sessionId: "left", ws: null, cwd: "/w", agent: "claude", file: "claude", args: [], spawnEnv: {}, note: null });
+  };
+  afterEach(() => {
+    outcome.reattached = false;
+  });
+
+  it("stays when the running agent is attached to", () => {
+    start(true);
+    expect(activity.get("left")?.dialogs).toHaveLength(1);
+    expect(activity.get("left")?.presumedIdle).toBe(true);
+    expect(watchedDialog("left")).toBe("q1");
+  });
+
+  it("goes with everything an answer to it would be checked against when a new one is started", () => {
+    start(false);
+    // Not that it is idle by its record alone: tmux may not have answered in time, and it is the old process after all.
+    expect(activity.get("left")).toEqual({ working: true, presumedIdle: true });
+    expect([permissionAsks.has("left"), watchedDialog("left"), otherWriteCount("left")]).toEqual([false, undefined, 0]);
+  });
+});
+
+// Last: what was started alone is known for good, and the directories above would be compared with it.
+describe("startAgentPty beside one that the server started alone", () => {
+  it.each([
+    ["with no tmux", { tmux: false, psmux: false }],
+    ["in tmux", { tmux: true, psmux: false }],
+    ["in psmux", { tmux: true, psmux: true }],
+  ])("starts no agent there %s, but connects to one, and starts a shell", async (what, how) => {
+    Object.assign(outcome, { reattached: false, throws: false, ...how });
+    vi.spyOn(heldSessions, "isKnown").mockReturnValue(true);
+    const start = { ...generateStart(0), cwd: `/wt/lone ${what}`, agent: "cursor" as const };
+    const own = { ...start, sessionId: `own ${what}` };
+    await startAlone(own.sessionId, own.cwd, async () => startAgentPty(own));
+    expect(() => startAgentPty(start)).toThrow(`session ${own.sessionId} already works in ${start.cwd}`);
+    expect(spawnCalls).toHaveLength(1);
+    startAgentPty({ ...start, agent: "shell" });
+    outcome.reattached = true;
+    startAgentPty(start);
+    outcome.reattached = false;
+    // tmux would start what it is handed if the session went just now, so that is not the agent.
+    expect(spawnCalls.slice(1).map(({ file, args }) => [file, args])).toEqual([
+      [start.file, start.args],
+      [process.execPath, ["-e", ""]],
+    ]);
   });
 });

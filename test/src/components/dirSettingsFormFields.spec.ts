@@ -44,8 +44,8 @@ describe("DIR_FORM_FIELDS", () => {
 // `review` (#3407) for the same reason: it picks which agent reviews and when a PR counts as mergeable.
 // `devcontainer` / `devcontainerWorkspaceFolder` (fork-only) are facts the launcher records once it
 // has built a container (config/devcontainer-flag.ts), not choices — a form that let them be set
-// would claim a container is running that never was.
-const NOT_IN_FORM = ["mobileFiles", "review", "devcontainer", "devcontainerWorkspaceFolder"];
+// would claim a container is running that never was. `release` (#4365) too: it has a session start by itself.
+const NOT_IN_FORM = ["mobileFiles", "review", "release", "devcontainer", "devcontainerWorkspaceFolder"];
 
 describe("DIR_FORM_KEYS", () => {
   it("is every key the loader reads", () => {

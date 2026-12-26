@@ -1,7 +1,9 @@
+import { missingDirZhTW } from "./missingDir/zh-TW";
 import { launchMcpGroupsZhTW } from "./launchMcpGroups/zh-TW";
 import type { Messages } from "./messages";
 import { usageViewZhTW } from "./usageView/zh-TW";
 import { automationsViewZhTW } from "./automationsView/zh-TW";
+import { overviewZhTW } from "./overview/zh-TW";
 import { blueprintsZhTW } from "./blueprints/zh-TW";
 import { tipsZhTW } from "./tips/zh-TW";
 import { commandPaletteZhTW } from "./commandPalette/zh-TW";
@@ -12,7 +14,10 @@ import { screenTabsZhTW } from "./screenTabs/zh-TW";
 import { requestTimeoutZhTW } from "./requestTimeout/zh-TW";
 import { appLauncherZhTW } from "./appLauncher/zh-TW";
 import { gridRestoreZhTW } from "./gridRestore/zh-TW";
+import { noCellZhTW } from "./noCell/zh-TW";
 import { gridDeepLinkZhTW } from "./gridDeepLink/zh-TW";
+import { launchedBehindZhTW } from "./launchedBehind/zh-TW";
+import { leavingScreenZhTW } from "./leavingScreen/zh-TW";
 import { fileHistoryZhTW } from "./fileHistory/zh-TW";
 import { filesRecentZhTW } from "./filesRecent/zh-TW";
 import { dirConfigSaveZhTW } from "./dirConfigSave/zh-TW";
@@ -32,6 +37,7 @@ import { settingsTabLabelsZhTW } from "./settingsTabLabels/zh-TW";
 import { shortcutsZhTW } from "./shortcuts/zh-TW";
 import { filesTreeZhTW } from "./filesTree/zh-TW";
 import { previewCodeCopyZhTW } from "./previewCodeCopy/zh-TW";
+import { terminalHistoryZhTW } from "./terminalHistory/zh-TW";
 import { fileLinksZhTW } from "./fileLinks/zh-TW";
 import { skillsViewZhTW } from "./skillsView/zh-TW";
 import { libraryViewZhTW } from "./libraryView/zh-TW";
@@ -276,6 +282,12 @@ export const zhTW: Messages = {
     common: {
       add: "新增",
       remove: "移除 {name}",
+      limits: {
+        full: "已滿（最多 {max} 項）。請先刪除一項再新增。",
+        label: "標籤太長（最多 {max} 個字元）。",
+        command: "指令太長（最多 {max} 個字元）。",
+        text: "文字太長（最多 {max} 個字元）。",
+      },
     },
 
     dirAppearance: {
@@ -536,8 +548,9 @@ export const zhTW: Messages = {
     runsAtOnceAutoApproved: "{agent} 啟動後會立即執行 Issue 內文，並自動核准其工具的使用。任何能撰寫該 Issue 的人都可以左右它的行為。",
   },
 
+  missingDir: missingDirZhTW,
+
   launch: {
-    dirMissing: "此資料夾不存在，無法在此啟動。",
     dirSuggestions: "符合的資料夾",
     resumeFilterAria: "篩選對話",
     resumeFilterPlaceholder: "依標題篩選",
@@ -590,6 +603,7 @@ export const zhTW: Messages = {
   },
   usageView: usageViewZhTW,
   ...automationsViewZhTW,
+  ...overviewZhTW,
   rowMenu: rowMenuZhTW,
   fileOutline: {
     button: "大綱",
@@ -613,10 +627,14 @@ export const zhTW: Messages = {
   requestTimeout: requestTimeoutZhTW,
   appLauncher: appLauncherZhTW,
   gridRestore: gridRestoreZhTW,
+  noCell: noCellZhTW,
   gridDeepLink: gridDeepLinkZhTW,
+  launchedBehind: launchedBehindZhTW,
+  leavingScreen: leavingScreenZhTW,
   settingsControls: settingsControlsZhTW,
   ...filesTreeZhTW,
   ...previewCodeCopyZhTW,
+  ...terminalHistoryZhTW,
   ...fileLinksZhTW,
   ...skillsViewZhTW,
   ...libraryViewZhTW,

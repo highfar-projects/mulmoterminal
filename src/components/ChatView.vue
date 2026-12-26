@@ -18,8 +18,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import MarkdownProse from "./MarkdownProse.vue";
 import QuestionPane from "./QuestionPane.vue";
-import { groupTurnRows, toolBlockLabel, type TranscriptBlock } from "./transcriptBlocks";
-import type { TranscriptRow, TranscriptTurn, TranscriptView } from "../../common/transcriptView";
+import ChatToolBlock from "./ChatToolBlock.vue";
+import CutHere from "./CutHere.vue";
+import { groupTurnRows, isInterruption, isInterruptionBlock } from "./transcriptBlocks";
+import type { TranscriptTurn, TranscriptView } from "../../common/transcriptView";
 import { CHAT_SURFACE, type AnswerFailure, type AskQuestionEvent } from "../../common/askQuestion";
 import type { AttentionStatus } from "./attentionStatus";
 import { jsonBody } from "../jsonBody";
@@ -95,7 +97,9 @@ const transcriptStatus = ref<TranscriptView["status"] | null>(null);
 const settling = ref(false);
 /** What was sent and is not in the transcript yet, shown so the box does not simply empty (chatPending.ts). */
 const pending = ref<PendingEcho[]>([]);
-const sendFailed = ref(false);
+/** Why the last message has not been sent. `typed`: a dialog opened before its Enter, so it is finished in the terminal's
+ *  input box, and its draft is cleared, since offering it again would type it a second time. */
+const sendProblem = ref<"typed" | "failed" | "lost" | null>(null);
 /** Stop was pressed and its keys never reached the terminal: the turn is still running. */
 const stopFailed = ref(false);
 /** WHEN Stop was pressed here, or null. Owned by the cell, like the draft: the view is unmounted
@@ -159,10 +163,6 @@ const entryChecked = ref(false);
 /** That lookup found a dialog the status does not show yet. Treated as blocked until the status moves. */
 const hiddenDialog = ref(false);
 const isBlocked = (): boolean => props.status === "blocked" || hiddenDialog.value;
-/** The last message was typed into the terminal's input box but not submitted: a dialog opened
- *  between the two. It is no longer this view's to send — the draft is cleared, since offering it
- *  again would type it a second time — and it is finished where it now is, in the terminal. */
-const typedNotSent = ref(false);
 
 const root = ref<HTMLElement | null>(null);
 const scroller = ref<HTMLElement | null>(null);
@@ -363,7 +363,7 @@ watch(
     sentInNudge.value = false;
     entryChecked.value = false;
     hiddenDialog.value = false;
-    typedNotSent.value = false;
+    sendProblem.value = null;
     stopFailed.value = false;
     openTools.value = new Set();
     void refresh();
@@ -397,12 +397,12 @@ watch(
 // Rather than teach each of those paths about the chat, the focus is caught where it lands — on
 // xterm's own input — and brought to the message box.
 const XTERM_INPUT = "xterm-helper-textarea";
-function onFocusIn(event: FocusEvent): void {
-  const target = event.target;
+function takeFromTerminal(target: EventTarget | null): void {
   if (!(target instanceof HTMLElement) || !target.classList.contains(XTERM_INPUT)) return;
   if (props.peek || root.value?.contains(target)) return;
   input.value?.focus();
 }
+const onFocusIn = (event: FocusEvent): void => takeFromTerminal(event.target);
 let cell: HTMLElement | null = null;
 
 watch(
@@ -417,6 +417,8 @@ onMounted(() => {
   cell = root.value?.parentElement ?? null;
   cell?.addEventListener("focusin", onFocusIn);
   if (props.focusOnMount) input.value?.focus();
+  // The terminal mounts first, and a new session's long before there is a chat to show: it can have the keyboard already.
+  else if (cell?.contains(document.activeElement)) takeFromTerminal(document.activeElement);
 });
 onBeforeUnmount(() => {
   if (timer !== null) clearInterval(timer);
@@ -433,14 +435,13 @@ async function submit(): Promise<void> {
   if (!text || !canSend.value || sending.value) return;
   const my = generation;
   sending.value = true;
-  sendFailed.value = false;
-  typedNotSent.value = false;
+  sendProblem.value = null;
   const outcome = await props.send(text).finally(() => {
     sending.value = false;
   });
   if (my !== generation) return;
   if (outcome === "typed") {
-    typedNotSent.value = true;
+    sendProblem.value = outcome;
     if (typedOnly(draft.value).trim() === text) draft.value = "";
     if (props.status !== "blocked") hiddenDialog.value = true;
     void refreshQuestion();
@@ -453,8 +454,8 @@ async function submit(): Promise<void> {
     void refreshQuestion();
     return;
   }
-  if (outcome === "failed") {
-    sendFailed.value = true;
+  if (outcome === "failed" || outcome === "lost") {
+    sendProblem.value = outcome;
     return;
   }
   stoppedAt.value = null;
@@ -547,8 +548,6 @@ async function say(text: string): Promise<void> {
   }
 }
 
-// An interruption stands alone, so "Stopped" never takes the place of what was said beside it.
-const blocksOf = (rows: readonly TranscriptRow[]): TranscriptBlock[] => groupTurnRows(rows, isInterruption);
 /** By identity, not position: an opened tool block stays open on ITS turn when the page drops an older one. */
 const keyed = computed(() => keyedTurns([...earlierTurns.value, ...turns.value]));
 /** When the conversation's first turn began, for whoever fills the `start` slot; null when nothing
@@ -573,7 +572,6 @@ function toggleTools(key: string): void {
 // The transcript, for an interruption made somewhere else (Escape in the terminal): when the record
 // does exist and is the newest thing in the conversation. The host marks it, from what wrote the
 // record; a message a person typed in the same words stays a message.
-const isInterruption = (row: TranscriptRow | undefined): boolean => row?.interruption === true;
 /** The newest turn began after Stop was pressed: it is not the turn that was stopped. */
 const turnSinceStop = computed(() => {
   const pressed = stoppedAt.value;
@@ -593,8 +591,6 @@ const shown = computed<AttentionStatus>(() => {
   if (hiddenDialog.value) return "blocked";
   return props.status;
 });
-/** The interruption is a fact about the turn, not something the user said. */
-const isInterruptionBlock = (block: TranscriptBlock): boolean => block.kind !== "assistant" && block.kind !== "tool" && block.rows.some(isInterruption);
 
 const empty = computed(() => loaded.value && turns.value.length === 0 && pending.value.length === 0);
 /** Blocked on something this view has no way to draw: the terminal is the only place to answer. */
@@ -672,43 +668,39 @@ const terminalOnly = computed(() => transcriptStatus.value === "too-large" || tr
         <p v-if="headKey" data-testid="chat-head" class="m-0 text-center text-[11px] text-dim">{{ t(headKey) }}</p>
         <slot v-if="startOffered" name="start" :started-at="startedAt" :empty="empty" :focus-input="() => nextTick(() => input?.focus())" />
         <template v-for="{ key: turnKey, turn } in keyed" :key="turnKey">
-          <template v-for="(block, blockIndex) in blocksOf(turn.rows)" :key="blockKey(turnKey, blockIndex)">
-            <p v-if="isInterruptionBlock(block)" data-testid="chat-stopped" class="m-0 text-center text-[11px] text-dim">{{ t("chatView.stopped") }}</p>
+          <template v-for="block in groupTurnRows(turn.rows, isInterruption)" :key="blockKey(turnKey, block.id)">
+            <template v-if="isInterruptionBlock(block)">
+              <p data-testid="chat-stopped" class="m-0 text-center text-[11px] text-dim">{{ t("chatView.stopped") }}</p>
+              <CutHere v-if="block.rows.some((row) => row.clipped)" />
+            </template>
             <div
               v-else-if="block.kind === 'user'"
               data-testid="chat-user"
               class="ml-auto flex max-w-[85%] flex-col gap-2 whitespace-pre-wrap break-words rounded-lg border border-accent/40 bg-subtle px-3 py-2 leading-[1.55] select-text"
             >
-              <p v-for="(row, rowIndex) in block.rows" :key="rowIndex" class="m-0">{{ row.text }}</p>
+              <template v-for="(row, rowIndex) in block.rows" :key="rowIndex">
+                <p class="m-0">{{ row.text }}</p>
+                <CutHere v-if="row.clipped" />
+              </template>
             </div>
             <div v-else-if="block.kind === 'assistant'" data-testid="chat-assistant" class="min-w-0">
-              <MarkdownProse v-for="(row, rowIndex) in block.rows" :key="rowIndex" :markdown="row.text" class="text-[13px] leading-[1.6]" />
+              <template v-for="(row, rowIndex) in block.rows" :key="rowIndex">
+                <MarkdownProse :markdown="row.text" class="text-[13px] leading-[1.6]" />
+                <CutHere v-if="row.clipped" />
+              </template>
             </div>
             <!-- An `unknown` block is deliberately not drawn, unlike in the conversation pane. Read
                  from live sessions, what arrives as one is Claude Code's own bookkeeping, and in
                  a chat it reads as everything being said twice. The conversation pane still shows them, for whoever is
-                 looking for what could not be read. -->
-            <div v-else-if="block.kind === 'tool'" class="min-w-0 text-[11px] text-dim">
-              <button
-                type="button"
-                data-testid="chat-tool-toggle"
-                class="flex w-full cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-left text-[11px] text-dim hover:text-fg"
-                :aria-expanded="openTools.has(blockKey(turnKey, blockIndex))"
-                @click="toggleTools(blockKey(turnKey, blockIndex))"
-              >
-                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">{{
-                  openTools.has(blockKey(turnKey, blockIndex)) ? "expand_more" : "chevron_right"
-                }}</span>
-                <span class="min-w-0 flex-1 truncate">{{ toolBlockLabel(block) }}</span>
-              </button>
-              <template v-if="openTools.has(blockKey(turnKey, blockIndex))">
-                <pre
-                  v-for="(row, rowIndex) in block.rows"
-                  :key="rowIndex"
-                  class="m-0 mt-1 overflow-x-auto whitespace-pre font-mono text-[11px] leading-[1.45]"
-                  >{{ row.text }}</pre>
-              </template>
-            </div>
+                 looking for what could not be read. A cut that lands on one is still marked: what
+                 was said after it is missing. -->
+            <ChatToolBlock
+              v-else-if="block.kind === 'tool'"
+              :block="block"
+              :open="openTools.has(blockKey(turnKey, block.id))"
+              @toggle="toggleTools(blockKey(turnKey, block.id))"
+            />
+            <CutHere v-else-if="block.rows.some((row) => row.clipped)" />
           </template>
         </template>
         <div
@@ -758,7 +750,7 @@ const terminalOnly = computed(() => transcriptStatus.value === "too-large" || tr
     </div>
 
     <div class="flex-none border-t border-border bg-panel px-3 py-2">
-      <div v-if="typedNotSent" data-testid="chat-typed-not-sent" role="alert" class="mb-1 flex items-center gap-2 text-[12px] text-fg">
+      <div v-if="sendProblem === 'typed'" data-testid="chat-typed-not-sent" role="alert" class="mb-1 flex items-center gap-2 text-[12px] text-fg">
         <span class="min-w-0 flex-1">
           {{ t("chatView.typedNotSent") }}
         </span>
@@ -771,7 +763,9 @@ const terminalOnly = computed(() => transcriptStatus.value === "too-large" || tr
           {{ t("chatView.openTerminal") }}
         </button>
       </div>
-      <p v-if="sendFailed" data-testid="chat-send-failed" role="alert" class="m-0 mb-1 text-[12px] text-err-text">{{ t("chatView.sendFailed") }}</p>
+      <p v-else-if="sendProblem" :data-testid="`chat-send-${sendProblem}`" role="alert" class="m-0 mb-1 text-[12px] text-err-text">
+        {{ t(sendProblem === "lost" ? "chatView.sendLost" : "chatView.sendFailed") }}
+      </p>
       <p v-if="stopFailed && shown === 'working'" data-testid="chat-stop-failed" role="alert" class="m-0 mb-1 text-[12px] text-err-text">
         {{ t("chatView.stopFailed") }}
       </p>

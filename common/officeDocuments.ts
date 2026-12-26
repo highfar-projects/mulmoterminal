@@ -6,6 +6,11 @@ import { isRecord } from "./isRecord.js";
 export const OFFICE_DOCUMENT_KINDS = ["document", "spreadsheet", "slides"] as const;
 export type OfficeDocumentKind = (typeof OFFICE_DOCUMENT_KINDS)[number];
 
+/** Added to a document's card as it is published because the user opened it (server/routes/office-document-routes.ts). An
+ *  agent's drawing has none, and may enlarge its cell on the tiled grid. */
+export const OPENED_BY_USER = { openedByUser: true } as const;
+export const isOpenedByUser = (published: unknown): boolean => isRecord(published) && published.openedByUser === true;
+
 /** What was kept of one conversation about a document: the end of the reply that closed its last
  *  turn (server/office/documentRecord.ts `noteFromReply`). */
 export interface OfficeDocumentNote {
@@ -42,6 +47,17 @@ export interface OfficeVersionRow {
 }
 
 export const OFFICE_DOCUMENTS_ROUTE = "/api/office/documents";
+
+/** The answer to opening a document in a conversation. */
+export interface OfficeOpenAnswer {
+  ok: true;
+  /** When its card was put in the conversation's pane, ms since the epoch. No two answers have the same, so they tell which card was put there last. */
+  shownAt: number;
+}
+
+/** When the card of an open was shown. A server from before it said so leaves it to `now_ms`, the time of its answer. */
+export const shownAtOf = (answer: unknown, now_ms: number): number => (isRecord(answer) && typeof answer.shownAt === "number" ? answer.shownAt : now_ms);
+
 /** Where the browser says which sessions it shows in office mode. */
 export const OFFICE_SESSIONS_ROUTE = "/api/office/sessions";
 

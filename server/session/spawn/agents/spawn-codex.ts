@@ -10,10 +10,13 @@ import { codexGuiMcpServers, guiMcpEnv } from "../setup/mcp-config.js";
 import { wantsCodexPermissionHook } from "../../../agents/codex/codex-hook.js";
 import { readSessionMeta, snapshotSessions, watchForCodexSession } from "../../../agents/codex/codex-session.js";
 import { findOpenCodexRollout } from "./codex-open-rollout-recovery.js";
+import { isWrittenByAnother, tellsOwnRollout } from "./codex-rollout-writer.js";
+import { mappedElsewhere, recordRolloutOfLost } from "./codex-lost-rollout.js";
 import { accountSpawnEnv, codexSessionRoot, codexSessionSkillsDir } from "../../session-home.js";
 import { codexRolloutPath } from "../../../agents/codex/codex-sessions.js";
 import { trackCodexActivity } from "../../activity/codex-activity-track.js";
 import { claimedCodexRollouts, codexRollouts, isUserScheduledSession, ptys, refreshUserScheduledSessions, rememberCodexRollout } from "../../registry.js";
+import { codexClaimsOf, codexRolloutsOfOthers, noteOwnCodexRollout } from "../../codex-rollout-claims.js";
 import { ptyWouldReattach } from "../../pty/pty-spawn.js";
 import { startAgentPty } from "../../pty/agent-pty-start.js";
 import { spawnWithFullGuiClaim, type FullGuiClaimRequest } from "../spawn-with-full-gui-claim.js";
@@ -23,6 +26,7 @@ import { wireAgentPtyRelay } from "../../pty/pty-relay.js";
 import { attachCodexAutoRun } from "../draft-injection.js";
 import type { PtyEntry } from "../../types.js";
 import type { SpawnDeps } from "../spawn-deps.js";
+import { tmuxStartedHere } from "../../../infra/process/tmux.js";
 import { refreshCodexSkillsMirror } from "../../../backends/workspaceSetup.js";
 
 // Bound to ONE pty: `ptys.has(id)` would keep a stale tail alive after a reap-then-
@@ -36,6 +40,7 @@ const activityDepsFor = (sessionId: string, entry: PtyEntry, deps: SpawnDeps) =>
   publishPromptSubmitted: deps.publishPromptSubmitted,
   uiPort: deps.uiPort,
   isAlive: () => ptys.get(sessionId) === entry,
+  hooksComeHere: () => tmuxStartedHere(sessionId),
 });
 
 /** Where a fresh session's rollout is looked for: the rollouts that predate it are not its own. */
@@ -51,12 +56,16 @@ interface RolloutSearch {
 // (stop once ITS pty is gone — the watch has no deadline, so a respawn under the same id must not
 // keep it alive) and capture the minted id so a later cold reconnect can
 // `codex resume <id>`. Attribution is unambiguous-only (see pickFreshSession), or by `seed` when the
-// session asked for it: only the rollout whose first prompt is that seed (pickSeededSession).
+// session asked for it: only the rollout whose first prompt is that seed (pickSeededSession). Either way
+// one that another codex is writing is passed over: a codex started outside can be the only one to appear.
 function captureCodexRollout(deps: SpawnDeps, sessionId: string, entry: PtyEntry, search: RolloutSearch): void {
   const { root, before, cwd, seed } = search;
-  watchForCodexSession(root, before, { cwd, claimed: claimedCodexRollouts, isCancelled: () => ptys.get(sessionId) !== entry, seed })
+  const isCancelled = () => ptys.get(sessionId) !== entry;
+  const isAnothers = (file: string) => isWrittenByAnother(sessionId, entry, file);
+  const noteOwn = tellsOwnRollout() ? (file: string) => noteOwnCodexRollout(sessionId, file) : undefined;
+  watchForCodexSession(root, before, { cwd, claimed: codexClaimsOf(sessionId), isCancelled, seed, isAnothers, noteOwn })
     .then((meta) => {
-      if (!meta) return;
+      if (!meta) return recordRolloutOfLost(sessionId, entry, search);
       claimedCodexRollouts.add(meta.file);
       rememberCodexRollout(sessionId, meta.id, cwd);
       // A rollout only discovered now is one this session just created, so it is read
@@ -73,10 +82,10 @@ function captureCodexRollout(deps: SpawnDeps, sessionId: string, entry: PtyEntry
 // when the session starts), and reading an old one whole would announce days of finished turns.
 // With no single open rollout — no first turn yet, or ambiguous — the appear-watcher runs as before.
 async function adoptOpenRollout(deps: SpawnDeps, sessionId: string, entry: PtyEntry, root: string, cwd: string): Promise<boolean> {
-  const file = await findOpenCodexRollout(sessionId, root, claimedCodexRollouts);
+  const file = await findOpenCodexRollout(sessionId, root, codexRolloutsOfOthers(sessionId));
   const meta = file === null ? null : await readSessionMeta(file);
   // Re-checked after the awaits: the pty may have ended, or a watcher claimed the file meanwhile.
-  if (file === null || meta === null || ptys.get(sessionId) !== entry || claimedCodexRollouts.has(file)) return false;
+  if (file === null || meta === null || ptys.get(sessionId) !== entry || codexRolloutsOfOthers(sessionId).has(file)) return false;
   if (mappedElsewhere(sessionId, meta.id)) return false;
   claimedCodexRollouts.add(file);
   rememberCodexRollout(sessionId, meta.id, cwd);
@@ -84,16 +93,12 @@ async function adoptOpenRollout(deps: SpawnDeps, sessionId: string, entry: PtyEn
   return true;
 }
 
-// Paths are claimed only by this process; the log also knows conversations other cells resumed.
-const mappedElsewhere = (sessionId: string, conversationId: string): boolean =>
-  [...codexRollouts.values()].some((record) => record.conversationId === conversationId && record.sessionId !== sessionId);
-
 // Not for a scheduled run: its seed is not kept past the first spawn, so neither rule could tell its
 // rollout from another chat's in the folder. Asked of the log on disk, which another server on this
 // home may have written after this one booted.
 async function recoverUnlessScheduled(deps: SpawnDeps, sessionId: string, entry: PtyEntry, search: RolloutSearch): Promise<void> {
   const readable = await refreshUserScheduledSessions();
-  if (!readable || isUserScheduledSession(sessionId) || ptys.get(sessionId) !== entry) return;
+  if (!readable || isUserScheduledSession(sessionId)) return;
   recoverUnmappedRollout(deps, sessionId, entry, search);
 }
 

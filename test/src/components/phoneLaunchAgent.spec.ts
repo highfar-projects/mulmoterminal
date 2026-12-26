@@ -9,12 +9,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { LAUNCH_AGENTS, type LaunchAgent } from "../../../common/launchAgent";
-import { openCellAt, openTerminalAt } from "../../../src/composables/useNewTerminal";
+import { openCellAt, openTerminalAt, restoreCell } from "../../../src/composables/useNewTerminal";
 import { router } from "../../../src/router";
 import { PAGE_SIZE, type Cell } from "../../../src/components/gridTabs";
 
 vi.mock("../../../src/composables/usePubSub", () => ({
-  usePubSub: () => ({ subscribe: () => () => {}, onReconnect: () => () => {} }),
+  usePubSub: () => ({ subscribe: () => () => {}, onReconnect: () => () => {}, onConnect: () => () => {} }),
 }));
 // Every pre-existing cell is mid-turn ("working"), which sorts BEHIND a brand-new idle one in
 // auto mode — the condition under which the grid's display order and the manual order disagree.
@@ -168,6 +168,21 @@ describe("a ready-made cell through the same seam", () => {
     w.unmount();
     expect(cell?.customAgent).toBe("nemo");
     expect(cell?.autoStart).toBe(true);
+  });
+
+  // One from a stored layout goes on with its session: closed since, it is not started again (#4216).
+  it.each([
+    { how: "opens", place: (cell: Parameters<typeof restoreCell>[0]) => openCellAt(cell, null), opened: true },
+    { how: "restores", place: restoreCell, opened: undefined },
+  ])("$how a cell with a session, marked as opened: $opened", async ({ place, opened }) => {
+    const w = await mountGrid();
+    place({ session: BUSY.ids[0] ?? null, cwd: CWD, openedAt: 1 });
+    await flushPromises();
+    const cell = cellsOf(w).find((c) => c.cwd === CWD);
+    w.unmount();
+    expect(cell).toBeDefined();
+    expect(cell?.opened).toBe(opened);
+    expect(cell?.openedAt).toBeGreaterThan(1);
   });
 });
 

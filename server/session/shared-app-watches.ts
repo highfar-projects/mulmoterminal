@@ -27,6 +27,8 @@
 // it dies with the PTY and it dies with this process. Restoring one after a restart would mean a
 // stranger's app causing keystrokes in a terminal started hours later, for a conversation that no
 // longer remembers asking.
+import { holdsOwnText } from "./own-text.js";
+import { mayBeTyped } from "../backends/remoteHost/terminalInput.js";
 import { subscribeToCollection, type WatchScope } from "../backends/sharedApp/participate/watch.js";
 import type { JoinedApp } from "../backends/sharedApp/participate/app.js";
 import { quoted } from "../backends/sharedApp/quoted.js";
@@ -96,9 +98,10 @@ interface Watch {
  *
  *  Deferring it costs one cached module resolution the first time a watch actually fires, which is
  *  minutes after the tool call that started it and never at all for a watch nothing changes. */
-const deliver = async (sessionId: string, text: string): Promise<void> => {
+const deliver = async (sessionId: string, text: string, cancelled: () => boolean): Promise<void> => {
   const { sendToSession } = await import("./session-input.js");
-  await sendToSession(sessionId, text);
+  // Asked again right before it is typed: the send may wait its turn and look at the screen first.
+  await sendToSession(sessionId, text, { isGivenUp: () => cancelled() || !deliverable(sessionId) });
 };
 
 const bySession = new Map<string, Map<string, Watch>>();
@@ -108,7 +111,7 @@ const keyOf = (slug: string, cid: string): string => `${slug} ${cid}`;
 
 /** MAY UNSOLICITED TEXT BE TYPED INTO THIS SESSION RIGHT NOW?
  *
- *  Four ways the answer is no, and they are not the same kind of no -- but all four are "wait", not
+ *  Several ways the answer is no, and they are not the same kind of no -- but all are "wait", not
  *  "give up", because every one of them is a state the session leaves on its own.
  *
  *  `working` is a turn in progress. The agent would queue the text, which is harmless, but it would
@@ -123,6 +126,8 @@ const keyOf = (slug: string, cid: string): string => `${slug} ${cid}`;
  *  together with. Nothing the user did not ask for gets to throw that away (see the note on
  *  `msSinceUserInput`), so it waits for them to finish.
  *
+ *  The same goes for text the host typed there and did not see submitted.
+ *
  *  And with no PTY there is nothing to type into at all -- a session that outlived a restart, or one
  *  between losing its client and reattaching. */
 function deliverable(sessionId: string, now = Date.now()): boolean {
@@ -130,6 +135,7 @@ function deliverable(sessionId: string, now = Date.now()): boolean {
   const state = activity.get(sessionId);
   if (state?.working === true) return false;
   if (state?.waiting === true && state.event === "Notification") return false;
+  if (holdsOwnText(sessionId, now)) return false;
   return msSinceUserInput(sessionId, now) >= QUIET_MS;
 }
 
@@ -200,11 +206,12 @@ function attemptNotice(sessionId: string, notice: Notice): void {
     again();
     return;
   }
-  void deliver(sessionId, notice.text)
+  void deliver(sessionId, notice.text, () => owed.get(sessionId)?.has(notice) !== true)
     .then(() => forgetNotice(sessionId, notice))
     // The PTY went between the check and the write. Back in the queue, and it waits like everything
-    // else -- there is no caller left holding this to report a failure to.
-    .catch(again);
+    // else -- there is no caller left holding this to report a failure to. One that may be there
+    // already is not typed a second time.
+    .catch((err) => (mayBeTyped(err) ? forgetNotice(sessionId, notice) : again()));
 }
 
 function forgetNotice(sessionId: string, notice: Notice): void {
@@ -245,7 +252,8 @@ function flush(watch: Watch): void {
   }
   const taken = watch.pending;
   watch.pending = new Set();
-  void deliver(watch.sessionId, changeLine(watch, taken.size)).catch(() => {
+  void deliver(watch.sessionId, changeLine(watch, taken.size), () => watch.stopped).catch((err) => {
+    if (mayBeTyped(err)) return;
     // Put them back rather than dropping them -- anything that arrived in the meantime merges with
     // them, which is what coalescing means, and the union is still one record per id.
     for (const id of taken) watch.pending.add(id);

@@ -283,6 +283,7 @@ const TOOL_HINTS = new Map<string, string>([
   ["showInPane", "a file opened in the Files pane beside your terminal, in the view and at the line asked for"],
   ["requestCheck", "a checklist for you to mark OK or NG, sent back to the agent when you finish"],
   ["openCell", "a new terminal cell in your grid, running an agent or a shell in the folder asked for"],
+  ["askUser", "a decision for you to make on the Overview, with its background and what each choice leads to"],
   [
     "importData",
     "public statistics (e-Stat), a company's annual report (EDINET) or public record (gBizINFO), a corporation's registered facts (corporate numbers), a Bank of Japan or FRED time series, or a US-listed company's annual figures (SEC EDGAR) found and saved as a CSV, ready for a spreadsheet",

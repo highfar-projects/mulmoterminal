@@ -30,7 +30,7 @@ describe("an auto-run prompt behind psmux", () => {
     const psmux = vi.spyOn(tmux, "tmuxIsPsmux").mockReturnValue(true);
     const writes: string[] = [];
     const feed = attachDraftInjection(
-      { agent: "claude", tmux: true, term: { write: (d: string) => void writes.push(d) } },
+      { agent: "claude", tmux: true, term: { pid: 1, write: (d: string) => void writes.push(d) } },
       "translate this",
       undefined,
       () => "\r",

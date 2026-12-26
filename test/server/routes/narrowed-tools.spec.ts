@@ -3,6 +3,7 @@ import { describe, it, expect } from "vitest";
 
 import express from "express";
 import { narrowedTools, mountToolRoutes, type ToolSummary } from "../../../server/routes/tool-routes.js";
+import { activity } from "../../../server/session/registry.js";
 import { createToolStores } from "../../../server/session/tool-store.js";
 import { routeCall } from "../../helpers/routeCall";
 import { makeTempDir } from "../../support/tempDir";
@@ -156,10 +157,11 @@ describe("/api/question for the chat view", () => {
     publish: () => {},
     sessionChannel: (id) => id,
     questionPaneEnabled: () => false,
-    permissionPending: () => false,
+    permissionPending: async () => dialogPending,
     idleNudge: () => false,
   });
   const call = routeCall(app);
+  let dialogPending = false;
   const QUESTIONS = [{ question: "Which one?", header: "Pick", multiSelect: false, options: [{ label: "A" }, { label: "B" }] }];
 
   it("answers null to the pane while the setting is off, and the dialog to the chat", async () => {
@@ -174,6 +176,9 @@ describe("/api/question for the chat view", () => {
     // And whether "no dialog" is the idle nudge: false too — a turn that went on after its dialog
     // reads the same to a client, and is not idle.
     expect((await call(`/api/question/${ID}?surface=chat`)).body).toMatchObject({ dialogPending: false, idleNudge: false });
+    dialogPending = true;
+    expect((await call(`/api/question/${ID}?surface=chat`)).body).toMatchObject({ dialogPending: true });
+    dialogPending = false;
   });
 
   it("refuses the pane's answer while the setting is off, and takes the chat's as far as the dialog check", async () => {
@@ -185,5 +190,18 @@ describe("/api/question for the chat view", () => {
     // gate's own refusal never is.
     const chat = await call(`/api/question/${ID}/answer?surface=chat`, { ...post, body: JSON.stringify({}) });
     expect(chat.status).toBe(400);
+    expect((await call(`/api/question/${ID}/answer?surface=overview`, { ...post, body: JSON.stringify({}) })).status).toBe(400);
+  });
+
+  // No terminal here, so an answer the host accepts gets as far as "unwritable".
+  it("holds every client to a question on the record, and the Overview, whose card may be old, to one this process saw open", async () => {
+    await stores.recordToolCallStart(ID, { toolUseId: "t9", toolName: "AskUserQuestion", toolInput: { questions: QUESTIONS } });
+    const post = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ toolUseId: "t9", picks: [[0]] }) };
+    const answered = async (surface: string) => (await call(`/api/question/${ID}/answer?surface=${surface}`, post)).body;
+    expect(await answered("overview")).toEqual({ ok: false, reason: "closed" });
+    activity.set(ID, { dialogs: [{ kind: "question", at: 1, toolUseId: "t9" }] });
+    expect(await answered("chat")).toEqual({ ok: false, reason: "unwritable" });
+    expect(await answered("overview")).toEqual({ ok: false, reason: "closed" });
+    activity.delete(ID);
   });
 });

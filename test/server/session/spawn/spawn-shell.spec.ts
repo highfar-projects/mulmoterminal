@@ -22,7 +22,7 @@ vi.mock("../../../../server/session/pty/pty-spawn.js", () => ({
     if (!nextSpawn) throw new Error("the spec did not prepare a spawn");
     return nextSpawn;
   },
-  spawnPty: vi.fn(),
+  spawnPty: () => nextSpawn?.term,
 }));
 vi.mock("../../../../server/session/registry.js", () => ({ ptys: new Map() }));
 vi.mock("../../../../server/session/pty/pty-exit.js", () => ({
@@ -38,8 +38,14 @@ vi.mock("../../../../server/session/ws-frames.js", () => ({
   },
   sendExitAndClose: vi.fn(),
 }));
-vi.mock("../../../../server/config/config-routes.js", () => ({ getLaunchers: () => [] }));
+vi.mock("../../../../server/config/config-routes.js", () => ({
+  getLaunchers: () => [
+    { label: "B", command: "run-b" },
+    { label: "A", command: "run-a" },
+  ],
+}));
 
+const { commandDirs } = await import("../../../../server/session/pty/command-ptys.js");
 const { ptys } = await import("../../../../server/session/registry.js");
 const { createShellSpawners } = await import("../../../../server/session/spawn/spawn-shell.js");
 
@@ -110,6 +116,22 @@ const prepare = (reattached: boolean) => {
   nextSpawn = { term: pty.term, tmux: true, reattached };
   return pty;
 };
+
+describe("resolveLauncher", () => {
+  it("finds a launcher by its label, whatever its position in the page's list was", () => {
+    expect(spawners.resolveLauncher(0, "A")).toEqual({ label: "A", command: "run-a" });
+    expect(spawners.resolveLauncher(0, "gone")).toBeNull();
+    expect(spawners.resolveLauncher(0, null)).toEqual({ label: "B", command: "run-b" });
+  });
+});
+
+it("says where a command of the Run menu runs, until it has ended", () => {
+  const pty = prepare(false);
+  spawners.spawnCommandPty("make", "/tmp/built", attachedSocket());
+  expect(commandDirs()).toEqual(["/tmp/built"]);
+  pty.exit({ exitCode: 0 });
+  expect(commandDirs()).toEqual([]);
+});
 
 describe("the persistent shell ptys", () => {
   beforeEach(() => {

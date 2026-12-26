@@ -152,7 +152,7 @@ const {
 const outsideFile = computed(() => openPath.value !== null && isOutsidePath(openPath.value));
 const pathUnderRoot = computed(() => (outsideFile.value ? null : openPath.value));
 // The open file's Preview as a tab of its own, with the toolbar the pane has no need of (#3238).
-// A tab of its own is this server's page: a remote file's Preview stays in the pane (#3506).
+// A remote file's comes through the byte proxy, as its Preview does.
 // A page too large to edit is a tab at the URL the server gave for it, the one its Preview draws, and
 // a page or SVG outside the root at its one-file URL (#4033) — no route serves its directory.
 const previewOnly = computed(() => previewOnlySrc.value !== null);
@@ -163,14 +163,9 @@ const tabFor = (kind: FilePreviewKind, path: string): string | null => {
   const grantOnly = kind === "html" || props.canvasTarget === true;
   return grantOnly && outsideGrantPath(true, host(), path) !== null ? grantedSrc.value : previewTabUrl(kind, props.cwd, path);
 };
-// Fork-only: a remote cell's tab goes through the byte proxy (remotePreviewTabUrl).
-const remoteTab = (kind: FilePreviewKind, path: string): string | null => {
-  const remote = host();
-  return remote === null ? null : remotePreviewTabUrl(remote, kind, props.cwd, path);
-};
 const previewTab = computed(() => {
   if (!openPath.value || !previewKind.value) return null;
-  if (onRemote.value) return remoteTab(previewKind.value, openPath.value);
+  if (isRemoteHost(props.host)) return remotePreviewTabUrl(props.host, previewKind.value, props.cwd, openPath.value);
   return previewOnlySrc.value ?? tabFor(previewKind.value, openPath.value);
 });
 const openPreviewTab = (): void => {

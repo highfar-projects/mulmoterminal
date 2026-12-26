@@ -1,7 +1,9 @@
+import { missingDirKo } from "./missingDir/ko";
 import { launchMcpGroupsKo } from "./launchMcpGroups/ko";
 import type { Messages } from "./messages";
 import { usageViewKo } from "./usageView/ko";
 import { automationsViewKo } from "./automationsView/ko";
+import { overviewKo } from "./overview/ko";
 import { blueprintsKo } from "./blueprints/ko";
 import { tipsKo } from "./tips/ko";
 import { commandPaletteKo } from "./commandPalette/ko";
@@ -12,7 +14,10 @@ import { screenTabsKo } from "./screenTabs/ko";
 import { requestTimeoutKo } from "./requestTimeout/ko";
 import { appLauncherKo } from "./appLauncher/ko";
 import { gridRestoreKo } from "./gridRestore/ko";
+import { noCellKo } from "./noCell/ko";
 import { gridDeepLinkKo } from "./gridDeepLink/ko";
+import { launchedBehindKo } from "./launchedBehind/ko";
+import { leavingScreenKo } from "./leavingScreen/ko";
 import { fileHistoryKo } from "./fileHistory/ko";
 import { filesRecentKo } from "./filesRecent/ko";
 import { dirConfigSaveKo } from "./dirConfigSave/ko";
@@ -32,6 +37,7 @@ import { settingsTabLabelsKo } from "./settingsTabLabels/ko";
 import { shortcutsKo } from "./shortcuts/ko";
 import { filesTreeKo } from "./filesTree/ko";
 import { previewCodeCopyKo } from "./previewCodeCopy/ko";
+import { terminalHistoryKo } from "./terminalHistory/ko";
 import { fileLinksKo } from "./fileLinks/ko";
 import { skillsViewKo } from "./skillsView/ko";
 import { libraryViewKo } from "./libraryView/ko";
@@ -280,6 +286,12 @@ export const ko: Messages = {
     common: {
       add: "추가",
       remove: "{name} 제거",
+      limits: {
+        full: "가득 찼습니다 ({max}개까지). 추가하려면 먼저 하나를 지우세요.",
+        label: "레이블이 너무 깁니다 ({max}자까지).",
+        command: "명령이 너무 깁니다 ({max}자까지).",
+        text: "텍스트가 너무 깁니다 ({max}자까지).",
+      },
     },
 
     dirAppearance: {
@@ -546,8 +558,9 @@ export const ko: Messages = {
       "{agent}은(는) 시작하자마자 Issue 본문을 실행하고 도구 사용도 자동으로 승인합니다. Issue를 작성할 수 있는 사람은 누구나 그 동작을 좌우할 수 있습니다.",
   },
 
+  missingDir: missingDirKo,
+
   launch: {
-    dirMissing: "이 폴더가 없으므로 여기서 시작할 수 없습니다.",
     dirSuggestions: "일치하는 폴더",
     resumeFilterAria: "대화 걸러내기",
     resumeFilterPlaceholder: "제목으로 걸러내기",
@@ -600,6 +613,7 @@ export const ko: Messages = {
   },
   usageView: usageViewKo,
   ...automationsViewKo,
+  ...overviewKo,
   rowMenu: rowMenuKo,
   fileOutline: {
     button: "개요",
@@ -623,10 +637,14 @@ export const ko: Messages = {
   requestTimeout: requestTimeoutKo,
   appLauncher: appLauncherKo,
   gridRestore: gridRestoreKo,
+  noCell: noCellKo,
   gridDeepLink: gridDeepLinkKo,
+  launchedBehind: launchedBehindKo,
+  leavingScreen: leavingScreenKo,
   settingsControls: settingsControlsKo,
   ...filesTreeKo,
   ...previewCodeCopyKo,
+  ...terminalHistoryKo,
   ...fileLinksKo,
   ...skillsViewKo,
   ...libraryViewKo,

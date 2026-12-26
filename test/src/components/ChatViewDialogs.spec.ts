@@ -196,6 +196,25 @@ describe("ChatView, waiting on a dialog", () => {
     w.unmount();
   });
 
+  it("goes on saying why an answer was refused, for as long as the host offers that question", async () => {
+    const question = { sessionId: "s1", toolUseId: "t1", questions: [{ question: "Which?", multiSelect: false, options: [{ label: "A" }, { label: "B" }] }] };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (isAnswerUrl(url)) return Promise.resolve(new Response(JSON.stringify({ ok: false, reason: "unwritable" }), { status: 409 }));
+        return Promise.resolve(answers(String(url).includes("/api/question/") ? { question, dialogPending: true } : page([])));
+      }),
+    );
+    const w = mountChat({ status: "blocked" });
+    await flushPromises();
+    await w.get('[data-testid="question-option"]').trigger("click");
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(20_000);
+    await flushPromises();
+    expect(w.get('[data-testid="question-failure"]').text()).toContain("Answer in the terminal");
+    w.unmount();
+  });
+
   it("does not put the buttons back for an answer that failed after the session moved on", async () => {
     const question = { sessionId: "s1", toolUseId: "t1", questions: [{ question: "Which?", multiSelect: false, options: [{ label: "A" }, { label: "B" }] }] };
     const held: { fail?: () => void } = {};
@@ -402,6 +421,50 @@ describe("ChatView, waiting on a dialog", () => {
     expect(w.find('[data-testid="chat-send-failed"]').exists()).toBe(false);
     await w.get('[data-testid="chat-typed-terminal-btn"]').trigger("click");
     expect(w.emitted("terminal")).toHaveLength(1);
+    w.unmount();
+  });
+
+  it.each(["failed", "lost"] as const)("no longer says that a send was %s while the next one is out, nor in another session", async (outcome) => {
+    stubFetch(() => page([]), null);
+    const send = vi.fn(async (): Promise<"failed" | "lost"> => outcome);
+    const w = mountChat({ status: "working", send });
+    const isShown = () => w.find(`[data-testid="chat-send-${outcome}"]`).exists();
+    const press = async () => {
+      await w.get('[data-testid="chat-input"]').trigger("keydown", { key: "Enter" });
+      await flushPromises();
+    };
+    await flushPromises();
+    await w.get('[data-testid="chat-input"]').setValue("go ahead");
+    await press();
+    expect(isShown()).toBe(true);
+    send.mockImplementationOnce(() => new Promise<never>(() => undefined));
+    await press();
+    expect([send.mock.calls.length, isShown()]).toEqual([2, false]);
+    w.unmount();
+    const other = mountChat({ status: "working", send });
+    await flushPromises();
+    await other.get('[data-testid="chat-input"]').setValue("go ahead");
+    await other.get('[data-testid="chat-input"]').trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(other.find(`[data-testid="chat-send-${outcome}"]`).exists()).toBe(true);
+    await other.setProps({ sessionId: "s2" });
+    await flushPromises();
+    expect(other.find(`[data-testid="chat-send-${outcome}"]`).exists()).toBe(false);
+    other.unmount();
+  });
+
+  it("keeps the message, and says it may be in the terminal too, when the terminal went before its Enter", async () => {
+    stubFetch(() => page([]), null);
+    const w = mountChat({ status: "working", send: vi.fn(async () => "lost" as const) });
+    await flushPromises();
+    const input = w.get<HTMLTextAreaElement>('[data-testid="chat-input"]');
+    await input.setValue("go ahead");
+    await input.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(input.element.value).toBe("go ahead");
+    expect(w.get('[data-testid="chat-send-lost"]').text()).toMatch(/may have been sent, or may be in .*look there before you send it again/);
+    // Nothing said that a dialog opened.
+    expect(w.find('[data-testid="chat-blocked"]').exists()).toBe(false);
     w.unmount();
   });
 

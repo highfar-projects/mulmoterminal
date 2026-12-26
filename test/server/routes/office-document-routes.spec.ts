@@ -2,7 +2,15 @@
 import { describe, expect, it, vi } from "vitest";
 import express from "express";
 import { jsonPost, routeCall } from "../../helpers/routeCall";
-import { HOOK_CONTEXT_ROUTE, mountOfficeDocumentRoutes, mountOfficeSaveWatch } from "../../../server/routes/office-document-routes.js";
+import {
+  type CardPresenterDeps,
+  HOOK_CONTEXT_ROUTE,
+  mountOfficeDocumentRoutes,
+  mountOfficeSaveWatch,
+  presentCard,
+  laterEachTime,
+} from "../../../server/routes/office-document-routes.js";
+import { OPENED_BY_USER } from "../../../common/officeDocuments.js";
 import type { OfficeDocuments } from "../../../server/office/documents.js";
 import { OFFICE_INTRO, resetOfficeIntro } from "../../../server/office/officeSessions.js";
 
@@ -28,7 +36,7 @@ function serve(over: Partial<OfficeDocuments> = {}, allowed = true) {
     restore: vi.fn(async () => 3),
     ...over,
   };
-  const stored = vi.fn(async () => true);
+  const stored = vi.fn<CardPresenterDeps["storeToolResult"]>(async () => true);
   const publish = vi.fn();
   const app = express();
   app.use(express.json());
@@ -176,7 +184,39 @@ describe("the documents routes", () => {
     expect(documents.open).toHaveBeenCalledWith("d1", SESSION);
     const result = { ...CARD, uuid: expect.any(String) };
     expect(stored).toHaveBeenCalledWith(SESSION, result);
-    expect(publish).toHaveBeenCalledWith(`session:${SESSION}`, result);
+    // Told apart from an agent's drawing, which enlarges its cell on the tiled grid.
+    expect(publish).toHaveBeenCalledWith(`session:${SESSION}`, { ...stored.mock.calls[0]?.[1], ...OPENED_BY_USER });
+  });
+
+  it("says when each was shown, the one stored last being the later within one millisecond too", async () => {
+    let store = (): void => undefined;
+    const { call, stored } = serve();
+    stored.mockImplementationOnce(() => new Promise((resolve) => (store = () => resolve(true))));
+    const open = (id: string) => call(`/api/office/documents/${id}/open`, jsonPost({ sessionId: SESSION }));
+    const now_ms = Date.now() + 1000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now_ms);
+    const first = open("d1");
+    await vi.waitFor(() => expect(stored).toHaveBeenCalledTimes(1));
+    expect((await open("d2")).body).toEqual({ ok: true, shownAt: now_ms });
+    store();
+    expect((await first).body).toEqual({ ok: true, shownAt: now_ms + 1 });
+    clock.mockRestore();
+  });
+
+  it("gives the time, and never the same or an earlier one", () => {
+    const times = [100, 100, 100, 500, 400];
+    const next = laterEachTime(() => times.shift() ?? 0);
+    expect(Array.from({ length: 5 }, next)).toEqual([100, 101, 102, 500, 501]);
+  });
+
+  // A document an agent moved is shown again this way, and is the agent's doing.
+  it("publishes a card as it was stored when the user did not open it", async () => {
+    const storeToolResult = vi.fn<CardPresenterDeps["storeToolResult"]>(async () => true);
+    const publish = vi.fn();
+    await presentCard({ storeToolResult, publish, sessionChannel: (id) => `session:${id}` }, SESSION, CARD);
+    expect(storeToolResult).toHaveBeenCalledWith(SESSION, { ...CARD, uuid: expect.any(String) });
+    // The same uuid: a pane that gets the card both ways shows it once.
+    expect(publish).toHaveBeenCalledWith(`session:${SESSION}`, storeToolResult.mock.calls[0]?.[1]);
   });
 
   it("refuses a session id that is not one, and a document that is not there", async () => {

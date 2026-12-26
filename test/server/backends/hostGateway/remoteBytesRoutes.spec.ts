@@ -106,13 +106,6 @@ describe("/remote/<id>/bytes/api/…", () => {
     expect(reached[0]?.headers.origin).toMatch(/^http:\/\/127\.0\.0\.1:/);
   });
 
-  // Fork: a rendered document's tab toolbar is labelled in the browser's language, which only the
-  // remote can read from the request.
-  it("carries the browser's languages to the remote", async () => {
-    await get(`${RAW}&path=pic.png`, { "accept-language": "ja,en;q=0.8" });
-    expect(reached[0]?.headers["accept-language"]).toBe("ja,en;q=0.8");
-  });
-
   it("asks the remote for a save, and passes its name back", async () => {
     const answer = await get(`${RAW}&path=app.zip&download=1`);
     expect(answer.headers["content-disposition"]).toBe("attachment; filename=app.zip");
@@ -131,6 +124,21 @@ describe("/remote/<id>/bytes/api/…", () => {
     expect(answer.status).toBe(200);
     expect(answer.headers["content-security-policy"]).toBe("sandbox allow-scripts; script-src 'nonce-n'");
     expect(answer.body.toString("utf8")).toBe(`<img src="/remote/lx/bytes/api/files/raw?cwd=%2Fsrv%2Fp&amp;path=pic.png">`);
+  });
+
+  it("asks the remote for the document the reader asked for, the tab's or the frame's", async () => {
+    const tab = "/remote/lx/bytes/api/files/browse/md?cwd=%2Fsrv%2Fp&path=README.md";
+    await get(tab);
+    await get(`${tab}&embed=1`);
+    expect(reached.map((r) => new URL(r.url, "https://x").searchParams.get("embed"))).toEqual([null, "1"]);
+  });
+
+  it("carries the reader's language, which the document's toolbar is labelled in, and none when there is none", async () => {
+    const tab = "/remote/lx/bytes/api/files/browse/md?cwd=%2Fsrv%2Fp&path=README.md";
+    await get(tab, { "accept-language": "ja,en;q=0.8" });
+    await get(tab);
+    // Node's fetch names a language of its own when it is given none.
+    expect(reached.map((r) => r.headers["accept-language"])).toEqual(["ja,en;q=0.8", "*"]);
   });
 
   it("refuses a response the remote did not sandbox", async () => {

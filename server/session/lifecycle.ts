@@ -14,10 +14,10 @@
 //   sessionActivityPublisher — the phone mirror, which needs Firestore credentials.
 //
 // Everything else is the shared session registry, which is imported directly.
+import { dropDialogs } from "./activity/dialog-record.js";
 import {
   activity,
   lastHookEvent,
-  openQuestions,
   permissionAsks,
   promptCounts,
   promptCountWhenHostTyped,
@@ -45,22 +45,28 @@ import { transcriptIdOf } from "./transcript/cleared-transcripts.js";
 import { forgetEntitledToolGroups } from "./bridge-session.js";
 import { forgetCursorBadges } from "../agents/cursor/cursor-usage.js";
 import { parseWaitGraceMs, reapDecisionFor, reapTimerDelay, shouldForgetActivity } from "./reaping/reap-policy.js";
-import { sessionRow, shouldRefreshReply } from "./activity/activity-transition.js";
+import { noteTurnHeard } from "./activity/restored-working.js";
+import { sessionRow, shouldRefreshReply, type SessionRow } from "./activity/activity-transition.js";
+import { ENDED_WHILE_DOWN_EVENT } from "../../common/endedWhileDown.js";
 import { backgroundEffect, dialogEffect, flagEffect, type ActivityFlag, type FlagEffect } from "./activity/activity-flag.js";
-import type { Activity } from "./types.js";
 import type { WorkPhase } from "./activity/workPhase.js";
 import { forgetHistoryMemo, readLatestResponse } from "./session-reads.js";
 import { cleanupSessionSettings } from "./session-settings.js";
 import { cleanupSessionDrops } from "./session-drops.js";
 import { runCompletionHook } from "./activity/completion-hooks.js";
 import { messageOf } from "../errors.js";
-import { tmuxKillSession } from "../infra/process/tmux.js";
+import { tmuxKill } from "../infra/process/tmux.js";
 import { forgetAnsweredQuestion } from "./answerQuestion.js";
 import { forgetAgentStartup } from "./agent-startup.js";
+import { noteBox } from "./left-in-box.js";
 import { forgetUserInputClock, stopWatchingOtherWrites } from "./write-to-session.js";
 import { stopWatchesFor } from "./shared-app-watches.js";
+import { isKeptForWork } from "./kept-for-work.js";
+import { noteClientLost } from "./agents-at-work.js";
+import { noteEnding } from "./pty/ending-ptys.js";
 import { killPty } from "./pty/pty-kill.js";
 import { holdsWidth } from "./pty/held-width.js";
+import type { OpenDialog } from "./activity/open-dialogs.js";
 
 // The channel every session row is published on.
 export const SESSIONS_CHANNEL = "sessions";
@@ -131,7 +137,10 @@ function scheduleReap(deps: SessionLifecycleDeps, id: string, delayMs: number = 
     setTimeout(() => {
       reapTimers.delete(id);
       const entry = ptys.get(id);
-      if (entry && !entry.ws) reap(deps, id); // still detached after the grace window
+      if (!entry || entry.ws) return;
+      if (isKeptForWork(id))
+        armReapForDetached(deps, id); // nothing reports that its work is over: asked again then
+      else reap(deps, id); // still detached after the grace window
     }, delay),
   );
 }
@@ -157,16 +166,17 @@ function armReapForDetached(deps: SessionLifecycleDeps, id: string) {
   cancelReap(id);
   const decision = reapDecisionFor(activity.get(id), { idleMs: REAP_GRACE_MS, waitingMs: WAIT_REAP_GRACE_MS });
   if (decision.kind === "keep") {
-    console.log(`[pty] keeping working session ${id} alive (detached)`);
+    console.log(`[pty] keeping session ${id} alive (detached)`);
     return;
   }
   scheduleReap(deps, id, decision.delayMs);
 }
 
-function reap(deps: SessionLifecycleDeps, id: string) {
+/** Whether what ran under it was told to end, and took it: false when it had no terminal here, or tmux did not end it. */
+function reap(deps: SessionLifecycleDeps, id: string): boolean {
   cancelReap(id);
   const entry = ptys.get(id);
-  if (!entry) return; // already reaped
+  if (!entry) return false; // already reaped
   entry.headlessMirror?.dispose(); // frees its buffer; nothing else holds a reference once deleted
   ptys.delete(id);
   // An unpersisted new session vanishes with its pty; a persisted one stays
@@ -210,8 +220,9 @@ function reap(deps: SessionLifecycleDeps, id: string) {
   deps.forgetPaneMode(id);
   titleInFlight.delete(id);
   lastHookEvent.delete(id);
-  openQuestions.delete(id);
+  noteTurnHeard(id);
   permissionAsks.delete(id);
+  dropDialogs(id);
   forgetAgentStartup(id);
   promptCounts.delete(id);
   promptCountWhenHostTyped.delete(id);
@@ -221,6 +232,7 @@ function reap(deps: SessionLifecycleDeps, id: string) {
     activity.delete(id);
     hiddenSessions.delete(id); // the hidden flag rides with the record — see shouldForgetActivity
   }
+  let wasEnded = true;
   if (entry.tmux) {
     try {
       entry.term.kill();
@@ -230,11 +242,18 @@ function reap(deps: SessionLifecycleDeps, id: string) {
     // Killing the pty only DETACHES a tmux client — end the tmux session too so an
     // explicit close / idle reap actually stops the program (no orphan within a live
     // server). A server crash never runs this, so sessions survive that (the point).
-    tmuxKillSession(id);
+    // One that may have survived still has its input box, and the text in it.
+    const kill = tmuxKill(id);
+    wasEnded = kill === "ended";
+    if (wasEnded) noteBox(id, false);
+    // It may work on where it was. tmux is not asked here, for it may not answer: the next look at the sessions tells.
+    else if (kill === "unknown") noteClientLost(id, entry);
   } else {
     // The pty runs the program itself, and `ptys` no longer holds it — a program that ignored
     // SIGHUP would run on untracked, so it gets SIGKILL after a grace (#2401).
+    noteEnding(id, entry);
     killPty(entry.term, { label: `session ${id}` });
+    noteBox(id, false);
   }
   // A provider session's settings file holds its token — drop it with the session (#579).
   cleanupSessionSettings(id);
@@ -254,6 +273,7 @@ function reap(deps: SessionLifecycleDeps, id: string) {
   // field. Publishing a second "worker-failed" message instead let the generic teardown
   // notification race ahead of the specific one, and beeped twice for one event (Codex, #1188).
   deps.publish(SESSIONS_CHANNEL, { id, working: false, event: "closed", failed: isFailedWorker(id) });
+  return wasEnded;
 }
 
 // Publish a session's current activity (working + waiting) to subscribers.
@@ -284,15 +304,22 @@ function publishActivity(deps: SessionLifecycleDeps, id: string) {
     workPhase: deps.workPhaseOf(id),
     background: row.background,
   });
-  deps.publish(SESSIONS_CHANNEL, row);
+  deps.publish(SESSIONS_CHANNEL, withoutUnknownPrompt(row, id));
 }
+
+// A correction comes from the agent's own record before any hook: the prompt is not known here yet, and a null would take
+// from a cell the one it has read from the transcript.
+const withoutUnknownPrompt = (row: SessionRow, id: string): Omit<SessionRow, "lastPrompt"> & { lastPrompt: string | null | undefined } =>
+  row.event === ENDED_WHILE_DOWN_EVENT && !lastPrompts.has(id) ? { ...row, lastPrompt: undefined } : row;
 
 // Set a session's working (thinking, UserPromptSubmit→Stop) or waiting (needs the user)
 // flag, publish the change, persist it, and re-arm the reap on the edge that calls for it.
 // A no-op when the flag's value did not actually move — flagEffect returns null and every
 // hook calls through here, so an unchanged publish would flood the socket.
 function setFlag(deps: SessionLifecycleDeps, id: string, flag: ActivityFlag, value: boolean, event?: string) {
-  applyFlagEffect(deps, id, flagEffect(activity.get(id), flag, value, event, Date.now()));
+  const effect = flagEffect(activity.get(id), flag, value, event, Date.now());
+  if (flag === "working" && effect.next) noteTurnHeard(id);
+  applyFlagEffect(deps, id, effect);
 }
 
 // Called from inside the activity update, which still has to publish and persist: a pty that exits
@@ -305,17 +332,14 @@ function noteWidthHoldEnded(deps: SessionLifecycleDeps, id: string): void {
   }
 }
 
-const questionOpen = (id: string): boolean => (openQuestions.get(id)?.size ?? 0) > 0;
-const holdsNow = (id: string, record: Activity | undefined): boolean => holdsWidth(record, lastHookEvent.get(id), questionOpen(id));
-
 /** Whether a session's new width waits now, from what the registry holds for it. */
-export const holdsWidthNow = (id: string): boolean => holdsNow(id, activity.get(id));
+export const holdsWidthNow = (id: string): boolean => holdsWidth(activity.get(id));
 
 function applyFlagEffect(deps: SessionLifecycleDeps, id: string, effect: FlagEffect) {
   if (!effect.next) return;
-  const wasHolding = holdsNow(id, activity.get(id));
+  const wasHolding = holdsWidthNow(id);
   activity.set(id, effect.next);
-  if (wasHolding && !holdsNow(id, effect.next)) noteWidthHoldEnded(deps, id);
+  if (wasHolding && !holdsWidth(effect.next)) noteWidthHoldEnded(deps, id);
   claimActivityOwnership(id); // this instance drives this session — persist may write/remove it
   publishActivity(deps, id);
   // Persist so an in-progress turn / the blocked-or-done set survives a restart (ACTIVITY_STATE_FILE).
@@ -336,10 +360,9 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     /** A dialog opened: `waiting` under the dialog label, written even over an unread mark. */
     raiseDialog: (id: string) => applyFlagEffect(deps, id, dialogEffect(activity.get(id), Date.now())),
     setBackground: (id: string, count: number, event?: string) => applyFlagEffect(deps, id, backgroundEffect(activity.get(id), count, event, Date.now())),
-    /** The newest hook event or the open questions moved on from `previous`; a dialog that opened ends the width hold. */
-    noteHookEventMoved: (id: string, previous: string | undefined, previousQuestionOpen: boolean) => {
-      const record = activity.get(id);
-      if (holdsWidth(record, previous, previousQuestionOpen) && !holdsNow(id, record)) noteWidthHoldEnded(deps, id);
+    /** The dialogs on record moved on from `previous`; one that opened ends the width hold. */
+    noteDialogsMoved: (id: string, previous: readonly OpenDialog[]) => {
+      if (holdsWidth({ ...activity.get(id), dialogs: previous }) && !holdsWidthNow(id)) noteWidthHoldEnded(deps, id);
     },
   };
 }

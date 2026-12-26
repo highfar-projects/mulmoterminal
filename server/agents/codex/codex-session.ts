@@ -5,6 +5,7 @@ import { readFirstJsonlRecord } from "../../infra/fs/jsonl-file.js";
 import { canonicalPath } from "../../infra/fs/canonical-path.js";
 import { agentHome } from "../agent-homes.js";
 import { rolloutDayDirs } from "./codex-rollout-days.js";
+import { canBeginInTerminal } from "./codex-thread-origin.js";
 import { readFirstCodexPrompt } from "./codex-run-seed.js";
 import { startsWithSeed } from "../../session/scheduled/scheduled-run-seed.js";
 
@@ -15,6 +16,8 @@ const WATCH_POLL_MS = 1000;
 export interface CodexSessionMeta {
   id: string;
   cwd: string | null;
+  /** False for one that no session here can have begun, like a `codex exec`'s (codex-thread-origin.ts). */
+  canBeSessions: boolean;
 }
 
 // codex writes rollout transcripts under $CODEX_HOME/sessions/YYYY/MM/DD/. CODEX_HOME mirrors
@@ -31,7 +34,7 @@ function sessionMetaOf(doc: Record<string, unknown>): CodexSessionMeta | null {
   if (doc.type !== "session_meta" || !isRecord(doc.payload)) return null;
   const { id, cwd } = doc.payload;
   if (typeof id !== "string" || !UUID_RE.test(id)) return null;
-  return { id, cwd: typeof cwd === "string" ? cwd : null };
+  return { id, cwd: typeof cwd === "string" ? cwd : null, canBeSessions: canBeginInTerminal(doc.payload) };
 }
 
 export function parseSessionMetaLine(line: string): CodexSessionMeta | null {
@@ -93,8 +96,14 @@ interface RolloutMeta extends CodexSessionMeta {
 const sameDir = (recorded: string | null | undefined, cwd: string | null): boolean =>
   cwd === null || (!!recorded && canonicalPath(recorded) === canonicalPath(cwd));
 
-/** What one watcher carries between polls: the day it started, every meta it has already read, and
- *  for a seeded watcher the rollouts already known to start with another prompt. */
+/** The rollouts that sessions hold, as a selector sees them. */
+export interface Claims {
+  has: (file: string) => boolean;
+  add: (file: string) => unknown;
+}
+
+/** What one watcher carries between polls: the day it started, every meta it has already read, and the
+ *  rollouts already known to be another's: written by another codex, or for a seeded watcher started with another prompt. */
 export interface FreshScan {
   startedAt: Date;
   metaCache: Map<string, CodexSessionMeta>;
@@ -120,23 +129,18 @@ function forgetUnlisted(scan: FreshScan, candidates: readonly string[]): void {
   [...scan.foreign].filter((file) => !listed.has(file)).forEach((file) => scan.foreign.delete(file));
 }
 
-export async function pickFreshSession(
-  root: string,
-  before: Set<string>,
-  cwd: string | null,
-  claimed?: Set<string>,
-  scan?: FreshScan,
-): Promise<RolloutMeta | null> {
+export async function pickFreshSession(root: string, before: Set<string>, cwd: string | null, claimed?: Claims, scan?: FreshScan): Promise<RolloutMeta | null> {
   const candidates = listRecentRollouts(root, new Date(), scan?.startedAt).filter((file) => !before.has(file) && !claimed?.has(file));
   if (scan) forgetUnlisted(scan, candidates);
-  const read = await Promise.all(candidates.map(async (file) => ({ file, meta: await cachedMeta(file, scan) })));
+  const unknown = candidates.filter((file) => !scan?.foreign.has(file));
+  const read = await Promise.all(unknown.map(async (file) => ({ file, meta: await cachedMeta(file, scan) })));
   // Everything from here to the claim runs in ONE synchronous block, and the `claimed` filter is
   // re-applied rather than trusted from before the await. Reading the meta used to be synchronous,
   // so selecting and claiming could not be interleaved; with the read awaited, two watchers polling
   // the same tick would otherwise both pass the filter above, both pick the same rollout, and both
   // map it to a different session — the duplicate attribution #1533 exists to prevent (Codex on
   // #1555).
-  const found = read.filter((x): x is { file: string; meta: CodexSessionMeta } => x.meta !== null && !claimed?.has(x.file));
+  const found = read.filter((x): x is { file: string; meta: CodexSessionMeta } => x.meta?.canBeSessions === true && !claimed?.has(x.file));
   const picked = soleFresh(found, cwd);
   if (!picked) return null;
   claimed?.add(picked.file);
@@ -151,7 +155,7 @@ export async function pickSeededSession(
   before: Set<string>,
   cwd: string | null,
   seed: string,
-  claimed?: Set<string>,
+  claimed?: Claims,
   scan?: FreshScan,
 ): Promise<RolloutMeta | null> {
   const candidates = listRecentRollouts(root, new Date(), scan?.startedAt).filter((file) => !before.has(file) && !claimed?.has(file));
@@ -160,7 +164,7 @@ export async function pickSeededSession(
   const read = await Promise.all(unknown.map(async (file) => ({ file, meta: await cachedMeta(file, scan), first: await readFirstCodexPrompt(file) })));
   read.filter((x) => x.first !== null && !startsWithSeed(seed, x.first)).forEach((x) => scan?.foreign.add(x.file));
   // Selected and claimed in one synchronous block, with the claim re-checked after the awaits (see pickFreshSession).
-  const mine = read.find((x) => x.meta !== null && !claimed?.has(x.file) && sameDir(x.meta.cwd, cwd) && startsWithSeed(seed, x.first));
+  const mine = read.find((x) => x.meta?.canBeSessions === true && !claimed?.has(x.file) && sameDir(x.meta.cwd, cwd) && startsWithSeed(seed, x.first));
   if (!mine?.meta) return null;
   claimed?.add(mine.file);
   return { ...mine.meta, file: mine.file };
@@ -177,30 +181,79 @@ function soleFresh(found: readonly { file: string; meta: CodexSessionMeta }[], c
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+export interface WatchOptions {
+  cwd?: string | null;
+  pollMs?: number;
+  maxWaitMs?: number;
+  isCancelled?: () => boolean;
+  /** As this session sees them. */
+  claimed?: Claims & { delete: (file: string) => unknown };
+  seed?: string | null;
+  /** Whether a rollout is written by another codex than this session's, or null when that cannot be told but another session
+   *  that asks could know. Asked of each one that would be taken, and not again once it is true. */
+  isAnothers?: (file: string) => Promise<boolean | null>;
+  /** Where `isAnothers` is false only for the session's own: told of the one that is claimed so. */
+  noteOwn?: ((file: string) => void) | undefined;
+}
+
+/** The rollouts that a session asked about and went before it took one: it may have been the writer, so timing gives them to nobody. */
+const leftWhileAsking = new Set<string>();
+
+/** Of each rollout that sessions are asking about, when all that have asked so far are done with it. */
+const askedAbout = new Map<string, Promise<unknown>>();
+
+/** Runs `decide`, giving it the wait for the sessions that asked about the same rollout before. */
+async function inOrderOfAsking<T>(file: string, decide: (earlier: Promise<unknown> | undefined) => Promise<T>): Promise<T> {
+  const earlier = askedAbout.get(file);
+  const decision = decide(earlier);
+  const all = Promise.allSettled([earlier, decision]);
+  askedAbout.set(file, all);
+  try {
+    return await decision;
+  } finally {
+    void all.then(() => askedAbout.get(file) === all && askedAbout.delete(file));
+  }
+}
+
 // codex persists a session's rollout only AFTER its first user turn (like claude's transcript),
 // so we watch for the whole session — not just at spawn — until the rollout appears, then read
 // its minted id. Stops when the session is gone (isCancelled) so it can't outlive the pty. No
 // deadline unless one is asked for: a first prompt can come hours after the cell opened.
-export async function watchForCodexSession(
-  root: string,
-  before: Set<string>,
-  opts: { cwd?: string | null; pollMs?: number; maxWaitMs?: number; isCancelled?: () => boolean; claimed?: Set<string>; seed?: string | null } = {},
-): Promise<RolloutMeta | null> {
+export async function watchForCodexSession(root: string, before: Set<string>, opts: WatchOptions = {}): Promise<RolloutMeta | null> {
   const pollMs = opts.pollMs ?? WATCH_POLL_MS;
   const deadline = opts.maxWaitMs === undefined ? Infinity : Date.now() + opts.maxWaitMs;
   const isCancelled = opts.isCancelled ?? (() => false);
   const cwd = opts.cwd ?? null;
   const seed = opts.seed ?? null;
   const scan: FreshScan = { startedAt: new Date(), metaCache: new Map(), foreign: new Set() };
-  const pick = () => (seed === null ? pickFreshSession(root, before, cwd, opts.claimed, scan) : pickSeededSession(root, before, cwd, seed, opts.claimed, scan));
+  // Selecting claims nothing: while it is not known whose a rollout is, the session it belongs to must still find it free.
+  const claims: Claims = { has: (file) => opts.claimed?.has(file) ?? false, add: () => undefined };
+  const pick = async (): Promise<RolloutMeta | null> => {
+    const found = await (seed === null ? pickFreshSession(root, before, cwd, claims, scan) : pickSeededSession(root, before, cwd, seed, claims, scan));
+    return found && inOrderOfAsking(found.file, (earlier) => take(found, earlier));
+  };
+  const take = async (found: RolloutMeta, earlier: Promise<unknown> | undefined): Promise<RolloutMeta | null> => {
+    const isAnothers = await opts.isAnothers?.(found.file);
+    // Answers take unlike times, so a session that cannot tell would come before the one that is about to know it for its own.
+    if (isAnothers === null) await earlier;
+    if (isAnothers !== false && isCancelled()) leftWhileAsking.add(found.file);
+    if (isAnothers || (isAnothers === null && leftWhileAsking.has(found.file))) {
+      scan.foreign.add(found.file);
+      return null;
+    }
+    // Checked and claimed in one synchronous step: two watchers can have chosen the same one.
+    if (opts.claimed?.has(found.file)) return null;
+    opts.claimed?.add(found.file);
+    if (isAnothers === false) opts.noteOwn?.(found.file);
+    return found;
+  };
   let result = await pick();
   while (!result && Date.now() < deadline && !isCancelled()) {
     await delay(pollMs);
     result = await pick();
   }
-  // The claim is made by `pickFreshSession`, synchronously with the selection (#1533, and see the
-  // note there on why the await made that necessary). What is left here is releasing it: the read
-  // is asynchronous now, so the session this watcher speaks for can die DURING it — and a claim
+  // The claim is made by `pick`, in one step with the last check (#1533). What is left here is releasing
+  // it: the look is asynchronous, so the session this watcher speaks for can die DURING it — and a claim
   // that outlives its session is either an attribution to a dead pty or a rollout no other session
   // can ever take (Codex on #1555). Released rather than kept, because nothing else will.
   if (result && isCancelled()) {
