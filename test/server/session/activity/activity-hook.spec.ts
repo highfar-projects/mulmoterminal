@@ -4,6 +4,9 @@ import path from "node:path";
 import {
   activityHookEffects,
   buildPushText,
+  FORM_OPEN_EVENT,
+  FORM_OVER_EVENT,
+  mayHoldDialog,
   IDLE_PROMPT_EVENT,
   nextHookEvent,
   pushKindFor,
@@ -326,8 +329,19 @@ describe("nextHookEvent", () => {
     expect(nextHookEvent("Stop", "Notification", "idle_prompt")).toBe(IDLE_PROMPT_EVENT);
     expect(nextHookEvent("Notification", "Notification", "idle_prompt")).toBe(IDLE_PROMPT_EVENT);
     expect(nextHookEvent(IDLE_PROMPT_EVENT, "Notification", "permission_prompt")).toBe("Notification");
-    expect(nextHookEvent(IDLE_PROMPT_EVENT, "Notification", "elicitation_dialog")).toBe("Notification");
+    expect(nextHookEvent(IDLE_PROMPT_EVENT, "Notification", "elicitation_dialog")).toBe(FORM_OPEN_EVENT);
     expect(nextHookEvent(IDLE_PROMPT_EVENT, "Notification")).toBe("Notification");
+  });
+
+  it("ends a form with its own end alone, and leaves a permission prompt under one", () => {
+    expect(["elicitation_response", "elicitation_complete"].map((type) => nextHookEvent(FORM_OPEN_EVENT, "Notification", type))).toEqual([
+      FORM_OVER_EVENT,
+      FORM_OVER_EVENT,
+    ]);
+    expect(nextHookEvent(FORM_OPEN_EVENT, "Notification", "agent_completed")).toBe(FORM_OPEN_EVENT);
+    expect(nextHookEvent("Notification", "Notification", "elicitation_dialog")).toBe("Notification");
+    expect(nextHookEvent("PostToolUse", "Notification", "elicitation_complete")).toBe("PostToolUse");
+    expect(nextHookEvent(FORM_OPEN_EVENT, "PostToolUse")).toBe("PostToolUse");
   });
 
   it("is not moved by a Notification that only reports something that already happened", () => {
@@ -349,5 +363,14 @@ describe("pushKindFor with background work (#3977)", () => {
 
   it("does not quiet a question", () => {
     expect(pushKindFor("Notification", "permission_prompt", { backgroundTasks: 1 })).toBe("waiting");
+  });
+});
+
+describe("mayHoldDialog", () => {
+  it("is a newest hook that reports a block, not a turn that ended or moved on", () => {
+    expect(["Notification", FORM_OPEN_EVENT].map(mayHoldDialog)).toEqual([true, true]);
+    ["Stop", "UserPromptSubmit", "PreToolUse", "PostToolUse", "StopFailure", "Notification:idle_prompt", FORM_OVER_EVENT, undefined].forEach((event) =>
+      expect(mayHoldDialog(event), String(event)).toBe(false),
+    );
   });
 });

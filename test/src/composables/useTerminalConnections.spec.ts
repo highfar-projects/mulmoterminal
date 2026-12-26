@@ -300,10 +300,10 @@ describe("useTerminalConnections — detached-slot state replay", () => {
     }
   });
 
-  it("configures xterm with macOptionIsMeta so macOS Option acts as Meta (Alt bindings reach the PTY)", () => {
+  it("has macOS Option act as Meta (Alt bindings reach the PTY), and keeps a glyph wider than its cell, like ①, off the next one (#4306)", () => {
     mockTermState.options = {};
     conn.attach("cell-opt", target(null), { onSession: vi.fn(), onCwd: vi.fn() }, document.createElement("div"));
-    expect(mockTermState.options.macOptionIsMeta).toBe(true);
+    expect(mockTermState.options).toMatchObject({ macOptionIsMeta: true, rescaleOverlappingGlyphs: true });
     conn.release("cell-opt");
   });
 
@@ -366,6 +366,68 @@ describe("useTerminalConnections — detached-slot state replay", () => {
     conn.attach("cell-race", target(null), second, document.createElement("div"));
     expect(second.onSession).not.toHaveBeenCalled();
     expect(second.onCwd).not.toHaveBeenCalled();
+  });
+});
+
+describe("slotHoldsSession", () => {
+  const KEY = "cell-holds";
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeWebSocket.instances.length = 0;
+    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+  });
+  afterEach(() => {
+    conn.release(KEY);
+    vi.useRealTimers();
+  });
+  const lastSocket = () => {
+    const ws = FakeWebSocket.instances.at(-1);
+    if (!ws) throw new Error("no socket created");
+    return ws;
+  };
+  const say = (msg: object) => lastSocket().onmessage?.({ data: JSON.stringify(msg) });
+  const holding = () => {
+    conn.attach(KEY, target("sess-1"), {}, document.createElement("div"));
+    lastSocket().onopen?.();
+    say({ type: "session", id: "sess-1", cwd: "/w" });
+  };
+
+  it("holds once the server has given the session, not when the socket opens", () => {
+    expect(conn.slotHoldsSession(KEY)).toBe(false);
+    conn.attach(KEY, target("sess-1"), {}, document.createElement("div"));
+    lastSocket().onopen?.();
+    expect(conn.slotHoldsSession(KEY)).toBe(false);
+    say({ type: "session", id: "sess-1", cwd: "/w" });
+    expect(conn.slotHoldsSession(KEY)).toBe(true);
+  });
+
+  it("does not hold from a drop until the server gives the session again", () => {
+    holding();
+    lastSocket().onclose?.();
+    expect(conn.slotHoldsSession(KEY)).toBe(false);
+    const dropped = lastSocket();
+    vi.advanceTimersByTime(10_000);
+    expect(lastSocket()).not.toBe(dropped);
+    lastSocket().onopen?.();
+    expect(conn.slotHoldsSession(KEY)).toBe(false);
+    say({ type: "session", id: "sess-1", cwd: "/w" });
+    expect(conn.slotHoldsSession(KEY)).toBe(true);
+  });
+
+  it("does not hold while it is pointed at another session, until that one is given", () => {
+    holding();
+    conn.retarget(KEY, target("sess-2"));
+    expect(conn.slotHoldsSession(KEY)).toBe(false);
+    lastSocket().onopen?.();
+    expect(conn.slotHoldsSession(KEY)).toBe(false);
+    say({ type: "session", id: "sess-2", cwd: "/w" });
+    expect(conn.slotHoldsSession(KEY)).toBe(true);
+  });
+
+  it.each(["superseded", "exit", "closed"])("does not hold once the server has said %s", (type) => {
+    holding();
+    say({ type });
+    expect(conn.slotHoldsSession(KEY)).toBe(false);
   });
 });
 

@@ -35,6 +35,8 @@ const mocks = vi.hoisted(() => ({
   tmuxLiveServer: vi.fn(),
   tmuxIsPsmux: vi.fn(() => false),
   measureTmuxWidths: vi.fn(async () => null),
+  forgetQuestionsOfClosed: vi.fn(async () => {}),
+  startSavedWork: vi.fn(),
 }));
 
 vi.mock("../../../../server/infra/http/announce-listening.js", () => ({ announceListening: mocks.announceListening }));
@@ -54,6 +56,7 @@ vi.mock("../../../../server/session/reaping/reap-schedule.js", () => ({
 }));
 vi.mock("../../../../server/session/session-settings.js", () => ({ pruneOrphanSettings: mocks.pruneOrphanSettings }));
 vi.mock("../../../../server/session/session-drops.js", () => ({ pruneOrphanDrops: mocks.pruneOrphanDrops }));
+vi.mock("../../../../server/session/asked/asked-on-host.js", () => ({ forgetQuestionsOfClosed: mocks.forgetQuestionsOfClosed }));
 vi.mock("../../../../server/agents/machine-global-hooks.js", () => ({ wireMachineGlobalHooks: mocks.wireMachineGlobalHooks }));
 vi.mock("../../../../server/config/update-status.js", () => ({ startUpdateStatusRefresh: mocks.startUpdateStatusRefresh }));
 vi.mock("../../../../server/config/config-routes.js", () => ({
@@ -77,7 +80,8 @@ const fakeServer = () => ({ address: () => ({ address: "127.0.0.1", family: "IPv
 
 // `deps` is structurally typed against http.Server, which this fake is not — the module only ever
 // calls `.address()` on it, so the spec builds the smallest thing that answers that.
-const run = () => onListening({ server: fakeServer(), loopbackServers: [], browserHostnames: new Set<string>() } as never);
+const run = () =>
+  onListening({ server: fakeServer(), loopbackServers: [], browserHostnames: new Set<string>(), startSavedWork: mocks.startSavedWork } as never);
 
 describe("onListening", () => {
   beforeEach(() => {
@@ -110,6 +114,18 @@ describe("onListening", () => {
     mocks.liveInstances.mockReturnValueOnce([]);
     run();
     expect(mocks.pruneOrphanSettings.mock.calls[0][2]).toBeNull();
+  });
+
+  it("goes on with the saved work once, after the sweep that must find it still protected", () => {
+    mocks.tmuxAvailable.mockReturnValue(true);
+    run();
+    expect(mocks.startSavedWork).toHaveBeenCalledTimes(1);
+    expect(mocks.startSavedWork.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.startReapSchedule.mock.invocationCallOrder[0]);
+  });
+
+  it("asks again about the questions of closed sessions", () => {
+    run();
+    expect(mocks.forgetQuestionsOfClosed).toHaveBeenCalledTimes(1);
   });
 
   // Without tmux nothing survived a restart, so every session file is an orphan — but there is also

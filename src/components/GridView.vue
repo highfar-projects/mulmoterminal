@@ -1,11 +1,15 @@
 <script setup lang="ts">
+/* eslint-disable max-lines -- fork-only additions on top of upstream; the 17.6.0 merge took it past the limit */
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from "vue";
 import TerminalGrid from "./TerminalGrid.vue";
 import AppSettingsModal from "./AppSettingsModal.vue";
 import LaunchPanel from "./LaunchPanel.vue";
-import { placeUnplacedRow } from "./placeUnplacedRow";
-import { loadGridState, saveGridState } from "../composables/gridLayoutMirror";
+import { unplacedRows, whenOneIsToPlace, afterArrival } from "./placeUnplacedRow";
+import { useGridSaves } from "../composables/useGridSaves";
+import { loadGridState } from "../composables/gridLayoutMirror";
+import { reapSessionOnServer } from "../composables/restartSession";
 import { cellForAgent, cellForPanelResume, cellForPanelStart, cellForRemoteResume, cellForRemoteStart, type PanelResume, type PanelStart } from "./launchCell";
+import type { RemoteResume, RemoteStart } from "./remoteLaunch";
 import AppToolbar from "./AppToolbar.vue";
 import OfficeDocumentTabs from "./OfficeDocumentTabs.vue";
 import GridPageTabs from "./GridPageTabs.vue";
@@ -16,19 +20,14 @@ import { rosterRow, type RosterLookups, type RowChrome } from "./rosterRow";
 import { markUnreadSlot } from "./markUnreadKey";
 import type { BundledSkillName } from "../../common/bundledSkills";
 import {
-  setSession,
-  setCwd,
+  closeCell,
   setCellAgent,
   setCellParked,
-  closeCell,
-  toggleExpand,
   runCommand,
-  runScriptInNewCell,
-  insertCellAfter,
+  runsAtOnce,
+  spareScriptCell,
   revealCell,
   shellCell,
-  isOccupied,
-  sessionCell,
   launchInCell,
   setSortMode,
   setArrangement,
@@ -48,11 +47,12 @@ import {
 } from "./gridTabs";
 import { cellSlotKey, uidOfSlotKey } from "./cellSlotKey";
 import type { AttentionStatus } from "./attentionStatus";
-import { collectionTerminalClaim, publishGridSessions } from "../composables/collectionTerminalClaim";
-import { cellsToDisplay } from "./displayCells";
+import { publishGridSessions } from "../composables/collectionTerminalClaim";
+import { useShownCells } from "../composables/useShownCells";
 import { terminalMove, type GridShortcut } from "../composables/gridShortcut";
 import { useGridKeys } from "../composables/useGridKeys";
 import { closeSettings, settingsOpen } from "../composables/settingsOpener";
+import { isGridLink } from "./gridDeepLink";
 import { useGridJumps } from "../composables/useGridJumps";
 import { usePaletteTerminals } from "../composables/usePaletteTerminals";
 import { usePaletteGridView } from "../composables/usePaletteGridView";
@@ -70,29 +70,36 @@ import { becameCiFailing, EMPTY_SESSION_META, isPrPhase, mergeSessionMeta, type 
 import { notifySound } from "../composables/notifySound";
 import { registerNewTerminalHandler, type NewTerminalRequest } from "../composables/useNewTerminal";
 import { useRosterPoll } from "../composables/useRosterPoll";
-import { useGridTabSync } from "../composables/useGridTabSync";
+import { isTabVisible, useGridTabSync } from "../composables/useGridTabSync";
 import { useOfficeCell } from "../composables/useOfficeCell";
-import { isGridScreen, OFFICE_ROUTE } from "../composables/officeMode";
+import { isGridScreen, OFFICE_ROUTE, officeMode } from "../composables/officeMode";
 import { isGridCellShortcut } from "../../common/headerActions";
 import { registerSpawnedChatHandler, type SpawnedChatRequest } from "../composables/useSpawnedChat";
 import { usePendingScript } from "../composables/usePendingScript";
 import { reportActiveTerminals } from "../composables/useUnloadGuard";
 import { useAppConfig } from "../composables/useAppConfig";
+import { provideConfigRefresh } from "../composables/configRefresh";
 import { useGridOrder } from "../composables/useGridOrder";
 import { fetchDirConfig, invalidateDirConfig } from "../composables/useDirConfig";
 import { asTerminalAgent } from "../../common/sessionAgent";
 import { router } from "../router";
 import { usePubSub } from "../composables/usePubSub";
 import { useCellCloseNotice } from "../composables/useCellCloseNotice";
+import { useLateRemoteFocus } from "../composables/lateRemoteFocus";
 import { useSortReorderFocus } from "../composables/useSortReorderFocus";
 import { useRevealOnPaneCommand } from "../composables/useRevealOnPaneCommand";
 import type { AgentReport } from "./gridCell";
 import type { LaunchPick } from "./launchers";
 import { isRecord } from "../../common/isRecord";
-import { isDrawnResult } from "../utils/drawnResult";
+import { useLinkedSession } from "../composables/useLinkedSession";
+import { useStartedChats } from "../composables/useStartedChats";
+import { mayEnlargeTile } from "../utils/drawnResult";
 import { fetchWithTimeout, SLOW_COMMAND_TIMEOUT_MS } from "../utils/fetchWithTimeout";
 import { isFilesPaneAction } from "./filesPaneActions";
 import { actionAllowedOn, activityKeyOf, drawChannelOf, isRemoteHost, sessionDetailPath } from "./remoteCell";
+import type { OnScreen } from "../composables/onScreen";
+import { showOverScreenInFront, useLaunchPlacement } from "../composables/useLaunchPlacement";
+import { withCell, withChat, withRestoredCell } from "./chatPlacement";
 import { localCellOf, localOpenCwds, localSessionIds } from "./localSessionCell";
 import { REMOTE_UNPLACED_CHANNEL } from "../../common/remoteUnplaced";
 
@@ -114,9 +121,10 @@ import { REMOTE_UNPLACED_CHANNEL } from "../../common/remoteUnplaced";
 const onTerminalsRoute = () => isGridScreen(router.currentRoute.value.name);
 
 const state = ref<GridState>(loadGridState());
-// Only the visible tab persists (to the browser and the server's copy, #3427), and every tab
-// absorbs what another one wrote (useGridTabSync).
-useGridTabSync(state, () => saveGridState(state.value));
+// DIVERGES FROM UPSTREAM (fork): only the visible tab writes the whole grid (to the browser and the
+// server's copy, #3427), and every tab absorbs what another one wrote (useGridTabSync.ts).
+const gridSaves = useGridSaves(state, isTabVisible);
+useGridTabSync(state);
 
 // Feed the tab-close guard: warn on close/reload while any cell runs a session or
 // command (counts every page, not just the mounted one).
@@ -134,21 +142,31 @@ const noRunningTerminals = computed(() => runningCount(state.value.cells) === 0)
 const localCells = computed(() => state.value.cells.filter((c) => !isRemoteHost(c.remoteHost)));
 const statusByUid = reactive<Record<number, AttentionStatus>>({});
 const onStatus = (uid: number, s: AttentionStatus) => (statusByUid[uid] = s);
-// Which cell the cursor is in, reported up from the grid. Un-zoomed this is the only notion of
-// "the terminal I am on", so the keyboard shortcuts rotate from it.
-const focusedCellUid = ref<number | null>(null);
 // The cell order, and every cell's status it is computed from (useGridOrder.ts).
-const { statusForSort, inBackground, orderedCells, reorderable, orderOf } = useGridOrder(state, localCells, statusByUid);
+const { statusForSort, inBackground, orderedCells, reorderable } = useGridOrder(state, localCells, statusByUid);
+// The page on screen, the whole list while zoomed, plus whatever the collection pane claimed —
+// a cell that is not rendered cannot be teleported into it (displayCells.ts, #2001).
+// `focusedCellUid` is the cell the cursor is in, reported up from the grid: the keyboard shortcuts rotate from it.
+const cellsShown = useShownCells(state, orderedCells, () => !reorderable.value);
+const { focusedCellUid, displayCells } = cellsShown;
 // At-a-glance tally across ALL pages, for the toolbar summary.
 const statusCounts = computed(() => countByStatus(state.value.cells, statusForSort.value));
 // That order as bare uids — what every transform taking "the on-screen order" wants. The FULL list,
 // never `displayCells`, which un-zoomed is only the current page.
 const orderUids = computed(() => orderedCells.value.map((c) => c.uid));
-const jumps = useGridJumps(state, focusedCellUid, () => orderUids.value);
+// Links into the grid so far. What a sweep asked for before the last one is not placed: it would put other
+// cells in front of the linked one. Those sessions stay marked, for the next visit or the next push.
+let linksFollowed = 0;
+let cameByLink = false;
+const jumps = useGridJumps(state, cellsShown, () => orderUids.value, {
+  followed: (session) => {
+    linksFollowed += 1;
+    void nextTick(() => linkedSession.lookAgain(session));
+    cameByLink = true;
+  },
+  place: (session, wanted) => nextTick(() => linkedSession.place(session, wanted)),
+});
 const expandedUid = computed(() => zoomedUid(state.value));
-// The page on screen, the whole list while zoomed, plus whatever the collection pane claimed —
-// a cell that is not rendered cannot be teleported into it (displayCells.ts, #2001).
-const displayCells = computed(() => cellsToDisplay(orderedCells.value, state.value.page, expandedUid.value !== null, collectionTerminalClaim.value?.sessionId));
 // What the grid holds, for the collection pane: a chat filed under a collection whose cell is gone
 // has nothing to be shown IN, and the pane borrows cells rather than owning terminals (#2001).
 watch(() => localSessionIds(state.value.cells), publishGridSessions, { immediate: true });
@@ -235,9 +253,8 @@ const refreshAllChrome = () => localCwds.value.forEach((cwd) => void seedChrome(
 // A user editing .mulmoterminal.json is announced on the dir-config channel; re-fetch that
 // directory's chrome so an open roster recolours without a reload. The unsubscribe is kept
 // and called on unmount so a remounted grid doesn't stack duplicate handlers.
-const cwdOf = (data: unknown): string | null => (isRecord(data) && typeof data.cwd === "string" ? data.cwd : null);
 const unsubscribeDirConfig = usePubSub().subscribe("dir-config", (data) => {
-  const cwd = cwdOf(data);
+  const cwd = isRecord(data) && typeof data.cwd === "string" ? data.cwd : null;
   if (cwd) {
     invalidateDirConfig(cwd);
     if (localCwds.value.has(cwd)) void seedChrome(cwd);
@@ -319,8 +336,7 @@ function onAddTerminal() {
   }
   toggleLaunchPanel(null); // the cap lives there now, so every entry point shares it
 }
-const onSession = (uid: number, id: string) => (state.value = setSession(state.value, uid, id));
-const onCwd = (uid: number, cwd: string) => (state.value = setCwd(state.value, uid, cwd));
+const { onSession, onCwd } = gridSaves;
 const onAgent = (uid: number, report: AgentReport) => (state.value = setCellAgent(state.value, uid, report.agent, report.customAgent, report.account));
 const onPark = (uid: number, parked: boolean) => (state.value = setCellParked(state.value, uid, parked));
 // Pass the on-screen order so closing the zoomed cell stays zoomed on its filmstrip
@@ -340,8 +356,7 @@ const onClose = (uid: number) => {
     conn.terminate(slot);
     // Over HTTP as well, like TerminalCell.teardown: the WS `terminate` only reaches the server
     // while the socket it just closed was still open.
-    if (session && !isRemoteHost(closing?.remoteHost))
-      void fetchWithTimeout(`/api/session/${encodeURIComponent(session)}/terminate`, { method: "POST" }).catch(() => {});
+    if (session) void reapSessionOnServer(session, closing?.remoteHost ?? null, true);
   }
   if (closing) dropCell(closing);
 };
@@ -350,12 +365,12 @@ const onClose = (uid: number) => {
 function dropCell(closing: GridState["cells"][number]): void {
   recordClosedCellOf(closing, sessionMeta.get(activityKeyOf(closing) ?? ""));
   const onScreenOrder = displayCells.value.map((c) => c.uid);
-  state.value = closeCell(state.value, closing.uid, onScreenOrder);
+  closeInGrid(closing.uid, onScreenOrder, keepKeyboardInFront);
 }
 // Pass the on-screen order so releasing the zoom lands on the page holding the cell that was
 // enlarged — including when the user got there by clicking a roster row or filmstrip thumbnail,
 // which changes what is zoomed without touching the page.
-const onToggleExpand = (uid: number) => (state.value = toggleExpand(state.value, uid, orderUids.value));
+const onToggleExpand = jumps.toggleEnlarged;
 // Through the grid, so the enlargement is marked as the pane's and is given back when the pane closes.
 function enlargeForPane(uid: number): void {
   if (gridRef.value) gridRef.value.enlargeForPane(uid);
@@ -364,7 +379,7 @@ function enlargeForPane(uid: number): void {
 useRevealOnPaneCommand({ expandedUid, uidOfSession: (id) => localCellOf(state.value.cells, id)?.uid, onTerminalsRoute, enlarge: enlargeForPane });
 const onRun = (uid: number, command: RunCommand) => (state.value = runCommand(state.value, uid, command));
 // A running cell's header Run menu: launch in a spare cell (next to it) so the session survives.
-const onRunSpare = (uid: number, command: RunCommand) => (state.value = runScriptInNewCell(state.value, uid, command));
+const onRunSpare = (uid: number, command: RunCommand) => placeChosen(uid, spareScriptCell(state.value.cells, uid, command));
 // The empty cell launcher picked a program — a configured launch command, or the OS default
 // shell: turn it into a persistent launcher cell. Its session id arrives later via onSession.
 const onLaunch = (uid: number, pick: LaunchPick) => (state.value = launchInCell(state.value, uid, pick.launcher, pick.cwd));
@@ -385,7 +400,7 @@ const { takePending } = usePendingScript();
 const NO_ORIGIN_UID = -1; // no triggering cell (uids are >= 0) → insertCellAfter appends at the end
 onMounted(() => {
   const command = takePending();
-  if (command) state.value = runScriptInNewCell(state.value, NO_ORIGIN_UID, command);
+  if (command) onRunSpare(NO_ORIGIN_UID, command);
 });
 
 // The header "new terminal" button ($SHELL) opens a cell next to the one that triggered it.
@@ -397,28 +412,36 @@ let offNewTerminal: (() => void) | null = null;
 // cell mounts only on the page the grid shows. insertCellAfter can only page by the manual index
 // — ordering needs the live status and the directory priorities, which only this component has.
 // Every caller that places a cell someone is waiting on goes through here for that reason.
-// Answers whether the cell was actually placed. `insertCellAfter` returns the state UNCHANGED at
+// Answers the uid of the cell shown, or null when none was placed. `insertCellAfter` returns the state UNCHANGED at
 // the cap, so a caller that assumes success closes a form over a launch that never happened — the
 // cap can be reached by another terminal between opening the panel and pressing Start, which is
 // why checking it once at open time is not enough.
-function placeCell(afterUid: number, cell: NewCell): boolean {
-  if (runningCount(state.value.cells) >= MAX_TERMINALS) return false;
-  const uid = state.value.nextUid; // insertCellAfter gives the new cell this one
-  const placed = insertCellAfter(state.value, afterUid, cell);
-  const order = orderOf(placed).map((c) => c.uid);
-  state.value = revealCell(placed, uid, order);
-  return true;
+function placeCell(afterUid: number, cell: NewCell, { restored = false, quiet = false } = {}): number | null {
+  const placed = (restored ? withRestoredCell : withCell)(state.value, afterUid, cell);
+  if (!placed) return null;
+  // As its cell reports while it is set up, before its terminal is there: sorted by another status until then, it would leave
+  // the page turned to at once.
+  if (placed.uid === state.value.nextUid && runsAtOnce(cell)) statusByUid[placed.uid] = "working";
+  showCell(placed.grid, placed.uid);
+  // Every terminal of the page it turns to takes the keyboard as it mounts, and the last to mount is any of them.
+  if (!quiet) jumps.jumpToTerminal(placed.uid);
+  return placed.uid;
 }
-const openNewTerminal = ({ cwd, afterSlotKey, agent, cell }: NewTerminalRequest) => {
+/** One chosen from a cell or the palette, where another screen can be in front of the grid. */
+function placeChosen(afterUid: number, cell: NewCell): void {
+  if (placeCell(afterUid, cell) !== null) showOverScreenInFront();
+}
+/** `next`, on the page that shows the cell `uid`. Stored before it is ordered: the status a sort reads is of the stored cells. */
+function showCell(next: GridState, uid: number): void {
+  state.value = next;
+  state.value = revealCell(next, uid, orderUids.value);
+}
+const openNewTerminal = ({ cwd, afterSlotKey, agent, cell, restored }: NewTerminalRequest) => {
   const after = afterSlotKey === null ? null : uidOfSlotKey(state.value.cells, afterSlotKey);
-  placeCell(after ?? NO_ORIGIN_UID, cell ?? cellForAgent(cwd, agent));
-};
-const detachNewTerminal = () => {
-  offNewTerminal?.();
-  offNewTerminal = null;
+  placeCell(after ?? NO_ORIGIN_UID, cell ?? cellForAgent(cwd, agent), { restored });
 };
 onMounted(() => (offNewTerminal = registerNewTerminalHandler(openNewTerminal)));
-onBeforeUnmount(detachNewTerminal);
+onBeforeUnmount(() => offNewTerminal?.());
 
 // Server config: the default workspace dir + the auto-recorded dir presets + sound.
 const { defaultCwd, storiesRoots, home, presets, configUnavailable, launchers, customAgents, accounts, loadConfig, recordPreset, removePreset, ...config } =
@@ -426,10 +449,11 @@ const { defaultCwd, storiesRoots, home, presets, configUnavailable, launchers, c
 // Module state (the palette opens it on a section, #2450), owned by this view: the modal goes with it.
 const showSettings = settingsOpen;
 onMounted(config.loadConfigThenPruneMissing);
+provideConfigRefresh(loadConfig);
 // Office mode's one cell (officeCell.ts).
 // Mounted only there, the document tabs keep no watchers and no rows from before.
 const onOfficeChat = computed(() => router.currentRoute.value.name === OFFICE_ROUTE);
-useOfficeCell(state, defaultCwd, onClose, () => onOfficeChat.value);
+const closeInGrid = useOfficeCell(state, defaultCwd, onClose, () => onOfficeChat.value, gridSaves.startedUnasked);
 onBeforeUnmount(closeSettings);
 
 // Page Up / Page Down walk the zoom between terminals (#829). Listened for on `window` in the
@@ -506,7 +530,7 @@ function newTerminalFrom(origin: number | null) {
   if (actionAllowedOn(state.value.cells, origin, "terminal-new-here")) toggleLaunchPanel(origin);
 }
 function newShellBeside(uid: number) {
-  if (actionAllowedOn(state.value.cells, uid, "terminal-new-adjacent")) state.value = insertCellAfter(state.value, uid, shellCell(adjacentCwd(uid)));
+  if (actionAllowedOn(state.value.cells, uid, "terminal-new-adjacent")) placeChosen(uid, shellCell(adjacentCwd(uid)));
 }
 
 // The half that acts on a CELL rather than on the zoom. Its own function so neither grows past
@@ -586,33 +610,27 @@ function toggleLaunchPanel(origin: number | null) {
 // (it emits intents and knows nothing about cells); placing one is this component's job, because
 // only it can page to the new cell — see placeCell.
 // Null is a remote start whose directory the remote could not use; it places nothing either.
-const placeFromPanel = (cell: NewCell | null) => {
-  // The empty launch cell `ensureEntry` keeps on a fresh grid renders the form and NOTHING else —
-  // no header, so no close button. Launching from the panel puts a real cell beside it rather than
-  // filling it, which would strand that tile for good. Dropped once the grid has something else.
-  //
-  // Filling it in place is not the alternative it looks like: `autoStart` runs in TerminalCell's
-  // `onMounted` and never as a watcher, so a cell already on screen would take the flag and sit there.
+const placeLaunched = useLaunchPlacement(state, { placeCell, showCell, keepKeyboardInFront: () => keepKeyboardInFront() });
+const placeFromPanel = (cell: NewCell | null, asked?: OnScreen) => {
   // An autoStart cell with no directory is the cap bug wearing a different coat: TerminalCell's
   // mount guard is `props.autoStart && !launched && props.initialCwd`, so a falsy cwd leaves a cell
   // that `isOccupied` counts against the cap and that never opens a terminal. Reachable before
   // `/api/config` answers, when `defaultCwd` is still null (codex [P1], #1890). Refused here rather
   // than in each caller: this is the one place every panel launch passes through.
   if (!cell || (cell.autoStart && !cell.cwd)) return;
-  const empty = state.value.cells.find((c) => !isOccupied(c));
   // Nothing placed: the grid filled up while the form was open. Leave the panel exactly as the user
   // left it rather than closing over work that produced no terminal.
-  if (!placeCell(launchPanelOrigin.value ?? NO_ORIGIN_UID, cell)) return;
-  if (empty) state.value = closeCell(state.value, empty.uid);
-  closeLaunchPanel();
+  if (placeLaunched(launchPanelOrigin.value ?? NO_ORIGIN_UID, cell, asked)) closeLaunchPanel();
 };
 // `dir` stays NULL when there is none: `""` is falsy, so an autoStart cell built from it passes
 // `isOccupied` and never starts (TerminalCell guards on `initialCwd`), leaving a tile that only
 // looks like a launcher. Null lets the server pick its own default, as the in-cell form did.
-const onPanelStart = (start: PanelStart) => placeFromPanel(cellForPanelStart(start, defaultCwd.value));
-const onPanelResume = (resume: PanelResume) => placeFromPanel(cellForPanelResume(resume));
+const onPanelStart = (start: PanelStart, asked?: OnScreen) => placeFromPanel(cellForPanelStart(start, defaultCwd.value), asked);
+const onPanelResume = (resume: PanelResume, asked?: OnScreen) => placeFromPanel(cellForPanelResume(resume), asked);
 const onPanelRun = (command: RunCommand) => placeFromPanel({ session: null, cwd: null, command });
-const onPanelLaunch = (pick: LaunchPick) => placeFromPanel({ session: null, cwd: pick.cwd, launcher: pick.launcher });
+const onPanelLaunch = (pick: LaunchPick, asked?: OnScreen) => placeFromPanel({ session: null, cwd: pick.cwd, launcher: pick.launcher }, asked);
+const onPanelRemoteStart = (start: RemoteStart, asked?: OnScreen) => placeFromPanel(cellForRemoteStart(start), asked);
+const onPanelRemoteResume = (resume: RemoteResume) => placeFromPanel(cellForRemoteResume(resume));
 // Fork-only: a cell's own form started on a remote host. The remote cell goes beside the form's tile,
 // which then closes — filling the tile in place cannot work, for placeFromPanel's autoStart reason.
 const placeInPlaceOf = (uid: number, cell: NewCell | null) => cell && placeCell(uid, cell) && (state.value = closeCell(state.value, uid));
@@ -639,43 +657,50 @@ function launchSkill(skill: BundledSkillName) {
 // a placed chat's Canvas (see placeChat).
 const gridRef = ref<InstanceType<typeof TerminalGrid> | null>(null);
 
-// Place an already-spawned chat as a cell. Every programmatically started chat arrives here —
+/** The cell of a session that the server started anew: it stays, and shows the new agent. */
+const runsAgain = (session: string): void => {
+  closeNotice.forget(session);
+  conn.reconnectsOf(session).forEach((reconnect) => reconnect());
+};
+const linkedSession = useLinkedSession(state, () => defaultCwd.value, runsAgain);
+const startedChats = useStartedChats(state, () => orderUids.value, jumps, gridRef, reorderable, runsAgain);
+// Place a chat the server spawned, or a session it found for the user to reopen (`resumedIn`), as a cell.
+// Every programmatically started chat arrives here —
 // the collection UI's actions and template cards, custom views, the Settings skill buttons —
 // via useChatLauncher's one choke point.
-const placeChat = ({ id, agent, canvas }: SpawnedChatRequest): boolean => {
+const placeChat = (chat: SpawnedChatRequest): boolean => {
+  closeNotice.forget(chat.id);
   // Already adopted — by the unplaced sweep below, or by an earlier request for the same session.
   // Two cells for one session fight over its socket: the server supersedes the prior one, so the
   // older cell goes dead while still looking live.
-  closeNotice.forget(id);
-  if (localCellOf(state.value.cells, id)) return true;
-  // Seeded with the directory the server spawns these in (CLAUDE_CWD, which /api/config reports as
-  // `cwd`); the cell adopts whatever the PTY reports anyway. sessionCell carries the agent, which
-  // matters because a spawn follows the Agent Picker's choice.
-  const placed = insertCellAfter(state.value, NO_ORIGIN_UID, sessionCell(id, defaultCwd.value, agent));
-  // A full grid (MAX_TERMINALS) drops the cell and insertCellAfter hands the state straight back.
-  // Judged by identity AFTER the spawn, not by counting before it: the count can cross the cap
-  // while the spawn is in flight, and then the answer taken earlier is wrong.
-  //
-  // It used to fall back to the single view; with that gone the session simply WAITS. Nothing is lost: the server
-  // clears its unplaced mark only when a cell attaches, so the next load with room adopts it, and
-  // the launcher's resume list shows it meanwhile. Reaching the cap at all now takes 81 terminals
-  // opened by hand — hidden workers and scheduled tasks never take a cell.
-  if (placed === state.value) {
-    console.warn(`[grid] full (${MAX_TERMINALS} cells) — session ${id} is left waiting for room`);
+  const here = localCellOf(state.value.cells, chat.id);
+  const uid = state.value.nextUid;
+  // Judged AFTER the spawn, not by counting before it: the count can cross the cap while the spawn is in flight, and
+  // then the answer taken earlier is wrong.
+  const placed = withChat(state.value, chat, defaultCwd.value);
+  // Nothing is lost. A session the server marked unplaced keeps the mark until a cell attaches, so the next load with
+  // room adopts it. One without the mark is opened again by hand.
+  if (!placed) {
+    console.warn(`[grid] full (${MAX_TERMINALS} cells) — session ${chat.id} has no cell`);
     return false;
   }
-  state.value = placed;
+  // One that is not running connects only when its cell is on screen.
+  const swept = here !== undefined && chat.resumedIn === undefined && startedChats.show(here.uid, chat);
+  if (!swept && placed !== state.value) {
+    if (chat.aside) state.value = placed;
+    else showCell(placed, uid);
+    // As in placeCell: any terminal of the page it turns to can be the last to take the keyboard.
+    if (!chat.aside && !chat.behind) jumps.focusSoon(uid);
+  }
+  if (chat.behind || chat.aside) keepKeyboardInFront();
   // A collection is already waiting in this session's Canvas. The pane exists only beside an
   // ENLARGED cell, so a card in a tiled one is two gestures away and invisible until both are
   // made — which is how a seeded collection reads as a feature that does nothing. Reuses the
   // grid's own reveal (files-buffer flush included) rather than setting the two pieces of state
   // from here. Deliberately NOT done for an unseeded spawn: taking the screen to show an empty
   // pane is worse than leaving the grid as the user arranged it.
-  if (canvas) {
-    const uid = localCellOf(placed.cells, id)?.uid;
-    // After the state renders: the grid has to be showing the cell before it can enlarge it.
-    if (uid !== undefined) void nextTick(() => gridRef.value?.openCanvasFor(uid));
-  }
+  // After the state renders: the grid has to be showing the cell before it can enlarge it.
+  if (chat.canvas && (!here || swept) && !chat.aside) startedChats.thenCanvas(here?.uid ?? uid);
   return true;
 };
 // Sessions the SERVER spawned that no cell has taken — a scheduled task's chat, one the phone
@@ -693,35 +718,24 @@ let sweepCloses: Set<string> | null = null;
 // cell until a later route change or reload — the exact bug this whole path exists to fix (Codex,
 // this PR). One flag rather than a count: every sweep asks for the whole list, so N deferred
 // triggers and one are the same question.
-let sweepAgain = false;
+// Held as the links followed when it came, or null.
+let sweepAgain: number | null = null;
 async function adoptUnplacedSessions(): Promise<void> {
   // One sweep at a time. The route watcher can fire again before the fetch resolves — leave the
   // grid for an overlay and come straight back — and both runs would read `cells` before either
   // inserted, so both would adopt the same session and give it two cells fighting over one socket.
   // The per-row guard below cannot catch that: it reads state neither call has written yet.
   if (sweepCloses) {
-    sweepAgain = true;
+    sweepAgain = linksFollowed;
     return;
   }
   const closedMeanwhile = (sweepCloses = new Set());
+  const askedAt = linksFollowed;
   try {
-    const res = await fetchWithTimeout("/api/sessions/unplaced");
-    if (!res.ok) return;
-    const body: unknown = await res.json();
-    const rows = isRecord(body) && Array.isArray(body.sessions) ? body.sessions : [];
-    for (const row of rows) {
-      if (!isRecord(row) || typeof row.id !== "string" || !row.id) continue;
-      // Already here: the server clears the mark when a cell attaches, but this tab may still be
-      // holding a cell whose attach has not landed yet — and adopting twice would give one session
-      // two cells fighting over the same socket.
-      if (localCellOf(state.value.cells, row.id) || closedMeanwhile.has(row.id)) continue;
-      const placed = placeUnplacedRow(state.value, NO_ORIGIN_UID, { ...row, id: row.id }, defaultCwd.value);
-      // A full grid drops the cell and hands the state straight back. Nothing to fall back to
-      // here — this session has been waiting, and it can keep waiting: the mark is only cleared
-      // by an attach, so the next load with room adopts it.
-      if (placed === state.value) break;
-      state.value = placed;
-    }
+    const rows = await unplacedRows();
+    if (askedAt !== linksFollowed) return;
+    // On sorted tiles a quiet one moves others onto the page.
+    if (startedChats.placeAll(rows, closedMeanwhile, defaultCwd.value) === "quiet") keepKeyboardInFront();
   } catch {
     // Best effort: a grid that cannot ask still works, and the sessions stay marked for next time.
   } finally {
@@ -729,10 +743,9 @@ async function adoptUnplacedSessions(): Promise<void> {
     // Whatever came in while this was in flight, asked now that the state it would have raced is
     // written. Not route-guarded again: the trigger passed that check when it ARRIVED, and the
     // grid stays mounted under an overlay anyway — the cell is simply there when the user returns.
-    if (sweepAgain) {
-      sweepAgain = false;
-      void adoptUnplacedSessions();
-    }
+    const again = sweepAgain === linksFollowed;
+    sweepAgain = null;
+    if (again) void adoptUnplacedSessions();
   }
 }
 // Driven by the ACTUAL route, not by activation. Since #1193 the grid stays mounted underneath a
@@ -741,9 +754,12 @@ async function adoptUnplacedSessions(): Promise<void> {
 // without a cell until they switched to Chat and back, or reloaded (Codex, PR #1193). This fires
 // on both: the first mount, and every return to /terminals from an overlay.
 watch(
-  onTerminalsRoute,
-  (onGrid) => {
-    if (onGrid) void adoptUnplacedSessions();
+  // By name: from the office to the terminals is an arrival too, and the grid is in front all the while.
+  () => (onTerminalsRoute() ? router.currentRoute.value.name : null),
+  (screen) => {
+    // A link brings its one cell to the front, so this arrival places no others.
+    if (screen !== null) cameByLink = isGridLink(router.currentRoute.value);
+    if (screen !== null && !cameByLink) void adoptUnplacedSessions();
   },
   { immediate: true },
 );
@@ -757,25 +773,27 @@ watch(
 // of them would refetch many times a turn to learn nothing; the spawn is the one moment a session
 // can become unplaced. A create that arrives while the user is elsewhere in the app needs nothing
 // extra — the watcher adopts it on the way back.
-const isSessionCreated = (data: unknown): boolean => isRecord(data) && data.event === "created";
-const { subscribe: subscribeSessions, onReconnect } = usePubSub();
+const { subscribe: subscribeSessions, onConnect } = usePubSub();
+const adoptOnGrid = (): void => {
+  if (onTerminalsRoute()) void adoptUnplacedSessions();
+};
+const unsubscribeSessions = whenOneIsToPlace(subscribeSessions, adoptOnGrid);
 // Fork-only: openCell started a session on a remote host (WSL). Its own `created` goes out on that host's
 // server, so this server announces the row it now keeps for it.
-const unsubscribeRemoteUnplaced = subscribeSessions(REMOTE_UNPLACED_CHANNEL, () => {
-  if (onTerminalsRoute()) void adoptUnplacedSessions();
-});
-const unsubscribeSessions = subscribeSessions("sessions", (data) => {
-  if (isSessionCreated(data) && onTerminalsRoute()) void adoptUnplacedSessions();
-});
+const unsubscribeRemoteUnplaced = subscribeSessions(REMOTE_UNPLACED_CHANNEL, adoptOnGrid);
 // pub/sub replays room membership on reconnect but not the events missed while disconnected, so a
 // spawn during a dropped socket would never be swept — the same re-sync useSessions does.
-const offReconnect = onReconnect(() => {
-  if (onTerminalsRoute()) void adoptUnplacedSessions();
-});
+// The first connection too, for what was announced between the sweep above and it: but an arrival by a link places no others.
+const offConnect = onConnect(afterArrival(() => cameByLink, adoptOnGrid));
 // The sort guard first: it must see a sort's entrants before a drop on show rewrites the stored ids.
-useSortReorderFocus(state, displayCells, focusedCellUid, expandedUid, listModeOn, jumps.pageTurnedByLink);
-const closeNotice = useCellCloseNotice({ state, ordered: orderedCells, shown: displayCells, reorderable }, dropCell, (session) => sweepCloses?.add(session));
-onBeforeUnmount(() => [unsubscribeSessions, unsubscribeRemoteUnplaced, offReconnect].forEach((stop) => stop()));
+const keepKeyboardInFront = useSortReorderFocus(state, displayCells, focusedCellUid, expandedUid, listModeOn, jumps.pageTurnedByLink);
+useLateRemoteFocus(displayCells, expandedUid, () => listModeOn.value || officeMode.value, jumps.wentTo);
+const closeNotice = useCellCloseNotice(
+  { state, ordered: orderedCells, shown: displayCells, reorderable, answered: gridSaves.answered },
+  (cell) => gridSaves.dropForClose(cell, dropCell),
+  (session) => [sweepCloses?.add(session), linkedSession.closed(session)],
+);
+onBeforeUnmount(() => [unsubscribeSessions, unsubscribeRemoteUnplaced, offConnect].forEach((stop) => stop()));
 
 // An agent drew something while NOTHING is enlarged: enlarge that cell and open its Canvas beside
 // it, the same reveal the unseen-canvas chip performs on click.
@@ -819,7 +837,7 @@ watch(
           // Re-checked at fire time, not just at subscribe time: a zoom or a route change between
           // the two is exactly the state this must not fight.
           if (expandedUid.value !== null || !onTerminalsRoute()) return;
-          if (!isDrawnResult(data)) return;
+          if (!mayEnlargeTile(data)) return;
           const uid = state.value.cells.find((cell) => drawChannelOf(cell) === channel)?.uid;
           // Through the grid's own reveal (files-buffer flush included) rather than setting the
           // zoom and the pane from here, as placeChat does above and for the same reason.
@@ -850,7 +868,7 @@ onBeforeUnmount(detachSpawnedChat);
 </script>
 
 <template>
-  <div class="flex flex-col h-screen w-screen overflow-hidden">
+  <div data-grid-view class="flex flex-col h-screen w-screen overflow-hidden">
     <AppToolbar
       :add-terminal-active="launchPanelOpen"
       :sort-mode="state.sortMode"
@@ -886,6 +904,7 @@ onBeforeUnmount(detachSpawnedChat);
       :open-cwds="openCwds"
       :list-mode="listModeOn"
       :layout-mode="state.arrangement"
+      :gone-to="jumps.wentTo.value"
       @session="onSession"
       @agent="onAgent"
       @park="onPark"
@@ -897,7 +916,7 @@ onBeforeUnmount(detachSpawnedChat);
       @toggle-expand="onToggleExpand"
       @new-here="toggleLaunchPanel"
       @cell-shortcut="(uid, action) => runCellShortcut(action, uid)"
-      @focus-cell="focusedCellUid = $event"
+      @focus-cell="cellsShown.onFocusCell"
       @run="onRun"
       @run-spare="onRunSpare"
       @launch="onLaunch"
@@ -927,8 +946,8 @@ onBeforeUnmount(detachSpawnedChat);
       @resume="onPanelResume"
       @run="onPanelRun"
       @launch="onPanelLaunch"
-      @start-remote="(value) => placeFromPanel(cellForRemoteStart(value))"
-      @resume-remote="(value) => placeFromPanel(cellForRemoteResume(value))"
+      @start-remote="onPanelRemoteStart"
+      @resume-remote="onPanelRemoteResume"
       @remove-preset="removePreset"
       @retry-config="loadConfig"
       @close="closeLaunchPanel"

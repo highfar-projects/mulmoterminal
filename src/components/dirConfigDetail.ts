@@ -131,6 +131,11 @@ function describeBackground(background: PublicDirBackground): string {
 
 const stringList = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : []);
 
+const summaryRow = (key: string, label: string, summary: unknown): DirConfigRow[] => {
+  const value = asString(summary);
+  return value ? [{ key, label, value, color: null }] : [];
+};
+
 // What the sessions here run on: plain string fields, each its own row when set.
 const STRING_FIELD_ROWS: [key: string, label: string][] = [
   ["provider", "Provider"],
@@ -138,10 +143,7 @@ const STRING_FIELD_ROWS: [key: string, label: string][] = [
 ];
 
 function stringFieldRows(extras: Record<string, unknown>): DirConfigRow[] {
-  return STRING_FIELD_ROWS.flatMap(([key, label]) => {
-    const value = asString(extras[key]);
-    return value ? [{ key, label, value, color: null }] : [];
-  });
+  return STRING_FIELD_ROWS.flatMap(([key, label]) => summaryRow(key, label, extras[key]));
 }
 
 // The settings a running terminal has no use for, which therefore aren't in the per-cell
@@ -175,10 +177,12 @@ function extraRows(extras: Record<string, unknown>): DirConfigRow[] {
   if (commands.length) rows.push({ key: "commands", label: "Palette commands", value: commands.join(", "), color: null });
   const worktreeEnv = stringList(extras.worktreeEnvNames);
   if (worktreeEnv.length) rows.push({ key: "worktreeEnv", label: "Per-worktree env", value: worktreeEnv.join(", "), color: null });
-  rows.push(...devcontainerRows(extras));
-  const review = asString(extras.reviewSummary);
-  if (review) rows.push({ key: "review", label: "Review", value: review, color: null });
-  return rows;
+  return [
+    ...rows,
+    ...devcontainerRows(extras),
+    ...summaryRow("review", "Review", extras.reviewSummary),
+    ...summaryRow("release", "Release", extras.releaseSummary),
+  ];
 }
 
 // Fork-only rows, split out so extraRows stays under the complexity limit with upstream's rows added.

@@ -8,9 +8,11 @@ import { prWorkdirFooter, savePrWorkdirFooter } from "../../composables/prWorkdi
 import { normalizeGitlabHost } from "../../../common/gitlabHosts";
 import SettingsButton from "../SettingsButton.vue";
 import SettingsField from "../SettingsField.vue";
-import { canAddGitlabHost } from "../settingsValidators";
+import { canAddGitlabHost, gitlabHostLimit } from "../settingsValidators";
+import ListLimitNote from "./ListLimitNote.vue";
 import SettingsListRow from "./SettingsListRow.vue";
 import { SETTINGS_LIST } from "./sectionClasses";
+import { saveSwitch } from "./saveSwitch";
 
 // What this app writes to a forge on the user's behalf. Grouped because that is the question a
 // reader has — "what does it post as me?" — not because the three keys are related in the config.
@@ -19,27 +21,24 @@ import { SETTINGS_LIST } from "./sectionClasses";
 // is a singleton, so a section that owns one setting can own its whole loop (ThemeSection and
 // WaitingRowsSection already do).
 const { t } = useI18n();
-const { gitlabHosts, saveGitlabHosts } = useAppConfig();
+const { editedGitlabHosts, saveGitlabHosts } = useAppConfig();
 
-function onWorkCommentsToggle(e: Event) {
-  if (e.target instanceof HTMLInputElement) void saveIssueWorkComments(e.target.checked);
-}
-function onFooterToggle(e: Event) {
-  if (e.target instanceof HTMLInputElement) void savePrWorkdirFooter(e.target.checked);
-}
+const onWorkCommentsToggle = (e: Event) => saveSwitch(e, saveIssueWorkComments, issueWorkComments);
+const onFooterToggle = (e: Event) => saveSwitch(e, savePrWorkdirFooter, prWorkdirFooter);
 
 const { items: hosts, replace } = useSavedListMirror<string>(
-  () => gitlabHosts.value,
+  () => editedGitlabHosts.value,
   (next) => void saveGitlabHosts(next),
 );
 
 const newHost = ref("");
+const limit = computed(() => gitlabHostLimit(hosts.value));
 const newHostValid = computed(() => canAddGitlabHost(newHost.value, hosts.value));
 function addHost() {
   const host = normalizeGitlabHost(newHost.value);
   // Normalized before it is stored, not just before it is judged: the server would normalize it
   // anyway, and the list must show what was actually saved.
-  if (!host || hosts.value.includes(host)) return;
+  if (!host || !newHostValid.value) return;
   replace([...hosts.value, host]);
   newHost.value = "";
 }
@@ -88,15 +87,18 @@ function removeHost(host: string) {
       <span class="flex-auto font-mono text-[12px] text-secondary">{{ h }}</span>
     </SettingsListRow>
   </ul>
-  <div class="mb-3 flex items-center gap-2">
-    <SettingsField
-      v-model="newHost"
-      class="flex-auto font-mono"
-      placeholder="gitlab.example.com"
-      :aria-label="t('settings.github.gitlabField')"
-      spellcheck="false"
-      @keydown.enter="addHost"
-    />
-    <SettingsButton :disabled="!newHostValid" @click="addHost">{{ t("settings.common.add") }}</SettingsButton>
+  <div class="mb-3">
+    <div class="flex items-center gap-2">
+      <SettingsField
+        v-model="newHost"
+        class="flex-auto font-mono"
+        placeholder="gitlab.example.com"
+        :aria-label="t('settings.github.gitlabField')"
+        spellcheck="false"
+        @keydown.enter="addHost"
+      />
+      <SettingsButton :disabled="!newHostValid" @click="addHost">{{ t("settings.common.add") }}</SettingsButton>
+    </div>
+    <ListLimitNote :limit="limit" />
   </div>
 </template>

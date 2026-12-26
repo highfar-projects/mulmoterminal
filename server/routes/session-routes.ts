@@ -6,6 +6,7 @@
 // a summarizer, which belongs to the title machinery index.ts still owns.
 import type { Express, Request, Response } from "express";
 import { promises as fs } from "node:fs";
+import { heldSessions, runsUnopenedOnHost } from "../session/agents-at-work.js";
 import { stat } from "node:fs/promises";
 import os from "node:os";
 import { hasErrnoCode } from "../errors.js";
@@ -26,6 +27,8 @@ import {
   failedWorkersHydrated,
   unplacedSessionsHydrated,
   placedSessionsHydrated,
+  devTerminalCwdsHydrated,
+  rememberedSessionDir,
   unplacedSessionRows,
   ptys,
   devTerminalSessions,
@@ -767,7 +770,9 @@ export function mountSessionRoutes(app: Express, deps: SessionRouteDeps): void {
   // and a spec pins that, since "it happens not to be marked" and "it cannot be marked" read the
   // same until someone adds a caller.
   app.get("/api/sessions/unplaced", async (_req, res) => {
-    await Promise.all([unplacedSessionsHydrated, placedSessionsHydrated]);
+    await Promise.all([unplacedSessionsHydrated, placedSessionsHydrated, devTerminalCwdsHydrated]);
+    // A reviewer that ended with no terminal here is known only by asking. The others do not wait for tmux.
+    if (unplacedSessionRows().some(({ id }) => runsUnopenedOnHost(id))) await heldSessions.look();
     const sessions = unplacedSessionRows().map(({ id, agent, reveal }) => {
       const entry = ptys.get(id);
       // A session whose PTY is gone (the server restarted, tmux ended) is still worth adopting —
@@ -775,7 +780,7 @@ export function mountSessionRoutes(app: Express, deps: SessionRouteDeps): void {
       // exactly that case: a codex session adopted as claude reconnects on the wrong endpoint, and
       // the entry that would have said so is what is missing (Codex, PR #1189). The live entry
       // still wins when there is one — it is the process actually running.
-      return { id, agent: entry?.agent ?? agent, cwd: entry?.cwd ?? null, reveal };
+      return { id, agent: entry?.agent ?? agent, cwd: entry?.cwd ?? rememberedSessionDir(id), reveal };
     });
     // Fork-only: openCell's sessions on a remote host (WSL), which the grid adopts as remote cells.
     res.json({ sessions: [...sessions, ...remoteUnplacedRows()] });

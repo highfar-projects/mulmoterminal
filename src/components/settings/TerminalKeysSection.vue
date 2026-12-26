@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
 import { copyOnSelect, saveCopyOnSelect } from "../../composables/copyOnSelect";
+import { conversationPaneCoversTerminal, saveConversationPaneCoversTerminal } from "../../composables/conversationPaneCover";
 import { fileLinkOpensPane, saveFileLinkOpensPane } from "../../composables/fileLinkOpensPane";
 import { questionPaneEnabled, saveQuestionPaneEnabled } from "../../composables/questionPane";
 import { terminalSubmitMode, saveTerminalSubmitMode } from "../../composables/terminalSubmitMode";
 import { TERMINAL_SUBMIT_MODES, isTerminalSubmitMode } from "../../../common/terminalSubmit";
 import { tmuxPrefix, saveTmuxPrefix } from "../../composables/tmuxPrefix";
 import { TMUX_PREFIX_LABEL_KEYS, isTmuxPrefix, tmuxPrefixChoicesFor } from "../../../common/tmuxPrefix";
+import { saveSwitch } from "./saveSwitch";
 
 // The key-behaviour settings that are a single value each, so they get a control here rather
 // than the skill the keymap needs. The keymap itself stays read-only in KeyboardShortcutsSection:
@@ -14,24 +16,25 @@ import { TMUX_PREFIX_LABEL_KEYS, isTmuxPrefix, tmuxPrefixChoicesFor } from "../.
 // user's agent, not a toggle.
 const { t } = useI18n();
 
-function onCopyOnSelectToggle(e: Event) {
-  if (e.target instanceof HTMLInputElement) void saveCopyOnSelect(e.target.checked);
+const onCopyOnSelectToggle = (e: Event) => saveSwitch(e, saveCopyOnSelect, copyOnSelect);
+
+const onFileLinkOpensPaneToggle = (e: Event) => saveSwitch(e, saveFileLinkOpensPane, fileLinkOpensPane);
+
+const onConversationPaneCoversToggle = (e: Event) => saveSwitch(e, saveConversationPaneCoversTerminal, conversationPaneCoversTerminal);
+
+const onQuestionPaneToggle = (e: Event) => saveSwitch(e, saveQuestionPaneEnabled, questionPaneEnabled);
+
+// A refused save puts the choice back, as saveSwitch does for the boxes.
+async function onSubmitModeChange(e: Event) {
+  const select = e.target;
+  if (!(select instanceof HTMLSelectElement) || !isTerminalSubmitMode(select.value)) return;
+  if (!(await saveTerminalSubmitMode(select.value))) select.value = terminalSubmitMode.value;
 }
 
-function onFileLinkOpensPaneToggle(e: Event) {
-  if (e.target instanceof HTMLInputElement) void saveFileLinkOpensPane(e.target.checked);
-}
-
-function onQuestionPaneToggle(e: Event) {
-  if (e.target instanceof HTMLInputElement) void saveQuestionPaneEnabled(e.target.checked);
-}
-
-function onSubmitModeChange(e: Event) {
-  if (e.target instanceof HTMLSelectElement && isTerminalSubmitMode(e.target.value)) void saveTerminalSubmitMode(e.target.value);
-}
-
-function onTmuxPrefixChange(e: Event) {
-  if (e.target instanceof HTMLSelectElement && isTmuxPrefix(e.target.value)) void saveTmuxPrefix(e.target.value);
+async function onTmuxPrefixChange(e: Event) {
+  const select = e.target;
+  if (!(select instanceof HTMLSelectElement) || !isTmuxPrefix(select.value)) return;
+  if (!(await saveTmuxPrefix(select.value))) select.value = tmuxPrefix.value;
 }
 </script>
 
@@ -60,6 +63,19 @@ function onTmuxPrefixChange(e: Event) {
     />
     <span class="text-[12px]">
       <strong>{{ t("settingsControls.fileLinkOpensPane.title") }}</strong> — {{ t("settingsControls.fileLinkOpensPane.hint") }}
+    </span>
+  </label>
+
+  <label class="mt-1.5 flex cursor-pointer items-start gap-2">
+    <input
+      type="checkbox"
+      class="mt-1 cursor-pointer"
+      :checked="conversationPaneCoversTerminal"
+      :aria-label="t('settingsControls.conversationPaneCoversTerminal.title')"
+      @change="onConversationPaneCoversToggle"
+    />
+    <span class="text-[12px]">
+      <strong>{{ t("settingsControls.conversationPaneCoversTerminal.title") }}</strong> — {{ t("settingsControls.conversationPaneCoversTerminal.hint") }}
     </span>
   </label>
 

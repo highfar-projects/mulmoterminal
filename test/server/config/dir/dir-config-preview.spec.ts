@@ -50,6 +50,7 @@ const FIXTURES: Record<string, unknown> = {
   devcontainer: true,
   devcontainerWorkspaceFolder: "/workspaces/proj",
   review: { reviewer: "codex" },
+  release: { afterDays: 7 },
 };
 
 const dirs: string[] = [];

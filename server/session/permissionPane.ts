@@ -1,5 +1,5 @@
 import { ptys } from "./registry.js";
-import { tmuxCaptureVisiblePaneAsync, tmuxKeyRouteAsync, tmuxKeyRouteNow } from "../infra/process/tmux.js";
+import { tmuxAgentPaneAlone, tmuxCaptureAgentScreenAsync, tmuxCaptureVisiblePaneAsync, tmuxKeyRouteAsync, tmuxKeyRouteNow } from "../infra/process/tmux.js";
 import { keysReachPane, type KeyRoute } from "../infra/process/tmux-key-route.js";
 import { parseStyledRows, rowsToScreen } from "./pty/screen-rows.js";
 
@@ -17,7 +17,16 @@ export const paneTakesKeys = (sessionId: string): boolean | null => {
   return entry?.tmux ? keysReachPane(tmuxKeyRouteNow(sessionId), entry.term.pid) : false;
 };
 
+/** As `paneTakesKeys`, and what takes them is the agent: in a terminal the user has split it may be a shell. */
+export const agentTakesKeys = (sessionId: string): boolean =>
+  paneTakesKeys(sessionId) === true && tmuxAgentPaneAlone(sessionId, ptys.get(sessionId)?.recordsExit === true);
+
 const clientElsewhere = (route: KeyRoute, clientPid: number): boolean => route.clients !== null && !route.clients.some((client) => client.pid === clientPid);
+
+const asText = (styled: string | null): string | null => (styled === null ? null : rowsToScreen(parseStyledRows(styled)).trimEnd());
+
+/** What the agent's pane shows, attached here or not. Null when tmux cannot say, or the session is on another pane. */
+export const agentScreenText = async (sessionId: string): Promise<string | null> => asText(await tmuxCaptureAgentScreenAsync(sessionId));
 
 /** The pane's VISIBLE rows as text (no scrollback, or a menu scrolled off the top would still read
  *  as the last lines), without blocking the server. "" when there is no pane here to answer (no
@@ -29,7 +38,7 @@ export const permissionScreenText = async (sessionId: string): Promise<string> =
   const route = await tmuxKeyRouteAsync(sessionId);
   if (clientElsewhere(route, entry.term.pid)) return "";
   if (keysReachPane(route, entry.term.pid) !== true) throw new Error(`session ${sessionId}: keys cannot reach the pane right now`);
-  const styled = await tmuxCaptureVisiblePaneAsync(sessionId);
-  if (styled === null) throw new Error(`session ${sessionId}: the pane could not be read`);
-  return rowsToScreen(parseStyledRows(styled)).trimEnd();
+  const screen = asText(await tmuxCaptureVisiblePaneAsync(sessionId));
+  if (screen === null) throw new Error(`session ${sessionId}: the pane could not be read`);
+  return screen;
 };

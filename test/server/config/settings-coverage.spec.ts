@@ -80,6 +80,7 @@ const REACHABLE_BY: Record<string, Reachable> = {
   copyOnSelect: { ui: true, skill: "mulmoterminal-keys" },
   // Beside copy-on-select: both decide what a mouse gesture in the terminal does (#3238).
   fileLinkOpensPane: { ui: true, skill: "mulmoterminal-keys" },
+  conversationPaneCoversTerminal: { ui: true, skill: "mulmoterminal-keys" },
   cellSendButton: { ui: true, skill: "mulmoterminal-header" },
   tmuxPrefix: { ui: true, skill: "mulmoterminal-keys" },
   questionPaneEnabled: { ui: true, skill: "mulmoterminal-keys" },
@@ -103,6 +104,7 @@ const REACHABLE_BY: Record<string, Reachable> = {
   paletteSearchBox: { ui: true, skill: CONFIG_SKILL },
   // Experimental (#2669): a box under Sessions and background tasks; the config skill documents it.
   remoteServer: { ui: true, skill: CONFIG_SKILL },
+  missingDir: { ui: true, skill: "mulmoterminal-dirs" },
   toolbarPins: { ui: true, skill: CONFIG_SKILL },
   // On/off only in Settings, worded so it does not advertise: which pictures exist is left to find.
   playfulEffects: { ui: true, skill: CONFIG_SKILL },
@@ -130,8 +132,8 @@ const skillSource = (skill: string): string => readAll(path.join(SKILLS_DIR, ski
 // long before anything can save it, so "the string appears in the UI tree" would have passed
 // throughout the gap this exists to close.
 //
-// Four forms, named rather than pattern-guessed. A fifth way to write config should have to be
-// added here — there is no reason for there to be many. The fourth is a list changed one entry at a
+// Named rather than pattern-guessed. Another way to write config should have to be added here —
+// there is no reason for there to be many. The route is a list changed one entry at a
 // time on the server (#2620), so a tab never sends a copy that drops what it had not seen.
 const ONE_ENTRY_ROUTES: Partial<Record<string, string>> = {
   customAgents: "/api/config/custom-agents/",
@@ -147,6 +149,7 @@ const writesKey = (source: string, key: string): boolean => {
   return (
     source.includes(`postConfigField("${key}"`) ||
     source.includes(`createGlobalFlag("${key}"`) ||
+    source.includes(`createWholeListSaver("${key}"`) ||
     source.includes(`JSON.stringify({ ${key}:`) ||
     (route !== undefined && source.includes(route))
   );

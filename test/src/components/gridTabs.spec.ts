@@ -16,7 +16,9 @@ import {
   toggleExpand,
   switchPage,
   runCommand,
-  runScriptInNewCell,
+  spareScriptCell,
+  openedByUser,
+  reopenCell,
   insertCellAfter,
   insertCellUnrevealed,
   insertFor,
@@ -87,6 +89,39 @@ describe("pagination helpers", () => {
   });
   it("runningCount counts non-null sessions", () => {
     expect(runningCount([cell(0, U(0)), cell(1), cell(2, U(2))])).toBe(2);
+  });
+});
+
+describe("reopenCell", () => {
+  const cell = (uid: number) => ({ uid, id: `id-${uid}`, session: `s-${uid}`, cwd: "/old", customAgent: "wrapped", openedAt: 1 });
+  const state = (expanded: number | null) => ({
+    cells: [cell(0), cell(1), cell(2)],
+    nextUid: 3,
+    expanded,
+    page: 0,
+    sortMode: "manual" as const,
+    arrangement: "grid" as const,
+  });
+
+  it("starts the cell over in its place, opened now, with its other settings", () => {
+    const before = Date.now();
+    const next = reopenCell(state(null), 1, "/w/issue-7");
+    expect(next.cells.map((c) => c.session)).toEqual(["s-0", "s-1", "s-2"]);
+    expect([next.cells[0], next.cells[2]]).toEqual([cell(0), cell(2)]);
+    expect(next.cells[1]).toMatchObject({ uid: 3, cwd: "/w/issue-7", customAgent: "wrapped", opened: true });
+    expect(next.cells[1]?.openedAt).toBeGreaterThanOrEqual(before);
+    expect(isUuid(next.cells[1]?.id ?? "")).toBe(true);
+    expect(next.nextUid).toBe(4);
+  });
+
+  it.each([
+    [1, 3],
+    [2, 3],
+    [null, null],
+    [9, 9], // no cell has it: nothing is enlarged
+  ])("with %s enlarged, enlarges %s, as a new cell would", (expanded, after) => {
+    expect(reopenCell(state(expanded), 1, "/w").expanded).toBe(after);
+    expect(insertCellAfter(state(expanded), 1, { session: "new", cwd: "/w" }).expanded).toBe(after);
   });
 });
 
@@ -499,6 +534,35 @@ describe("nextAttention (jump to a terminal that needs you)", () => {
 });
 
 describe("setSession / setCwd / toggleExpand", () => {
+  it("changes nothing for what the cell already has", () => {
+    const state = setCwd(setSession(make([cell(0), cell(1)]), 0, "s0"), 0, "/x");
+    expect(setSession(state, 0, "s0")).toBe(state);
+    expect(setCwd(state, 0, "/x")).toBe(state);
+    expect(setCwd(state, 1, "/x")).not.toBe(state);
+    expect(setSession(state, 1, "s0")).not.toBe(state);
+    [{ opened: true as const }, { autoStart: true as const }].forEach((mark) => {
+      const marked = { ...state, cells: state.cells.map((c) => (c.uid === 0 ? { ...c, ...mark } : c)) };
+      expect(setSession(marked, 0, "s0").cells[0]).toEqual(state.cells[0]);
+    });
+  });
+
+  // Which of two tabs' cells for one session is stored is decided by this (#4220).
+  it("keeps when the cell was given its session, across a reload and an answer with the same one", () => {
+    const opened = setSession(make([cell(0)]), 0, U(5), 100);
+    expect(opened.cells[0].openedAt).toBe(100);
+    expect(parseGridState(JSON.stringify(opened))?.cells[0].openedAt).toBe(100);
+    const marked = { ...opened, cells: opened.cells.map((c) => ({ ...c, opened: true as const })) };
+    expect(setSession(marked, 0, U(5), 200).cells[0].openedAt).toBe(100);
+    expect(setSession(opened, 0, U(6), 200).cells[0].openedAt).toBe(200);
+    expect(setSession(opened, 0, null, 200).cells[0]).not.toHaveProperty("openedAt");
+    expect(setSession(make([{ ...cell(0), autoStart: true }]), 0, U(5), 100).cells[0].openedAt).toBe(100);
+  });
+
+  it.each(["1", -1, 0, 1.5, 2 ** 53, null])("reads no opening from %j", (openedAt) => {
+    const [read] = parseGridState(JSON.stringify({ cells: [{ uid: 0, session: U(5), cwd: null, openedAt }] }))?.cells ?? [];
+    expect(read).not.toHaveProperty("openedAt");
+  });
+
   it("promotes a launch cell to running", () => {
     const s = setSession(make([cell(0)]), 0, U(5));
     expect(s.cells[0].session).toBe(U(5));
@@ -623,6 +687,14 @@ describe("autoStart (a cell told to run on mount)", () => {
 // JSON, where `agent: undefined` and no key are indistinguishable on the way out but only the
 // latter can be written; exactOptionalPropertyTypes is what makes the difference expressible.
 describe("setCellAgent", () => {
+  it("changes nothing when the cell already runs that agent", () => {
+    const claude = make([cell(0, U(0))]);
+    expect(setCellAgent(claude, 0, "claude")).toBe(claude);
+    const codex = setCellAgent(claude, 0, "codex", null, "work");
+    expect(setCellAgent(codex, 0, "codex", null, "work")).toBe(codex);
+    expect(setCellAgent(codex, 0, "codex").cells[0].account).toBeUndefined();
+  });
+
   it("records codex on the matching cell", () => {
     expect(setCellAgent(make([cell(0, U(0)), cell(1, U(1))]), 0, "codex").cells[0].agent).toBe("codex");
   });
@@ -733,12 +805,10 @@ describe("runCommand (script command cells)", () => {
     expect("remoteHost" in s.cells[0]).toBe(false);
   });
   it("runs a running cell's script on that cell's host, and here for a local one", () => {
-    const remote = runScriptInNewCell(make([{ ...cell(0, U(0)), remoteHost: "lx" }]), 0, CMD);
-    expect(remote.cells[1]).toMatchObject({ command: CMD, remoteHost: "lx" });
-    const local = runScriptInNewCell(make([cell(0, U(0))]), 0, CMD);
-    expect("remoteHost" in (local.cells[1] ?? {})).toBe(false);
-    const noOrigin = runScriptInNewCell(make([{ ...cell(0, U(0)), remoteHost: "lx" }]), -1, CMD);
-    expect("remoteHost" in (noOrigin.cells[1] ?? {})).toBe(false);
+    const cells = [{ ...cell(0, U(0)), remoteHost: "lx" }, cell(1, U(1))];
+    expect(spareScriptCell(cells, 0, CMD)).toEqual({ session: null, cwd: null, command: CMD, remoteHost: "lx" });
+    expect(spareScriptCell(cells, 1, CMD)).toEqual({ session: null, cwd: null, command: CMD });
+    expect(spareScriptCell(cells, -1, CMD)).toEqual({ session: null, cwd: null, command: CMD });
   });
   it("switchPage keeps a trailing command cell (only abandons an empty launcher)", () => {
     const after = switchPage(make([...running(9), cmdCell(9)], { page: 1 }), 0);
@@ -865,7 +935,7 @@ describe("launchInCell (persistent launcher cells)", () => {
     expect(restored?.cells[0]).toMatchObject({ session: U(3), cwd: "/p", launcher: L });
   });
   it("drops a malformed persisted launcher to null", () => {
-    const raw = JSON.stringify({ cells: [{ session: U(4), cwd: "/p", launcher: { label: "x" } }], page: 0, sortMode: "manual" });
+    const raw = JSON.stringify({ cells: [{ session: U(4), cwd: "/p", launcher: { label: "x" } }], page: 0, sortMode: "manual", arrangement: "grid" as const });
     expect(parseGridState(raw)?.cells[0].launcher).toBeNull();
   });
 });
@@ -892,21 +962,24 @@ describe("insertCellAfter", () => {
   });
 });
 
-describe("runScriptInNewCell (Run button → adjacent spare cell)", () => {
-  const CMD: RunCommand = { source: "script", index: 1, label: "Dev server", cwd: "/x" };
+// The server starts a session it closed again only for a cell that says this (#4216).
+describe("a session the user opens in a cell", () => {
+  it("is marked until the server answers", () => {
+    const placed = insertCellAfter(make([]), -1, openedByUser({ session: U(5), cwd: null }));
+    expect(placed.cells[0].opened).toBe(true);
+    expect(setSession(placed, 0, U(5)).cells[0]).not.toHaveProperty("opened");
+  });
 
-  it("opens the command in a new cell right after the triggering cell", () => {
-    const s = runScriptInNewCell(make(running(3)), 0, CMD);
-    expect(s.cells).toHaveLength(4);
-    expect(s.cells[1]).toMatchObject({ session: null, command: CMD }); // after uid 0 (index 0)
+  it("is not marked for one the app places by itself, nor for a cell without a session", () => {
+    expect(insertCellAfter(make([]), -1, { session: U(5), cwd: null }).cells[0]).not.toHaveProperty("opened");
+    expect(openedByUser({ session: null, cwd: "/w" })).toEqual({ session: null, cwd: "/w" });
   });
-  it("appends when there is no triggering cell (afterUid -1)", () => {
-    const s = runScriptInNewCell(make(running(2)), -1, CMD);
-    expect(s.cells).toHaveLength(3);
-    expect(s.cells[2].command).toEqual(CMD);
-  });
-  it("is a no-op at the terminal cap", () => {
-    expect(runScriptInNewCell(make(running(81)), 0, CMD).cells).toHaveLength(81);
+
+  it("is one the cell goes on with after a reload", () => {
+    const placed = insertCellAfter(make([]), -1, openedByUser({ session: U(5), cwd: null }));
+    const read = parseGridState(JSON.stringify(placed));
+    expect(read?.cells.map((c) => c.session)).toEqual([U(5)]);
+    expect(read?.cells[0]).not.toHaveProperty("opened");
   });
 });
 
@@ -940,7 +1013,7 @@ describe("sessionCell (adopting a session spawned elsewhere)", () => {
 describe("setSortMode / moveCell (manual reorder)", () => {
   it("setSortMode flips between manual and auto", () => {
     expect(setSortMode(make(running(2)), "auto").sortMode).toBe("auto");
-    expect(setSortMode(make(running(2), { sortMode: "auto" }), "manual").sortMode).toBe("manual");
+    expect(setSortMode(make(running(2), { sortMode: "auto", arrangement: "grid" as const }), "manual").sortMode).toBe("manual");
   });
   it("setArrangement flips between grid and stack", () => {
     expect(setArrangement(make(running(2)), "stack").arrangement).toBe("stack");
@@ -1180,7 +1253,7 @@ describe("visibleOrdered (attention-sort the whole list, then page)", () => {
   it("floats a blocked cell from any page onto the first page", () => {
     // 12 cells over 2 pages. uid 10 starts on page 2; once blocked it sorts to the
     // front and lands on page 1, while the working uid 0 sinks off page 1.
-    const s = make(running(12), { page: 0, sortMode: "auto" });
+    const s = make(running(12), { page: 0, sortMode: "auto", arrangement: "grid" as const });
     const statusByUid: Record<number, AttentionStatus> = { 0: "working", 1: "blocked", 10: "blocked" };
     const page1 = visibleOrdered(s, statusByUid).map((c) => c.uid);
     expect(page1.slice(0, 2)).toEqual([1, 10]); // both blocked cells, base order, up front
@@ -1188,11 +1261,11 @@ describe("visibleOrdered (attention-sort the whole list, then page)", () => {
     expect(page1).toHaveLength(9);
   });
   it("manual mode leaves the on-screen order untouched", () => {
-    const s = make(running(4), { sortMode: "manual" });
+    const s = make(running(4), { sortMode: "manual", arrangement: "grid" as const });
     expect(visibleOrdered(s, { 0: "working", 3: "blocked" }).map((c) => c.uid)).toEqual([0, 1, 2, 3]);
   });
   it("orders the whole list (the filmstrip) while zoomed", () => {
-    const s = make(running(12), { page: 0, expanded: 11, sortMode: "auto" });
+    const s = make(running(12), { page: 0, expanded: 11, sortMode: "auto", arrangement: "grid" as const });
     expect(visibleOrdered(s, { 11: "blocked" }).map((c) => c.uid)[0]).toBe(11);
   });
   // Pins that the priority map reaches the sort THROUGH this function: with it the ranked
@@ -1285,7 +1358,7 @@ describe("parseGridState / migrateLegacy / initialState", () => {
   });
   it("round-trips a persisted sortMode and defaults to manual", () => {
     const cells = [cell(0, U(0))];
-    expect(parseGridState(JSON.stringify({ cells, sortMode: "auto" }))?.sortMode).toBe("auto");
+    expect(parseGridState(JSON.stringify({ cells, sortMode: "auto", arrangement: "grid" as const }))?.sortMode).toBe("auto");
     expect(parseGridState(JSON.stringify({ cells }))?.sortMode).toBe("manual"); // absent -> manual
     expect(parseGridState(JSON.stringify({ cells, sortMode: "bogus" }))?.sortMode).toBe("manual"); // invalid -> manual
     expect(parseGridState(JSON.stringify({ cells, sortMode: "custom:working-first" }))?.sortMode).toBe("custom:working-first"); // a user order (#3668)

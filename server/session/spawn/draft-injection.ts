@@ -2,6 +2,7 @@
 // argument — a long prompt overflows tmux's `new-session` command-length limit and kills
 // the session. Split from index.ts (#548): the two agents differ only in how they decide
 // the input box is ready, and neither decision needs any of index.ts's session state.
+import { isTerminalOpen } from "../pty/terminal-open.js";
 import type { IPty } from "node-pty";
 import { claudeAdapter } from "../../agents/claude/claude.js";
 import type { PtyEntry } from "../types.js";
@@ -13,7 +14,19 @@ import { tmuxIsPsmux, tmuxPsmuxVtInput } from "../../infra/process/tmux.js";
 
 // All a session needs to be typed into: where the bytes go, and which agent reads them
 // (both the submit mapping and the completion-menu guard are Claude Code's behaviour).
-type DraftTarget = Pick<PtyEntry, "agent"> & Partial<Pick<PtyEntry, "tmux">> & { term: Pick<IPty, "write"> };
+type DraftTarget = Pick<PtyEntry, "agent" | "onPromptSent" | "onPromptPasted" | "typePromptUntilMs"> &
+  Partial<Pick<PtyEntry, "tmux">> & { term: Pick<IPty, "write" | "pid"> };
+
+const isTooLate = (entry: DraftTarget): boolean => entry.typePromptUntilMs !== undefined && Date.now() >= entry.typePromptUntilMs;
+
+/** The Enter after the paste. The prompt is sent only where the terminal could take both: one that has closed takes a write
+ *  without a word, and the agent in tmux gets nothing. */
+function submit(entry: DraftTarget, sequence: string, isPasted: boolean): void {
+  if (isTooLate(entry)) return;
+  const isSent = isPasted && isTerminalOpen(entry.term);
+  entry.term.write(sequence);
+  if (isSent) entry.onPromptSent?.();
+}
 
 // Claude must have its input box + bracketed-paste mode up before it will capture a
 // typed `draft`; too early and the bytes are echoed into the scrollback instead. We
@@ -102,6 +115,7 @@ export function attachDraftInjection(
   const typeDraft = () => {
     if (done) return;
     done = true;
+    if (isTooLate(entry)) return;
     try {
       // Type the paste first; for an auto-run, submit in a SEPARATE write a beat later
       // (DRAFT_SUBMIT_MS) so the Enter isn't dropped while Claude's TUI is still committing
@@ -113,11 +127,13 @@ export function attachDraftInjection(
       // would be a keystroke, which is exactly what an open menu reads. A draft keeps its text
       // byte-exact: the user's own Enter is a keystroke they can retry once they see the menu.
       const line = autoSubmit ? submittableLineForAgent(entry.agent, draftText) : draftText;
+      const isPasted = isTerminalOpen(entry.term);
       entry.term.write(`\x1b[200~${line}\x1b[201~`);
       if (autoSubmit) {
+        if (isPasted) entry.onPromptPasted?.();
         setTimeout(() => {
           try {
-            entry.term.write(submitSequence());
+            submit(entry, submitSequence(), isPasted);
           } catch {
             // pty already gone — nothing to submit
           }
@@ -182,13 +198,16 @@ export function attachCodexAutoRun(entry: PtyEntry, prompt: string): (data: stri
     if (done) return;
     done = true;
     if (quiet) clearTimeout(quiet);
+    if (isTooLate(entry)) return;
     try {
+      const isPasted = isTerminalOpen(entry.term);
       entry.term.write(`\x1b[200~${text}\x1b[201~`);
+      if (isPasted) entry.onPromptPasted?.();
       setTimeout(() => {
         try {
           // Plain CR, not the configured sequence: `terminalSubmit` describes the user's CLAUDE
           // keymap, and every other agent submits on CR (submitSequenceForAgent's rule).
-          entry.term.write("\r");
+          submit(entry, "\r", isPasted);
         } catch {
           // pty already gone — nothing to submit
         }

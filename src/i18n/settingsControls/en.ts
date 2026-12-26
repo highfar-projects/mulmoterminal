@@ -17,6 +17,10 @@ export const settingsControlsEn = {
     hint: "a file path clicked in a terminal's output opens beside that terminal, in the Files pane, even while nothing is enlarged. Off, the click goes to a new browser tab (or the Files view) unless a pane is already open beside that terminal.",
     field: "Open a clicked file path in the pane beside its terminal",
   },
+  conversationPaneCoversTerminal: {
+    title: "Conversation pane covers the terminal",
+    hint: "opening a session's conversation covers the enlarged terminal. Off, it opens beside the terminal, so you can type while you read. The pane's expand button switches between the two either way.",
+  },
   defaultAgent: {
     title: "Default agent",
     hint: "What a new cell's launch form starts on until you pick something there, and the agent MulmoTerminal checks is installed when it starts.",
@@ -49,6 +53,12 @@ export const settingsControlsEn = {
     autoState: "Auto (readable)",
     partOf: "{part} for “{status}”",
     reset: "Back to the theme",
+  },
+  configUnread: {
+    text: "This page has not read the saved settings yet. This section opens once it has, so that a change made here cannot replace them.",
+    button: "Read again",
+    reading: "Reading…",
+    failed: "The settings could not be read.",
   },
   configReload: {
     button: "Reload config file",
@@ -131,7 +141,6 @@ export const settingsControlsEn = {
     python: "Python",
     pythonHint: "the interpreter jobs run with. Usually a virtual environment with your GPU packages, e.g. ~/venvs/gpu/bin/python; ~/ is your home.",
     save: "Save",
-    saveFailed: "Could not save the setting.",
     tokens: "Bot tokens",
     tokensHint: "what a bot sends to prove it may submit jobs to this machine. Revoke one the moment it may have leaked.",
     notConnected: "Connect to the mobile remote (Connect in the toolbar) to create a token: a token belongs to this machine's connection.",
@@ -170,5 +179,19 @@ export const settingsControlsEn = {
     restart:
       "A running MulmoTerminal picks the change up in a moment, for cells started after that, and a Claude Code agent already running and this page are told too. Other agents already running see it once restarted.",
     confirmRemove: "Remove {name} from the ledger? Its package file and saved data are left in place, and MulmoClaude stops loading it too.",
+  },
+  // Why a setting was not saved, under every Settings section.
+  configSave: {
+    unreadable:
+      "Not saved: config.json could not be read, so it was not overwritten. Check the file's permissions and its syntax, then change the setting again. No copy could be made, so do not delete the file.",
+    unreadableBackup:
+      "Not saved: config.json could not be read, so it was not overwritten. A copy was kept as {backup}. Fix the file or remove it, then change the setting again.",
+    busy: "Not saved: could not get a turn to write config.json. Wait a moment, then change the setting again.",
+    notWritten: "Not saved: config.json could not be written. Check the free disk space and that the file and its folder are writable.",
+    unreachable:
+      "Could not confirm that the setting was saved: the connection to the MulmoTerminal server failed. Check that it is still running, then reload the page to see the setting.",
+    noAnswer: "Could not confirm that the setting was saved: the server did not answer in time. Reload the page to see the setting.",
+    rejected: "Not saved. The server answered: {detail}",
+    unclear: "Could not confirm that the setting was saved: unexpected answer (HTTP {status}). Reload the page to see the setting.",
   },
 };

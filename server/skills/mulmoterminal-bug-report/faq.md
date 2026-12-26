@@ -85,7 +85,9 @@ agent draws on**, so find that out first rather than assuming it from the agent'
 - **Normal screen** — a shell, and a Claude cell on Claude Code's classic renderer, which is what
   MulmoTerminal starts Claude with when nobody chose a renderer (#2808; the rule is in
   `claude-fullscreen.ts`). Codex was measured on the normal screen too (#2943). The history is in
-  tmux, so what scrolled off is still there. If the scrollbar is missing, or a drag-selection will
+  tmux, so what scrolled off is still there. A shell cell's header button **Open the whole output
+  as text** opens all of it in a window where any number of lines can be selected; a drag in the
+  terminal itself still stops at the screen. If the scrollbar is missing, or a drag-selection will
   not auto-scroll past the visible screen, that is #782 — **do not open a new issue**, add repro
   details there.
 - **Alternate screen** — a Claude cell on the **fullscreen** renderer: the user's Claude settings

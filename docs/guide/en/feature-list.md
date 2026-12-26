@@ -5,7 +5,7 @@ layout: default
 parent: Essentials
 grand_parent: English
 nav_order: 7
-as_of: 17.5.2
+as_of: 17.6.0
 description: "What MulmoTerminal can do today, briefly, grouped by area."
 ---
 
@@ -37,7 +37,7 @@ More: [Basics](basics.html) · [Cell order](ordering.html)
 - The toolbar's More features menu gathers Rooms, Blueprints, Worklog and the like, hiding what is not set up
 
 ### Starting and closing
-- Start from the launch screen — it opens at the right edge from any view, and from a header's + — by choosing an agent and a directory. Chips carry the directory's colour and show when it is running. Directories used before appear as chips, and from eight chips a box filters them by name or path as you type, on a remote host's launch form too; the OS folder picker, `~` and subdirectory suggestions work too. A deleted directory is dropped from the chips; one that is only unreachable, like an unplugged drive, is hidden until it returns
+- Start from the launch screen — it opens at the right edge from any view, and from a header's + — by choosing an agent and a directory. Chips carry the directory's colour and show when it is running. Directories used before appear as chips, and from eight chips a box filters them by name or path as you type, on a remote host's launch form too; the OS folder picker, `~` and subdirectory suggestions work too. A folder that does not exist can be created on the spot, with `git init` if you like. A deleted directory is dropped from the chips; one that is only unreachable, like an unplugged drive, is hidden until it returns
 - Resume a past conversation in that directory from the launch screen; a long list can be filtered by words, and a running conversation nobody is attached to can be stopped there
 - The first chip is always the workspace, and sessions started there are marked WORKSPACE; the OS shell opens with no setup
 - Run a configured program (a shell, codex, …) as a resident terminal
@@ -50,6 +50,7 @@ More: [Basics](basics.html) · [Cell order](ordering.html)
 - Drop a file on a terminal to save it and insert its path; images can be pasted
 - Voice input: speech from the microphone is transcribed into the prompt, in the language you choose
 - Copy the last code block of the latest reply, unindented, with one button
+- Open everything a shell still holds as plain text, to select across any number of lines or copy it all
 - An AI summary and explanation of a command's output, copyable as a prompt
 - In tmux copy mode, a "Viewing history" banner with a way back to input; at the top of the history (or scrolled back inside a full-screen agent) a button opens the conversation pane to read further back
 - Terminals keep running while you switch views, and reconnect with their history when you come back
@@ -99,7 +100,7 @@ More: [Which coding agent](agents.html) · [Several $200 plans](token-rotation.h
 More: [Conversations](conversation.html)
 
 ### Reading a conversation
-- The conversation pane shows a session's exchange as Markdown, back to the start; a link to a file in a reply opens as that path clicked in the terminal would
+- The conversation pane shows a session's exchange as Markdown beside the terminal (or over it, a setting), back to the start; a link to a file in a reply opens as that path clicked in the terminal would
 - The prompts pane lists the prompts you sent, newest first
 - The activity timeline lists tool calls
 - Answer Claude's multiple-choice questions (AskUserQuestion) with buttons
@@ -140,6 +141,7 @@ More: [From your phone](phone.html) · [Notifications](notifications.html)
 - Read a conversation back from the start, and answer Claude's questions on a card and its permission dialogs
 - The terminal list shows names taken from the conversation, project icons, and the issue and PR each is on, with a link to GitHub
 - List issues and start work from one; open a new terminal in the directory you are looking at
+- Close a session you are done with; its cell on the computer goes too
 - List and read past sessions in a directory
 - List and open the files a project chose (md, html, pdf, images)
 - Connect several machines to one Google account and pick one on the phone; offline machines can be removed, and long-unused ones expire
@@ -203,12 +205,20 @@ More: [Worktrees](worktree.html) · [GitHub](github.html)
 - Comment on the issue when work starts and when it merges; when it cannot, the header says why and how to fix it
 - GitHub board (experimental): each piece of work's issue, PR and terminals on one card, in columns by stage, with the review verdict and whether it can merge
 - Insights: a GitHub repository's development since its first issue and PR — issue and PR counts, time to close and merge, review comments, reasons for change, bugs and regressions, deploys and the CI failure rate — as tiles and monthly charts, kept up to date in the background, each repository in a tab of its own
+- Bottleneck report: from Insights, an agent works out what a repository waits for, whose turn it is, which checks are slow, where bugs gather and which pull requests had to be repaired afterwards, and files the findings you pick as issues
 - GitLab (self-hosted too) merge requests and issues
+
+### The Overview
+- One screen lists what every project waits for you to answer, longest wait first; Claude's questions are answered there, and a permission prompt opens its terminal
+- An agent can ask you for a decision with its background, what each choice leads to and its recommendation, so you need not read the terminal
+- Write what you want done in your own words: it is split into issues and each is worked on to the merge
 
 ### Reviews and handing out issues
 - A repository can write down its review rules (reviewers, round limit, LGTMs needed), and an agent runs the review one round at a time
 - A bundled skill takes an issue through implementation and review to the merge; a reviewer's findings need evidence
 - Hand several issues to implementers, each in its own worktree
+- An issue queue kept on the server starts the next issue as a place comes free, and goes on with work and reviews after a restart; an issue written from outside the repository waits for your approval
+- The next release is prepared by itself once enough was merged, and you are asked whether it goes out (off until a project declares it)
 
 ## Command palette and keyboard
 

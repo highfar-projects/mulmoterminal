@@ -7,11 +7,16 @@ import { shallowRef, watch } from "vue";
 // change, so two edits made before the first POST answers would both compute from the same
 // pre-save snapshot, and the second would drop the first.
 //
+// `saved` has to be a `createWholeListSaver`'s `edited`, not the stored value: an answer to an earlier
+// edit moves the stored one while a later edit is under way, and following it would drop the later.
+//
 // `shallowRef` rather than `ref`: the list is always replaced wholesale, never mutated in
 // place, and a generic `ref<T[]>` needs a cast to shake off UnwrapRef.
 export function useSavedListMirror<T>(saved: () => readonly T[] | undefined, publish: (next: T[]) => void) {
   const items = shallowRef<T[]>([...(saved() ?? [])]);
-  watch(saved, (next) => (items.value = [...(next ?? [])]));
+  watch(saved, (next) => {
+    items.value = [...(next ?? [])];
+  });
 
   function replace(next: T[]): void {
     items.value = next;

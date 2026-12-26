@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- fork-only additions on top of upstream; the 17.6.0 merge took it past the limit */
 // tmux-backed session persistence: run each PTY inside a tmux session so it survives
 // the mulmoterminal server dying (crash / restart) and reattaches when the server comes
 // back — like `screen`/`tmux` do. When tmux isn't installed, callers fall back to a
@@ -6,8 +7,8 @@
 // Isolation: we use our OWN tmux server (SERVER_SOCKET: `-L mulmoterminal` on the account's own
 // home, `mulmoterminal-<hash>` on an overridden HOME) and config file, so none of this touches the
 // user's own tmux sessions, keybindings, or status bar.
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 // The bind port, to tell OUR leaked PORT from the user's own (see isOwnPort). config/ is
@@ -16,15 +17,31 @@ import os from "node:os";
 import { HOME_SCOPE_SUFFIX, PORT, SESSION_ID_RE } from "../../config/env.js";
 import { isLauncherEnvVar } from "./pty-env.js";
 import { spawnCapture, spawnCaptureAsync, type Captured } from "./spawnCapture.js";
-import { KEY_ROUTE_CLIENT_FORMAT, KEY_ROUTE_PANE_FORMAT, parseClients, parsePaneInput, type KeyRoute } from "./tmux-key-route.js";
+import {
+  AGENT_PANE_FORMAT,
+  AGENT_PANE_OPEN_FORMAT,
+  AGENT_READS_FORMAT,
+  BESIDE_AGENT_READS_FORMAT,
+  IS_AGENTS_PANE_FORMAT,
+  isAgentPaneAlone,
+  KEY_ROUTE_CLIENT_FORMAT,
+  KEY_ROUTE_PANE_FORMAT,
+  PANE_READS_FORMAT,
+  parseClients,
+  parsePaneInput,
+  type KeyRoute,
+} from "./tmux-key-route.js";
 import { splitLines } from "../fs/split-lines.js";
 import { callerFrames, traceTmux } from "../tmux-trace.js";
+import { typingOutcome, typingPlan } from "./tmux-typing.js";
+import type { WriteOutcome } from "./write-outcome.js";
 import {
   isAtLeast,
   isPsmuxVersion,
   PSMUX_EXACT_TARGET_SINCE,
   PSMUX_PANE_ENV_NAMES,
   psmuxConfLine,
+  psmuxFirstPaneLines,
   psmuxGlobalOptions,
   psmuxVersionOf,
   psmuxVtInputFor,
@@ -36,16 +53,20 @@ import { psmuxDataDir, psmuxPidFile } from "./psmuxUnanswering.js";
 import { reclaimUnansweringPsmuxSession, type PsmuxReclaimCell, type PsmuxReclaimDeps, type PsmuxReclaimOutcome } from "./psmuxReclaim.js";
 import { TMUX_PREFIX_DEFAULT, staleSendPrefixKeys, tmuxPrefixCommands } from "../../../common/tmuxPrefix.js";
 import { liveServerFrom, type LiveTmuxServer } from "./tmuxLiveServer.js";
+import { readTextOrNull } from "./readTextOrNull.js";
+import { captureHistory, HISTORY_LIMIT_LINES } from "./tmux-history.js";
+import { panesBySession, parseTmuxPanePids, SESSION_PREFIX } from "./tmux-pane-pids.js";
 import { PANE_MODE_FORMAT, parsePaneModeState, type PaneModeState } from "./tmux-pane-mode.js";
+import { WINDOWS_POWERSHELL_SEGMENTS, windowsSystemTool } from "./windows-powershell.js";
 import { PANE_EXIT_DIR_SEGMENTS, SESSION_AGENT_ENV, paneExitWrapped } from "./tmux-pane-exit.js";
 
 // Per HOME, so a server started on another one never sweeps or reconfigures this one's sessions (#3039).
 const SERVER_SOCKET = `mulmoterminal${HOME_SCOPE_SUFFIX}`;
-const SESSION_PREFIX = "mt-";
 const CONF_FILE = path.join(os.homedir(), ".mulmoterminal", "tmux.conf");
 
 const tmux = (args: string[]) => spawnCapture("tmux", ["-L", SERVER_SOCKET, ...args]);
-const tmuxAsync = (args: string[]) => spawnCaptureAsync("tmux", ["-L", SERVER_SOCKET, ...args]);
+const tmuxAsync = (args: string[], timeoutMs?: number) =>
+  spawnCaptureAsync("tmux", ["-L", SERVER_SOCKET, ...args], timeoutMs === undefined ? {} : { timeoutMs });
 
 let cachedAvailable: boolean | null = null;
 let cachedPsmux = false;
@@ -158,7 +179,7 @@ const TERMINAL_FEATURES_LINE = "set -as terminal-features '*:hyperlinks'";
 export const TMUX_CONF_LINES: readonly string[] = [
   "set -g status off",
   "set -g escape-time 0",
-  "set -g history-limit 20000",
+  `set -g history-limit ${HISTORY_LIMIT_LINES}`,
   "set -g window-size latest",
   "set -g destroy-unattached off",
   "set -g mouse on",
@@ -448,8 +469,8 @@ export function tmuxNewSessionArgs(
   env: Readonly<Record<string, string>> = {},
   options: { recordExit?: boolean } = {},
 ): string[] {
-  const envArgs = Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
-  const pane = options.recordExit && !cachedPsmux ? paneExitWrapped(tmuxSessionName(id), file, args) : { file, args };
+  const pane = options.recordExit && !cachedPsmux ? paneExitWrapped(tmuxSessionName(id), file, args, env) : { file, args, env };
+  const envArgs = Object.entries(pane.env).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
   return ["-L", SERVER_SOCKET, "-f", CONF_FILE, "-u", "new-session", "-A", "-s", tmuxSessionName(id), "-c", cwd, ...envArgs, "--", pane.file, ...pane.args];
 }
 
@@ -527,10 +548,15 @@ export async function tmuxClearStartupMark(id: string): Promise<void> {
   if (tmuxAvailable()) await tmuxAsync(["set-environment", "-t", tmuxSessionTarget(id), "-u", STARTUP_MARK_ENV]);
 }
 
-// Is a persistent session for this id currently alive in our tmux server?
-export function tmuxHasSession(id: string): boolean {
-  return tmux(["has-session", "-t", tmuxSessionTarget(id)]).status === 0;
+/** Whether a persistent session for this id is alive in our tmux server. Null when tmux did not say, as when it took too long. */
+export function tmuxSessionIsAlive(id: string): boolean | null {
+  const result = tmux(["has-session", "-t", tmuxSessionTarget(id)]);
+  if (result.status === 0) return true;
+  // psmux has no words of its own for one that is not there.
+  return saysNoSession(result) || (tmuxIsPsmux() && result.status === TMUX_USAGE_ERROR_STATUS) ? false : null;
 }
+
+export const tmuxHasSession = (id: string): boolean => tmuxSessionIsAlive(id) === true;
 
 // Longer than psmux's own bounded read and its one retry, so psmux decides what silence is.
 /** `tmuxHasSession` without blocking the event loop while tmux answers. */
@@ -538,23 +564,12 @@ export const tmuxHasSessionAsync = async (id: string): Promise<boolean> => (awai
 
 const PSMUX_PROBE_TIMEOUT_MS = 10_000;
 
-// By absolute path, so nothing on PATH can stand in for a tool that ends processes.
-const windowsSystemTool = (...segments: string[]): string => path.win32.join(process.env.SystemRoot ?? "C:\\Windows", "System32", ...segments);
-
-async function readTextOrNull(file: string): Promise<string | null> {
-  try {
-    return await readFile(file, "utf8");
-  } catch {
-    return null;
-  }
-}
-
 function psmuxSessionPidFile(id: string): string | null {
   return psmuxPidFile(path, psmuxDataDir(path, process.env, os.homedir()), SERVER_SOCKET, tmuxSessionName(id));
 }
 
 async function windowsProcessCreationTime(pid: number): Promise<string | null> {
-  const powershell = windowsSystemTool("WindowsPowerShell", "v1.0", "powershell.exe");
+  const powershell = windowsSystemTool(...WINDOWS_POWERSHELL_SEGMENTS);
   const command = `(Get-Process -Id ${pid}).StartTime.ToFileTimeUtc()`;
   const read = await spawnCaptureAsync(powershell, ["-NoProfile", "-NonInteractive", "-Command", command], { timeoutMs: PSMUX_PROBE_TIMEOUT_MS });
   return read.status === 0 ? read.stdout : null;
@@ -595,10 +610,23 @@ export function tmuxReclaimUnansweringSession(id: string, cell: PsmuxReclaimCell
 // sweep cannot — it reports what it ended, and `server/index.ts` then deletes the settings file of
 // every session it was told about. A kill that failed silently would take a live session's file,
 // which can hold a provider's API token (CodeRabbit on #1486).
-export function tmuxKillSession(id: string): boolean {
-  const ok = tmux(["kill-session", "-t", tmuxSessionTarget(id)]).status === 0;
-  traceTmux(cachedPsmux, "kill-session", { id, ok, caller: callerFrames(new Error().stack) });
-  return ok;
+export const tmuxKillSession = (id: string): boolean => tmuxKill(id) === "ended";
+
+const NO_SUCH_SESSION = /^can't find session\b/im;
+
+const saysNoSession = (result: { status: number | null; stderr: string }): boolean =>
+  tmuxHoldsNothing(result) || (result.status === TMUX_USAGE_ERROR_STATUS && NO_SUCH_SESSION.test(result.stderr));
+
+/** "absent" when tmux said that it holds no such session, "unknown" when it did not end it and that is all there is to know. */
+export function tmuxKillFrom(result: { status: number | null; stderr: string }): "ended" | "absent" | "unknown" {
+  if (result.status === 0) return "ended";
+  return saysNoSession(result) ? "absent" : "unknown";
+}
+
+export function tmuxKill(id: string): ReturnType<typeof tmuxKillFrom> {
+  const outcome = tmuxKillFrom(tmux(["kill-session", "-t", tmuxSessionTarget(id)]));
+  traceTmux(cachedPsmux, "kill-session", { id, ok: outcome === "ended", caller: callerFrames(new Error().stack) });
+  return outcome;
 }
 
 // The rendered contents of a session's pane — the visible screen plus `historyLines` of
@@ -681,9 +709,10 @@ export function tmuxTerminalModes(id: string): number[] {
 
 /** Whether the pane's program has bracketed paste on, or null when tmux cannot say — a tmux without
  *  the variable renders it empty. Unlike tmuxTerminalModes, "unknown" is kept apart from "off": the
- *  caller corrects the browser, and reading "cannot say" as "off" would turn paste protection off. */
+ *  caller corrects the browser, and reading "cannot say" as "off" would turn paste protection off.
+ *  Bounded: it is asked between a message and its Enter. */
 export function tmuxBracketedPaste(id: string): boolean | null {
-  const r = tmux(["display-message", "-p", "-t", tmuxPaneTarget(id), "#{bracket_paste_flag}"]);
+  const r = tmuxQuick(["display-message", "-p", "-t", tmuxPaneTarget(id), "#{bracket_paste_flag}"]);
   return r.status === 0 ? parseTmuxFlag(r.stdout) : null;
 }
 
@@ -809,7 +838,8 @@ export async function tmuxPaneMode(id: string): Promise<PaneModeState | null> {
 // The permission answer's guard sits beside its write, so it must be synchronous; this bounds how
 // long a stalled tmux can hold the event loop there (twice: one probe per half).
 const KEY_ROUTE_TIMEOUT_MS = 500;
-const tmuxQuick = (args: string[]) => spawnCapture("tmux", ["-L", SERVER_SOCKET, ...args], { timeoutMs: KEY_ROUTE_TIMEOUT_MS });
+const tmuxQuick = (args: string[], input?: string) =>
+  spawnCapture("tmux", ["-L", SERVER_SOCKET, ...args], { timeoutMs: KEY_ROUTE_TIMEOUT_MS, ...(input === undefined ? {} : { input }) });
 
 const paneProbe = (id: string) => ["display-message", "-p", "-t", tmuxPaneTarget(id), KEY_ROUTE_PANE_FORMAT];
 const clientProbe = (id: string) => ["list-clients", "-t", tmuxSessionTarget(id), "-F", KEY_ROUTE_CLIENT_FORMAT];
@@ -821,6 +851,49 @@ const routeOf = (pane: Captured, clients: Captured): KeyRoute => ({
 /** The key route right now, synchronously and time-bounded: for the check beside a write. */
 export const tmuxKeyRouteNow = (id: string): KeyRoute => routeOf(tmuxQuick(paneProbe(id)), tmuxQuick(clientProbe(id)));
 
+const CLIENT_SESSION_FORMAT = "#{client_pid}|#{session_name}";
+
+/** Whether our client is on this session, which its browser then shows: it can be switched to another. Null for one that
+ *  is not attached yet, and when tmux does not say. psmux cannot be asked. */
+export const tmuxClientShows = (id: string, clientPid: number): boolean | null => {
+  if (tmuxIsPsmux()) return true;
+  const clients = tmuxQuick(["list-clients", "-F", CLIENT_SESSION_FORMAT]);
+  const ours = clients.stdout.split("\n").find((line) => line.startsWith(`${clientPid}|`));
+  if (clients.status !== 0 || ours === undefined) return null;
+  return ours.trim() === `${clientPid}|${tmuxSessionName(id)}`;
+};
+
+// Its watch asks nothing else of the cell meanwhile.
+const SHOWN_SESSION_TIMEOUT_MS = 1000;
+
+/** The session a client shows, by our id, or null: not one of ours, not attached, or tmux does not say. psmux cannot be asked. */
+export const tmuxSessionShownBy = async (clientPid: number): Promise<string | null> => {
+  if (tmuxIsPsmux()) return null;
+  const clients = await tmuxAsync(["list-clients", "-F", CLIENT_SESSION_FORMAT], SHOWN_SESSION_TIMEOUT_MS);
+  if (clients.status !== 0) return null;
+  const shows = `${clientPid}|${SESSION_PREFIX}`;
+  return (
+    splitLines(clients.stdout)
+      .find((line) => line.startsWith(shows))
+      ?.slice(shows.length) ?? null
+  );
+};
+
+const SERVER_PORT_ENV = "MULMOTERMINAL_PORT";
+
+/** Whether this server started what runs there, so that its hooks come here. The session keeps the port it was started
+ *  with: `new-session -A` applies `-e` only when it creates one. False when tmux does not say. */
+export const tmuxStartedHere = (id: string): boolean => {
+  const port = tmuxQuick(["show-environment", "-t", tmuxSessionTarget(id), SERVER_PORT_ENV]);
+  return port.status === 0 && parseTmuxEnvironment(port.stdout).get(SERVER_PORT_ENV) === ownBindPort();
+};
+
+/** Whether the keys go to the agent's own pane alone. False when tmux does not say. Judged beside a write, as the route is. */
+export const tmuxAgentPaneAlone = (id: string, isRecorded: boolean): boolean => {
+  const pane = tmuxQuick(["display-message", "-p", "-t", tmuxPaneTarget(id), AGENT_PANE_FORMAT]);
+  return pane.status === 0 && isAgentPaneAlone(pane.stdout, isRecorded);
+};
+
 /** The key route without blocking the server: for reads that can wait. */
 export const tmuxKeyRouteAsync = async (id: string): Promise<KeyRoute> => {
   const [pane, clients] = await Promise.all([tmuxAsync(paneProbe(id)), tmuxAsync(clientProbe(id))]);
@@ -828,9 +901,24 @@ export const tmuxKeyRouteAsync = async (id: string): Promise<KeyRoute> => {
 };
 
 /** The visible pane (no history) with its styling, without blocking the server. */
-export const tmuxCaptureVisiblePaneAsync = async (id: string): Promise<string | null> => {
-  const r = await tmuxAsync(["capture-pane", "-p", "-e", "-t", tmuxPaneTarget(id)]);
+export const tmuxCaptureVisiblePaneAsync = async (id: string, timeoutMs?: number): Promise<string | null> => {
+  const r = await tmuxAsync(["capture-pane", "-p", "-e", "-t", tmuxPaneTarget(id)], timeoutMs);
   return r.status === 0 ? r.stdout : null;
+};
+
+export const tmuxCaptureHistoryAsync = (id: string): Promise<string | null> => captureHistory(["-L", SERVER_SOCKET], tmuxPaneTarget(id));
+
+const AGENT_SCREEN_TIMEOUT_MS = 1000;
+
+/** As above, only while that pane is the agent's, judged in the run that captures: a shell's screen says nothing of the
+ *  agent's dialogs. Bounded, for a send that waits on it. psmux cannot be asked whose pane it is. */
+export const tmuxCaptureAgentScreenAsync = async (id: string): Promise<string | null> => {
+  if (tmuxIsPsmux()) return tmuxCaptureVisiblePaneAsync(id, AGENT_SCREEN_TIMEOUT_MS);
+  const isAgents = ["display-message", "-p", "-t", tmuxPaneTarget(id), IS_AGENTS_PANE_FORMAT];
+  const capture = ["capture-pane", "-p", "-e", "-t", tmuxPaneTarget(id)];
+  const r = await tmuxAsync([...isAgents, ";", ...capture], AGENT_SCREEN_TIMEOUT_MS);
+  const [said, ...rows] = r.stdout.split("\n");
+  return r.status === 0 && said === "1" ? rows.join("\n") : null;
 };
 
 // Leave copy-mode without writing a byte to the program: `-X cancel` is a copy-mode command, not a
@@ -909,39 +997,32 @@ export async function tmuxAttachedCountsAsync(): Promise<Map<string, number> | n
 export function parseTmuxSessionActivity(stdout: string): Map<string, number> {
   const activity = new Map<string, number>();
   for (const line of stdout.split("\n")) {
-    const [name, seconds] = line.trim().split(/\s+/);
+    const [name, seconds, typedSeconds] = line.trim().split(/\s+/);
     if (!name?.startsWith(SESSION_PREFIX) || seconds === undefined) continue;
-    const epoch = Number(seconds);
+    const epoch = Math.max(Number(seconds), Number(typedSeconds ?? 0) || 0);
     if (Number.isFinite(epoch)) activity.set(name.slice(SESSION_PREFIX.length), epoch);
   }
   return activity;
 }
 
+// When the host last typed by name, kept on the session so that it outlives this server: only a client's keys move
+// tmux's own time, and a session goes unused for days before it is ended.
+const TYPED_AT_OPTION = "@mulmoterminal_typed";
+const SESSION_ACTIVITY_FORMAT = `#{session_name} #{session_activity} #{${TYPED_AT_OPTION}}`;
+const noteTypedAt = (id: string): string => `set-option -t ${tmuxPaneTarget(id)} ${TYPED_AT_OPTION} ${Math.floor(Date.now() / 1000)}`;
+
 // How long each surviving session has been sitting, in one call (#1478). Null — not an empty map —
 // when tmux could not answer, so a caller can tell "nothing is idle" from "nobody could say"; the
 // list shows no age rather than an invented one.
 export function tmuxSessionActivity(): Map<string, number> | null {
-  const r = tmux(["list-sessions", "-F", "#{session_name} #{session_activity}"]);
+  const r = tmux(["list-sessions", "-F", SESSION_ACTIVITY_FORMAT]);
   return r.status === 0 ? parseTmuxSessionActivity(r.stdout) : null;
 }
 
 /** `tmuxSessionActivity` for a request handler — see `tmuxAttachedCountsAsync`. */
 export async function tmuxSessionActivityAsync(): Promise<Map<string, number> | null> {
-  const r = await tmuxAsync(["list-sessions", "-F", "#{session_name} #{session_activity}"]);
+  const r = await tmuxAsync(["list-sessions", "-F", SESSION_ACTIVITY_FORMAT]);
   return r.status === 0 ? parseTmuxSessionActivity(r.stdout) : null;
-}
-
-/** Parse `#{pane_pid} #{session_name}` rows into pane pid -> our session id. Split out so the
- *  format, which is the one thing that can silently change under us, is asserted by a spec. */
-export function parseTmuxPanePids(stdout: string): Map<number, string> {
-  const panes = new Map<number, string>();
-  for (const line of stdout.split("\n")) {
-    const [pid, name] = line.trim().split(/\s+/, 2);
-    const numeric = Number(pid);
-    if (!Number.isInteger(numeric) || numeric <= 0 || !name?.startsWith(SESSION_PREFIX)) continue;
-    panes.set(numeric, name.slice(SESSION_PREFIX.length));
-  }
-  return panes;
 }
 
 /**
@@ -965,31 +1046,42 @@ export async function tmuxPanePidsAsync(): Promise<Map<number, string> | null> {
   return r.status === 0 ? parseTmuxPanePids(r.stdout) : null;
 }
 
-/** The same listing grouped by session: a session split into panes has a root per pane. Empty, not
- *  null, when tmux holds nothing — no server yet is no sessions, not a failure. */
-export async function tmuxPanePidsBySessionAsync(): Promise<Map<string, number[]> | null> {
-  const r = await tmuxAsync(["list-panes", "-a", "-F", "#{pane_pid} #{session_name}"]);
+// Grouped by session: a session split into panes has a root per pane. Empty, not null, when tmux holds
+// nothing — no server yet is no sessions, not a failure.
+async function panePidsBySession(format: string, linesOf = (stdout: string): string => stdout): Promise<Map<string, number[]> | null> {
+  const r = await tmuxAsync(["list-panes", "-a", "-F", format]);
   if (tmuxHoldsNothing(r)) return new Map<string, number[]>();
-  if (r.status !== 0) return null;
-  const bySession = new Map<string, number[]>();
-  parseTmuxPanePids(r.stdout).forEach((id, pid) => bySession.set(id, [...(bySession.get(id) ?? []), pid]));
-  return bySession;
+  return r.status === 0 ? panesBySession(r.stdout, linesOf(r.stdout)) : null;
 }
 
-/** Parse `#{session_name}<TAB>#{pane_current_path}` rows into the directories our panes stand in.
+/** The same listing grouped by session. `ofAgents` leaves out a shell that the user has beside the agent. */
+export const tmuxPanePidsBySessionAsync = (ofAgents = false): Promise<Map<string, number[]> | null> =>
+  panePidsBySession(ofAgents ? `#{?${IS_AGENTS_PANE_FORMAT},#{pane_pid} #{session_name},}` : "#{pane_pid} #{session_name}");
+
+/** The pane that each session was created with, which is its agent's: psmux runs no recorder that would mark it. A session
+ *  whose agent has ended while the user has another pane open in it has none. Null when psmux could not answer. */
+export const psmuxFirstPanePidsAsync = (): Promise<Map<string, number[]> | null> =>
+  panePidsBySession("#{pane_pid} #{session_name} #{pane_id}", psmuxFirstPaneLines);
+
+/** Where one of our panes stands: null when the multiplexer names no directory for it. */
+export interface PaneCwd {
+  session: string;
+  cwd: string | null;
+}
+
+/** Parse `#{session_name}<TAB>#{pane_current_path}` rows into where our panes stand.
  *  The path is last and tab-separated because it may contain spaces. */
-export function parseTmuxPaneCwds(stdout: string): string[] {
+export function parseTmuxPaneCwds(stdout: string): PaneCwd[] {
   return stdout.split("\n").flatMap((line) => {
     const tab = line.indexOf("\t");
     if (tab === -1 || !line.slice(0, tab).startsWith(SESSION_PREFIX)) return [];
-    const cwd = line.slice(tab + 1).trim();
-    return cwd ? [cwd] : [];
+    return [{ session: line.slice(SESSION_PREFIX.length, tab), cwd: line.slice(tab + 1).trim() || null }];
   });
 }
 
 /** Where every pane of ours is standing now — a plain shell included, which no agent record knows
  *  about. Null when tmux could not answer; empty when it holds nothing. */
-export async function tmuxPaneCwdsAsync(): Promise<string[] | null> {
+export async function tmuxPaneCwdsAsync(): Promise<PaneCwd[] | null> {
   const r = await tmuxAsync(["list-panes", "-a", "-F", "#{session_name}\t#{pane_current_path}"]);
   if (tmuxHoldsNothing(r)) return [];
   return r.status === 0 ? parseTmuxPaneCwds(r.stdout) : null;
@@ -1046,6 +1138,76 @@ export function tmuxHeldSessionIds(): string[] | null {
  *  PR #2002). */
 export async function tmuxHeldSessionIdsAsync(): Promise<string[] | null> {
   return tmuxSessionIdsFrom(await tmuxAsync(["list-sessions", "-F", "#{session_name}"]));
+}
+
+// What tmux says of a flag it does not know, before it runs anything: up to 3.2a the command's usage, later the flag.
+const UNKNOWN_FLAG = /unknown flag -S|usage: paste-buffer/;
+
+// What our client is given goes wherever that client is: to a popup or a prompt over the pane, which no format of tmux
+// tells of. So this names the pane. One run of tmux does all of it in order. It can still end part of the way.
+const typeByName = (id: string, chunk: string, isOpenFormat: string): WriteOutcome => {
+  const plan = typingPlan(chunk, tmuxPaneTarget(id), `mt-write-${randomUUID()}`);
+  const type = (flags: string) =>
+    tmuxQuick(
+      [...plan.load, "if-shell", "-F", "-t", tmuxPaneTarget(id), isOpenFormat, `${noteTypedAt(id)} ; ${plan.typeWith(flags)}`, plan.refuse],
+      plan.input,
+    );
+  // tmux 3.7 rewrites control characters without -S. An older one writes them as they are, and refuses the flag before it writes.
+  const first = type("-S -r -d");
+  const answer = first.status !== 0 && UNKNOWN_FLAG.test(first.stderr) ? type("-r -d") : first;
+  const outcome = typingOutcome(answer);
+  // Not waited for: a tmux that did not answer may take its time over this too.
+  if (outcome !== "written") plan.buffers.forEach((buffer) => void tmuxAsync(["delete-buffer", "-b", buffer]));
+  return outcome;
+};
+
+/** Types into the agent's pane, where it is alone and takes keys. */
+export const tmuxWriteToPane = (id: string, chunk: string): WriteOutcome => typeByName(id, chunk, AGENT_PANE_OPEN_FORMAT);
+
+/** Types to the agent, whatever covers its pane; not into another that the user is on beside it. */
+export const tmuxTypeToAgent = (id: string, chunk: string): WriteOutcome => typeByName(id, chunk, AGENT_READS_FORMAT);
+
+/** Types into the current pane where it is NOT the agent's. */
+export const tmuxTypeBesideAgent = (id: string, chunk: string): WriteOutcome => typeByName(id, chunk, BESIDE_AGENT_READS_FORMAT);
+
+/** Types into the session's current pane, whatever covers it. */
+export const tmuxTypeIntoSession = (id: string, chunk: string): WriteOutcome => typeByName(id, chunk, PANE_READS_FORMAT);
+
+const TMUX_NOT_INSTALLED = /^spawn tmux ENOENT/;
+
+/** The same answer, where no tmux installed is none held: a session there is only its terminal. A tmux that is installed
+ *  and did not answer is still null, whatever `tmuxAvailable` made of it at the start. */
+export async function tmuxHeldIfInstalled(): Promise<string[] | null> {
+  const result = await tmuxAsync(["list-sessions", "-F", "#{session_name}"]);
+  return TMUX_NOT_INSTALLED.test(result.stderr) ? [] : tmuxSessionIdsFrom(result);
+}
+
+/** The sessions whose agent's own pane is still there: a shell the user has beside it keeps the session after the agent has
+ *  ended. Null and none as in `tmuxHeldIfInstalled`. */
+export async function tmuxAgentsHeld(): Promise<string[] | null> {
+  // Asked before anything else has looked for tmux, which one it is would not be known.
+  tmuxAvailable();
+  // psmux starts a pane without the recorder it is known by.
+  const command = tmuxIsPsmux() ? ["list-sessions", "-F", "#{session_name}"] : ["list-panes", "-a", "-F", `#{?${IS_AGENTS_PANE_FORMAT},#{session_name},}`];
+  const result = await tmuxAsync(command);
+  return TMUX_NOT_INSTALLED.test(result.stderr) ? [] : tmuxSessionIdsFrom(result);
+}
+
+// A session's own path moves with the client that attaches to it. An older tmux may not know the one the pane was started in.
+const AGENT_DIRS = ["pane_start_path", "pane_current_path", "session_path"];
+const AGENT_DIRS_FORMAT = AGENT_DIRS.map((name) => `#{${name}}`).join("\t");
+
+/** The directories each agent whose pane is still there is known to be in, by session. Null and none as in
+ *  `tmuxHeldIfInstalled`, and null as well when a directory is named so that the answer cannot be read. psmux does not say, so every session it holds is in here with no directory. */
+export async function tmuxAgentDirs(): Promise<Map<string, string[]> | null> {
+  tmuxAvailable();
+  if (tmuxIsPsmux()) return await tmuxHeldIfInstalled().then((held) => held && new Map(held.map((id) => [id, []])));
+  const result = await tmuxAsync(["list-panes", "-a", "-F", `#{?${IS_AGENTS_PANE_FORMAT},#{session_name}\t${AGENT_DIRS_FORMAT},}`]);
+  if (TMUX_NOT_INSTALLED.test(result.stderr)) return new Map();
+  const rows = tmuxSessionIdsFrom(result)?.map((row) => row.split("\t"));
+  // A name with a tab or a line break in it makes more fields, or fewer.
+  if (!rows?.every((fields) => fields.length === 1 + AGENT_DIRS.length)) return null;
+  return new Map(rows.map(([session = "", ...dirs]) => [session, dirs.filter((dir) => dir !== "")]));
 }
 
 // Ids of sessions that survived (e.g. across a crash), for startup visibility. An unreadable tmux

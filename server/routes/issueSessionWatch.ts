@@ -5,13 +5,6 @@ import type { IssueSession, IssueSessionEnd } from "./issueSessions.js";
 
 export type PrState = "OPEN" | "MERGED" | "CLOSED";
 
-/** The agent's newest hook says it is blocked on the user: claude's Notification, and codex's
- *  PermissionRequest, which arrives under the same name (agents/codex/codex-hook.ts). Any later hook —
- *  the tool running once answered, the turn ending — moves it on. Not the `waiting` flag: that is also
- *  the unread mark, set by a turn that merely ended, while the implementer may be waiting on its
- *  review round, which the server types in. */
-export const waitingOnPermission = (newestHookEvent: string | undefined): boolean => newestHookEvent === "Notification";
-
 /** gh could not be asked, or its answer could not be read — not the same as "no PR". */
 export const PR_UNREADABLE = "unreadable";
 
@@ -27,7 +20,13 @@ export interface ImplementerObservation {
   blocked: boolean;
 }
 
-export type ImplementerEvent = { kind: IssueSessionEnd; pr: number | null; prUnread?: true } | { kind: "blocked" };
+export type ImplementerEvent =
+  | { kind: IssueSessionEnd; pr: number | null; prUnread?: true }
+  | { kind: "blocked" }
+  /** It was interrupted, and the user took it out of the queue before MulmoTerminal went on with it. */
+  | { kind: "dropped" }
+  /** It was interrupted, and the user opened its session before MulmoTerminal went on with it. */
+  | { kind: "reopened"; pr: ImplementerObservation["pr"] };
 
 /** What the watch carries from one pass to the next for an implementer. */
 export interface WatchMemory {
@@ -69,16 +68,24 @@ export function watchStep(observed: ImplementerObservation, memory: WatchMemory)
 
 const prText = (pr: number | null): string => (pr === null ? "its PR" : `its PR #${pr}`);
 
+function prStandingText(pr: ImplementerObservation["pr"]): string {
+  if (pr === PR_UNREADABLE) return "gh could not say how its PR stands.";
+  if (pr === null) return "It has no PR yet.";
+  return `Its PR #${pr.number} ${{ OPEN: "is open", MERGED: "was merged", CLOSED: "was closed without merging" }[pr.state]}.`;
+}
+
 /** The line typed into the session that started the implementer. */
-export function watchMessage(entry: IssueSession, event: ImplementerEvent, running: number, limit: number): string {
+export function watchMessage(entry: IssueSession, event: ImplementerEvent): string {
   const who = `[startIssueSession] ${entry.repo}#${entry.issue} (session ${entry.session})`;
-  const room = `${running} of ${limit} implementers are running`;
+  // Read when the starter is free, which can be much later: how many run by then is not known here.
+  const next = "start the next issue if one is left and a place is free";
   if (event.kind === "blocked")
     return `${who} is waiting for the user in its cell: a question or a permission prompt. Tell the user; do not answer it for them.`;
-  if (event.kind === "merged") return `${who}: ${prText(event.pr)} was merged. ${room}; start the next issue if one is left.`;
-  if (event.kind === "closed")
-    return `${who}: ${prText(event.pr)} was closed without merging. ${room}. Tell the user, and start the next issue if one is left.`;
-  if (event.prUnread)
-    return `${who}: its session ended, and gh could not say how its PR stands. ${room}. Tell the user, and start the next issue if one is left.`;
-  return `${who}: its session ended before ${prText(event.pr)} was merged. ${room}. Tell the user, and start the next issue if one is left.`;
+  if (event.kind === "dropped") return `${who} was interrupted, and the user took it out of the queue, so it is not gone on with; ${next}.`;
+  if (event.kind === "reopened")
+    return `${who} was interrupted, and its session was opened again before MulmoTerminal went on with it. It is left to the user, and you are told no more about it. ${prStandingText(event.pr)} Tell the user, and ${next}.`;
+  if (event.kind === "merged") return `${who}: ${prText(event.pr)} was merged; ${next}.`;
+  if (event.kind === "closed") return `${who}: ${prText(event.pr)} was closed without merging. Tell the user, and ${next}.`;
+  if (event.prUnread) return `${who}: its session ended, and gh could not say how its PR stands. Tell the user, and ${next}.`;
+  return `${who}: its session ended before ${prText(event.pr)} was merged. Tell the user, and ${next}.`;
 }

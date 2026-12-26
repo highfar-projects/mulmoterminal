@@ -3,7 +3,7 @@
 // is nowhere to go, and the board shows the cell without a jump.
 import { uidOfSlotKey } from "../components/cellSlotKey";
 import { onBeforeUnmount, onMounted, shallowRef, type Ref } from "vue";
-import { router } from "../router";
+import { goToGrid, showGridAtChoice } from "./gridCover";
 import { gridShownAtChoice } from "./officeMode";
 import type { GridState } from "../components/gridTabs";
 import { localCellOf } from "../components/localSessionCell";
@@ -19,6 +19,13 @@ export const gridSessionJump = shallowRef<GridSessionJump | null>(null);
 
 const uidOf = (state: GridState, session: string): number | null => localCellOf(state.cells, session)?.uid ?? null;
 
+/** Go to a session's terminal by the grid's own link, which first gives a cell to a session that has none
+ *  and says so when this grid cannot show it. */
+export const openSessionInGrid = (session: string): void => {
+  gridShownAtChoice();
+  void goToGrid({ path: "/terminals", query: { session } });
+};
+
 /** Registered by the grid. `jumpToTerminal` is the grid's own move to a cell by uid. */
 export function useGridSessionJump(state: Ref<GridState>, jumpToTerminal: (uid: number) => void): void {
   const jump: GridSessionJump = {
@@ -26,10 +33,7 @@ export function useGridSessionJump(state: Ref<GridState>, jumpToTerminal: (uid: 
     goTo: (session) => {
       const uid = uidOf(state.value, session);
       if (uid === null) return;
-      if (router.currentRoute.value.name !== "terminals") {
-        gridShownAtChoice();
-        void router.push("/terminals");
-      }
+      showGridAtChoice();
       jumpToTerminal(uid);
     },
     goToSlot: (key) => {

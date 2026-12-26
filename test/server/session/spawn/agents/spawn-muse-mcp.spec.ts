@@ -42,9 +42,11 @@ vi.mock("../../../../../server/agents/muse/muse-mcp.js", async (importOriginal) 
   syncMuseMcpPlugin: () => syncMuseMcpPlugin(),
 }));
 
+vi.mock("../../../../../server/session/activity/dialog-record.js", () => ({ endDialogsOfOldProcess: () => undefined }));
 vi.mock("../../../../../server/session/registry.js", () => ({
   ptys: new Map(),
   claimedMuseSessions: new Set(),
+  museConversations: new Map(),
   rememberMuseSession: vi.fn(),
 }));
 
@@ -58,6 +60,8 @@ vi.mock("../../../../../server/session/bridge-session.js", () => ({
 }));
 vi.mock("../../../../../server/agents/muse/muse-session.js", () => ({
   snapshotMuseSessions: () => Promise.resolve(new Set<string>()),
+}));
+vi.mock("../../../../../server/agents/muse/muse-watch.js", () => ({
   watchForMuseSession: () => Promise.resolve(null),
 }));
 

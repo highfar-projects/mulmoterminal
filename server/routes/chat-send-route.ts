@@ -10,26 +10,27 @@
 // Never forwarded to a remote host: the chat view is not offered on a remote cell.
 import type { Express } from "express";
 import type { AskQuestionEvent } from "../../common/askQuestion.js";
-import { CHAT_DIALOG_OPEN, CHAT_MAX_CHARS, CHAT_TYPED_NOT_SENT } from "../../common/chatSend.js";
+import { CHAT_DIALOG_OPEN, CHAT_MAX_CHARS, CHAT_MAY_BE_TYPED, CHAT_TYPED_NOT_SENT } from "../../common/chatSend.js";
 import { isRecord } from "../../common/isRecord.js";
-import { InputBlockedError, type SendOptions } from "../backends/remoteHost/terminalInput.js";
+import { InputBlockedError, SubmitLostError, type SendOptions } from "../backends/remoteHost/terminalInput.js";
 import { sanitizeTerminalLines } from "../../common/terminalLines.js";
 import { SESSION_ID_RE } from "../config/env.js";
+import { messageOf } from "../errors.js";
 import { requestOriginAllowed } from "./same-origin-guard.js";
-import { admitTypedText } from "./typedTextRequest.js";
+import { admitTypedText, hangUpOf } from "./typedTextRequest.js";
 
 export interface ChatSendRouteDeps {
   openQuestion: (sessionId: string) => Promise<AskQuestionEvent | null>;
-  /** The session's newest hook says it is waiting on a dialog (a permission prompt included). */
-  permissionPending: (sessionId: string) => boolean;
+  /** The session is stopped on a dialog its agent reported (a permission prompt included). */
+  permissionPending: (sessionId: string) => Promise<boolean>;
   /** The session's agent was started and no hook has been heard from it since: it may be at a
    *  login or the trust dialog, which no hook reports (session/agent-startup.ts). */
   atStartupScreen: (sessionId: string) => boolean;
   /** Resolves once the Enter has gone out; rejects when the session has no live terminal here, and
    *  with InputBlockedError when `blocked` says no at either write. */
   sendChat: (sessionId: string, text: string, options: SendOptions) => Promise<unknown>;
-  /** The chat's Stop, typed in the same queue as `sendChat`. Whether the Escape was written. */
-  interruptChat: (sessionId: string) => Promise<boolean>;
+  /** The chat's Stop, typed in the same queue as `sendChat`. Whether the Escape was written: never once `isGivenUp`. */
+  interruptChat: (sessionId: string, isGivenUp: () => boolean) => Promise<boolean>;
   isAllowedOrigin: (origin: string | undefined, remoteAddress: string | undefined) => boolean;
 }
 
@@ -57,8 +58,8 @@ function mountChatInterruptRoute(app: Express, deps: ChatSendRouteDeps): void {
     if (!requestOriginAllowed(req, deps.isAllowedOrigin)) return res.status(HTTP_FORBIDDEN).end();
     const { sessionId } = req.params;
     if (!SESSION_ID_RE.test(sessionId)) return res.status(HTTP_BAD_REQUEST).json({ error: "invalid sessionId" });
-    if (await deps.interruptChat(sessionId)) return res.json({ ok: true });
-    res.status(HTTP_CONFLICT).json({ error: `session ${sessionId} has no live terminal on this host` });
+    if (await deps.interruptChat(sessionId, hangUpOf(res))) return res.json({ ok: true });
+    res.status(HTTP_CONFLICT).json({ error: `session ${sessionId} did not confirm the Escape` });
   });
 }
 
@@ -67,15 +68,16 @@ export function mountChatSendRoute(app: Express, deps: ChatSendRouteDeps): void 
   app.post("/api/terminal/:sessionId/chat", async (req, res) => {
     const request = admitTypedText(req, res, deps.isAllowedOrigin, () => readChatSendRequest(req.params.sessionId, req.body));
     if (!request) return;
+    const isGivenUp = hangUpOf(res);
     // The question lookup may read the disk, so it goes FIRST and the permission state is read after
-    // it, synchronously, as the last thing before the sender writes: a permission hook that arrives
-    // while the lookup is out is then seen, rather than missed by a check made before the wait.
+    // it: a permission hook that arrives while the lookup is out is then seen, rather than missed by a
+    // check made before the wait. The sender itself asks for any other dialog after this.
     const blocked = async (): Promise<boolean> => {
       const question = await deps.openQuestion(request.sessionId);
-      return question !== null || deps.permissionPending(request.sessionId) || deps.atStartupScreen(request.sessionId);
+      return question !== null || (await deps.permissionPending(request.sessionId)) || deps.atStartupScreen(request.sessionId);
     };
     try {
-      await deps.sendChat(request.sessionId, request.text, { blocked, multiline: true });
+      await deps.sendChat(request.sessionId, request.text, { blocked, isGivenUp, multiline: true });
       res.json({ ok: true });
     } catch (err) {
       if (err instanceof InputBlockedError) {
@@ -88,7 +90,7 @@ export function mountChatSendRoute(app: Express, deps: ChatSendRouteDeps): void 
               .json({ error: "a dialog opened before the message was submitted — it is in the terminal's input box", reason: CHAT_TYPED_NOT_SENT })
           : res.status(HTTP_CONFLICT).json({ error: "the session is waiting on a dialog — answer it first", reason: CHAT_DIALOG_OPEN });
       }
-      res.status(HTTP_CONFLICT).json({ error: err instanceof Error ? err.message : String(err) });
+      res.status(HTTP_CONFLICT).json({ error: messageOf(err), ...(err instanceof SubmitLostError ? { reason: CHAT_MAY_BE_TYPED } : {}) });
     }
   });
 }

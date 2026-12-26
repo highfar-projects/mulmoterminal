@@ -331,7 +331,7 @@ so a slug naming nothing that ships is a type error rather than an agent that ca
 reports on how things are configured now. The writing skills are `mulmoterminal-dirs` (per-project
 colours, grid/launcher order, name, font size), `-theme` (custom global colour schemes), `-header`
 (buttons/chips), `-keys` (keymap, copy-on-select, Enter), `-model` (providers, custom agents, accounts), `-notify` (sounds,
-push). Plus `mulmoterminal-bug-report`, `mulmoterminal-decisions`, `mulmoterminal-data-analysis` (CSV to spreadsheet and charts) `mulmoterminal-data-import` (finds public statistics, a Japanese company's annual report or public record (gBizINFO), a Japanese corporation's registered facts and history (corporate numbers), or a Bank of Japan or FRED time series or a US-listed company's annual figures (SEC EDGAR) through `importData`, the user picks the table, report, company or series, shown with its source credited) `mulmoterminal-analysis-guide` (takes someone new to analysis from a worry to a checkable question, hands the computing to data-analysis, and explains the result with a check for over-claiming) `mulmoterminal-video-edit` (cuts, subtitles and telops with ffmpeg) `mulmoterminal-html-plan` (a plan as an HTML page the user decides on, sent back as their next message) and `mulmoterminal-library` (promotes a Library conversation to a memory, rule, plan, issue or skill, or an instruction typed again and again to a rule or skill, or proposes how to tidy one project's memory, after the user approves) and `mulmoterminal-issue-to-merge` (takes an issue through questions, implementation, another session's review rounds via `requestReview`, and the merge) and `mulmoterminal-dispatch-issues` (hands several named issues to implementers that run in parallel through `startIssueSession`, and starts the next as each finishes) and `mulmoterminal-review` (what a reviewer in that loop follows by default: one complete round, every finding with its severity and every site, a verdict line naming the head) and `mulmoterminal-skill-eval` (drafts the test tasks a skill evaluation runs, saved under `~/.mulmoterminal/skill-evals/` after the user approves) and `mulmoterminal-plugin-create` (asks what a plugin should do one question at a time, then scaffolds it from `create-mulmoclaude-plugin`, builds, installs and tries it in this workspace) and `mulmoterminal-app` (calls an app the user names, through `mulmoterminal app`, when the cell was not handed it as a tool).
+push). Plus `mulmoterminal-bug-report`, `mulmoterminal-decisions`, `mulmoterminal-data-analysis` (CSV to spreadsheet and charts) `mulmoterminal-data-import` (finds public statistics, a Japanese company's annual report or public record (gBizINFO), a Japanese corporation's registered facts and history (corporate numbers), or a Bank of Japan or FRED time series or a US-listed company's annual figures (SEC EDGAR) through `importData`, the user picks the table, report, company or series, shown with its source credited) `mulmoterminal-analysis-guide` (takes someone new to analysis from a worry to a checkable question, hands the computing to data-analysis, and explains the result with a check for over-claiming) `mulmoterminal-video-edit` (cuts, subtitles and telops with ffmpeg) `mulmoterminal-html-plan` (a plan as an HTML page the user decides on, sent back as their next message) and `mulmoterminal-library` (promotes a Library conversation to a memory, rule, plan, issue or skill, or an instruction typed again and again to a rule or skill, or proposes how to tidy one project's memory, after the user approves) and `mulmoterminal-issue-to-merge` (takes an issue through questions, implementation, another session's review rounds via `requestReview`, and the merge) and `mulmoterminal-dispatch-issues` (hands several named issues to implementers that run in parallel through `startIssueSession`, and starts the next as each finishes) and `mulmoterminal-review` (what a reviewer in that loop follows by default: one complete round, every finding with its severity and every site, a verdict line naming the head) and `mulmoterminal-skill-eval` (drafts the test tasks a skill evaluation runs, saved under `~/.mulmoterminal/skill-evals/` after the user approves) and `mulmoterminal-plugin-create` (asks what a plugin should do one question at a time, then scaffolds it from `create-mulmoclaude-plugin`, builds, installs and tries it in this workspace) and `mulmoterminal-repo-report` (what a GitHub repository is waiting for, whose turn it is and where its bugs gather, computed by the `collect.mjs` it ships and explained by the agent; started from Insights) and `mulmoterminal-request` (splits what the user wrote in the Overview's request box into issues and queues them, asking through `askUser`) and `mulmoterminal-release-prep` (prepares a repository's next release and asks the user before it goes out; started by the server for a repository that declares `release`) and `mulmoterminal-app` (calls an app the user names, through `mulmoterminal app`, when the cell was not handed it as a tool).
 
 **A setting belongs to exactly one skill.** When you add or change a config key, update that
 skill — not the router, which must stay a table of contents. #1097 is the cautionary tale: it
@@ -342,6 +342,35 @@ monolith that also documented it was missed.
 `-model` have no section and so have no button. Give a new writing skill one, and say in the
 section's own copy what the skill does that the controls above it can't — a button that looks like
 a slower way to do what the UI already does is not pressed.
+
+## Hold the Windows jobs while review rounds are pushing
+
+Every push to a pull request queues Windows jobs, and most of those pushes are superseded by the next
+review round. The `in-review` label holds them back (`.github/workflows/windows-pr.yaml`):
+
+- **Starting a review loop**: once `gh pr checks <N>` lists the PR's checks, run
+  `gh pr edit <N> --add-label in-review`. Not `gh pr create --label`: the two events race, and when the
+  one without the label starts last, the Windows jobs run anyway. The check "Windows held by the
+  in-review label" is then red on purpose — it is not a finding to fix.
+- **At the LGTM**: `gh pr edit <N> --remove-label in-review`. The Windows jobs start on that head without a
+  new push, and the merge does not wait for them (see the next section). One that fails after the merge
+  still needs a fix, in a new pull request.
+- **Never merge with the label on**: the Windows jobs would never run for that pull request.
+- Leave the label out when the change is about Windows (paths, spawning, `fs.watch`), so each round sees it.
+
+## Merging a pull request without asking
+
+The maintainer has agreed in advance to the merge of a pull request you opened yourself, when all of these hold (#4210):
+
+- **The head you merge is the head that was reviewed**: it has an LGTM and nothing was pushed after it. A merge of `main`
+  is a push too. Pass that commit: `gh pr merge <PR> --merge --match-head-commit <sha>`.
+- **CI passed on that head.** Do not wait for the Windows jobs (`test_windows`, `package-smoke (windows-latest)`) or for
+  macOS, which pull requests do not run: the daily runs cover both. One that has already failed counts as a failure.
+- **Nothing under "Items to Confirm / Review" is waiting for a person's decision.** An item that only tells the reader
+  something does not hold the merge.
+
+**Always ask first**, whatever the review said, for a release, a data migration, a change to authentication or
+permissions, and a change to Firestore rules. When it is not clear whether a change is one of these, ask.
 
 ## Publishing a release
 

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { flushPromises } from "@vue/test-utils";
+import { h, nextTick, ref } from "vue";
+import { flushPromises, mount } from "@vue/test-utils";
+import ChatView from "../../../src/components/ChatView.vue";
 import { turn, page, answers, stubFetch, mountChat, restoreChatMocks, useChatClock } from "./chatViewHarness";
 
 // The chat view: a cell's session as a conversation with an input box. What is worth pinning is the
@@ -9,6 +11,10 @@ import { turn, page, answers, stubFetch, mountChat, restoreChatMocks, useChatClo
 
 beforeEach(useChatClock);
 afterEach(restoreChatMocks);
+
+/** Every piece of text drawn, in order: nothing drawn in the wrong place or by mistake is missed. */
+const textsIn = (node: Node): string[] =>
+  node.nodeType === Node.TEXT_NODE ? [node.textContent?.trim() ?? ""].filter(Boolean) : [...node.childNodes].flatMap(textsIn);
 
 describe("ChatView", () => {
   it("sends on Enter, keeps a new line on Shift+Enter, and leaves an IME's Enter alone", async () => {
@@ -213,6 +219,35 @@ describe("ChatView", () => {
     w.unmount();
   });
 
+  // The terminal is mounted first, and a new session's has the keyboard before there is a chat.
+  it.each([
+    [false, '[data-testid="chat-input"]'],
+    [true, ".xterm-helper-textarea"],
+  ])("takes the keyboard from a terminal that already has it, unless it is a peek (peek: %s)", async (peek, holder) => {
+    stubFetch(() => page([]));
+    const chat = { sessionId: "s1", cwd: "/repo", status: "idle" as const, send: async () => "sent" as const, interrupt: async () => true, peek };
+    const shown = ref(false);
+    const cell = mount(() => h("div", [h("textarea", { class: "xterm-helper-textarea" }), shown.value ? h(ChatView, chat) : null]), {
+      attachTo: document.body,
+    });
+    cell.get<HTMLTextAreaElement>(".xterm-helper-textarea").element.focus();
+    shown.value = true;
+    await nextTick();
+    expect(document.activeElement).toBe(cell.get(holder).element);
+    cell.unmount();
+  });
+
+  it("leaves the keyboard with another cell's terminal", async () => {
+    stubFetch(() => page([]));
+    const neighbour = document.body.appendChild(document.createElement("textarea"));
+    neighbour.className = "xterm-helper-textarea";
+    neighbour.focus();
+    const cell = mountChat();
+    expect(document.activeElement).toBe(neighbour);
+    cell.unmount();
+    neighbour.remove();
+  });
+
   it("reads an interrupted turn as stopped, though no hook ever says the turn ended", async () => {
     stubFetch(() =>
       page([
@@ -273,6 +308,103 @@ describe("ChatView", () => {
     expect(w.findAll('[data-testid="chat-user"] > p').map((row) => row.text())).toEqual(["fix it", quoted]);
     expect(w.find('[data-testid="chat-stopped"]').exists()).toBe(false);
     expect(w.find('[data-testid="chat-working"]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  // `unknown` is not drawn, but a cut landing on one still means what follows it is missing. The
+  // words of an interruption are not drawn either: the chat says "Stopped".
+  it.each([
+    ["user", { kind: "user", text: "head" }, ["head", "…cut here"]],
+    ["empty user", { kind: "user", text: "" }, ["…cut here"]],
+    ["assistant", { kind: "assistant", text: "head" }, ["head", "…cut here"]],
+    ["unknown", { kind: "unknown", text: "head" }, ["…cut here"]],
+    ["interruption", { kind: "user", text: "[Request inter", interruption: true }, ["Stopped", "…cut here"]],
+  ])("marks a clipped %s row right where it was cut (#4250)", async (_, row, expected) => {
+    const read = async (clipped: boolean) => {
+      const rows = [
+        { kind: "user", text: "go" },
+        { kind: "assistant", text: "before" },
+        { ...row, clipped },
+        { kind: "user", text: "[Request interrupted by user]", interruption: true },
+        { kind: "assistant", text: "after" },
+      ];
+      stubFetch(() => page([turn(...rows)]));
+      const w = mountChat();
+      await flushPromises();
+      const drawn = textsIn(w.get('[data-testid="chat-scroll"]').element);
+      w.unmount();
+      return drawn;
+    };
+    expect(await read(true)).toEqual(["go", "before", ...expected, "Stopped", "after"]);
+    expect(await read(false)).toEqual(["go", "before", ...expected.slice(0, -1), "Stopped", "after"]);
+  });
+
+  it("marks a clipped tool result once its block is open, after that result and not the next (#4250)", async () => {
+    const rows = [
+      { kind: "user", text: "go" },
+      { kind: "tool", text: "Bash", call: true },
+      { kind: "tool", text: "head of the output", clipped: true },
+      { kind: "tool", text: "Read", call: true },
+      { kind: "tool", text: "all of it" },
+    ];
+    stubFetch(() => page([turn(...rows)]));
+    const w = mountChat();
+    await flushPromises();
+    expect(w.find('[data-testid="cut-here"]').exists()).toBe(false);
+    await w.get('[data-testid="chat-tool-toggle"]').trigger("click");
+    const body = w.findAll('pre, [data-testid="cut-here"]').map((n) => n.text());
+    expect(body).toEqual(["Bash", "head of the output", "…cut here", "Read", "all of it"]);
+    w.unmount();
+  });
+
+  it("says how many tool rows were left out, apart from the tools that follow (#4249)", async () => {
+    const rows = [
+      { kind: "user", text: "go" },
+      { kind: "tool", text: "[earlier tool rows left out: 312]", omitted: 312 },
+      { kind: "tool", text: "Bash", call: true },
+      { kind: "assistant", text: "done" },
+    ];
+    stubFetch(() => page([turn(...rows)]));
+    const w = mountChat();
+    await flushPromises();
+    expect(w.get('[data-testid="tools-omitted"]').text()).toContain("312");
+    expect(w.findAll('[data-testid="chat-tool-toggle"]').map((n) => n.text())).toEqual([expect.stringMatching(/Bash$/)]);
+    w.unmount();
+  });
+
+  it("keeps the opened tools open, and only them, when older ones are left out on the next read (#4249)", async () => {
+    const tool = (text: string) => ({ kind: "tool", text });
+    const said = (text: string) => ({ kind: "assistant", text });
+    const reads = [
+      [{ kind: "user", text: "go" }, tool("old"), said("one"), tool("kept"), said("two"), tool("other")],
+      [
+        { kind: "user", text: "go" },
+        { kind: "tool", text: "[earlier tool rows left out: 1]", omitted: 1 },
+        said("one"),
+        tool("kept"),
+        said("two"),
+        tool("other"),
+      ],
+      [{ kind: "user", text: "go" }, { kind: "tool", text: "[earlier tool rows left out: 2]", omitted: 2 }, said("one"), said("two"), tool("other")],
+    ];
+    let read = 0;
+    stubFetch(() => page([turn(...(reads[read] ?? []))]));
+    const w = mountChat({ status: "working" });
+    await flushPromises();
+    await w.findAll('[data-testid="chat-tool-toggle"]')[1]?.trigger("click");
+    const opened = () => w.findAll("pre").map((n) => n.text());
+    expect(opened()).toEqual(["kept"]);
+    read = 1;
+    await w.setProps({ status: "done" });
+    await flushPromises();
+    expect(w.find('[data-testid="tools-omitted"]').exists()).toBe(true);
+    expect(opened()).toEqual(["kept"]);
+    read = 2;
+    await w.setProps({ status: "working" });
+    await w.setProps({ status: "done" });
+    await flushPromises();
+    expect(w.get('[data-testid="tools-omitted"]').text()).toContain("2");
+    expect(opened()).toEqual([]);
     w.unmount();
   });
 

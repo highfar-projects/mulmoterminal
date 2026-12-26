@@ -4,7 +4,7 @@
 // `terminalSubmit` mapping, not a hardcoded CR (#1148).
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-import { attachDraftInjection } from "../../../../server/session/spawn/draft-injection.js";
+import { attachCodexAutoRun, attachDraftInjection } from "../../../../server/session/spawn/draft-injection.js";
 import type { SessionAgent } from "../../../../common/sessionAgent.js";
 
 const PASTE_START = "\x1b[200~";
@@ -29,6 +29,8 @@ const target = (agent: SessionAgent = "claude") => {
     entry: {
       agent,
       term: {
+        pid: process.pid,
+        _writable: true,
         write: (data: string) => {
           writes.push(data);
           return true;
@@ -51,6 +53,82 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("a first prompt that somebody has been asked to give by now", () => {
+  it.each([
+    ["on time", SUBMIT_MS + 1, 2],
+    ["too late", 0, 0],
+  ])("is typed by claude's scanner only while there is time: %s", (_when, spareMs, writes) => {
+    const { writes: written, entry } = target();
+    const scan = attachDraftInjection({ ...entry, typePromptUntilMs: Date.now() + 3 * TRUST_QUIET_MS + SETTLE_MS + spareMs }, "run me", undefined, () => CR);
+    // A screen that never falls silent, and then is ready.
+    Array.from({ length: (3 * TRUST_QUIET_MS) / 1000 }).forEach(() => {
+      scan("still drawing");
+      vi.advanceTimersByTime(1000);
+    });
+    typeAndSubmit(scan);
+    expect(written).toHaveLength(writes);
+  });
+
+  it("is not typed by codex's scanner either, nor sent once it is too late for the Enter", () => {
+    const late = target("codex");
+    attachCodexAutoRun(Object.assign(late.entry as never, { typePromptUntilMs: Date.now() + 1 }), "run me")("booted");
+    const pasted = target();
+    attachDraftInjection({ ...pasted.entry, typePromptUntilMs: Date.now() + SETTLE_MS + 1 }, "run me", undefined, () => CR)(READY);
+    vi.advanceTimersByTime(TRUST_QUIET_MS);
+    expect([late.writes.length, pasted.writes.length]).toEqual([0, 1]);
+  });
+});
+
+describe("the word that the first prompt was sent", () => {
+  it.each<[string, (entry: ReturnType<typeof target>["entry"]) => (data: string) => void, number]>([
+    ["claude", (entry) => attachDraftInjection(entry, "run me", undefined, () => CR), SETTLE_MS],
+    ["codex", (entry) => attachCodexAutoRun(entry as never, "run me"), 1000],
+  ])("comes for %s with the submit, not with the paste", (_agent, attach, beforePaste_ms) => {
+    const t = target();
+    const [onPromptPasted, onPromptSent] = [vi.fn(), vi.fn()];
+    attach(Object.assign(t.entry, { onPromptPasted, onPromptSent }))(READY);
+    expect(onPromptPasted).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(beforePaste_ms);
+    expect([t.writes.length, onPromptPasted.mock.calls.length, onPromptSent.mock.calls.length]).toEqual([1, 1, 0]);
+    vi.advanceTimersByTime(SUBMIT_MS);
+    expect([t.writes.length, onPromptSent.mock.calls.length]).toEqual([2, 1]);
+  });
+
+  it.each<[string, (entry: ReturnType<typeof target>["entry"]) => (data: string) => void, number]>([
+    ["claude", (entry) => attachDraftInjection(entry, "run me", undefined, () => CR), SETTLE_MS],
+    ["codex", (entry) => attachCodexAutoRun(entry as never, "run me"), 1000],
+  ])("does not come for %s when its terminal closes, which takes writes all the same", (_agent, attach, beforePaste_ms) => {
+    const [closedBefore, closedBetween] = [target(), target()];
+    const onPromptSent = vi.fn();
+    [closedBefore, closedBetween].forEach(({ entry }) => attach(Object.assign(entry, { onPromptSent }))(READY));
+    closedBefore.entry.term._writable = false;
+    vi.advanceTimersByTime(beforePaste_ms);
+    // Open again by the Enter: what was not pasted was not sent.
+    closedBefore.entry.term._writable = true;
+    closedBetween.entry.term._writable = false;
+    vi.advanceTimersByTime(SUBMIT_MS);
+    expect([closedBefore.writes.length, closedBetween.writes.length]).toEqual([2, 2]);
+    expect(onPromptSent).not.toHaveBeenCalled();
+  });
+
+  it("does not come for a draft, nor for a terminal that is gone", () => {
+    const onPromptSent = vi.fn();
+    typeAndSubmit(attachDraftInjection(Object.assign(target().entry, { onPromptSent }), undefined, "edit me", () => CR));
+    const gone = {
+      agent: "claude" as const,
+      onPromptSent,
+      term: {
+        pid: process.pid,
+        write: () => {
+          throw new Error("gone");
+        },
+      },
+    };
+    typeAndSubmit(attachDraftInjection(gone, "run me", undefined, () => CR));
+    expect(onPromptSent).not.toHaveBeenCalled();
+  });
 });
 
 describe("attachDraftInjection", () => {

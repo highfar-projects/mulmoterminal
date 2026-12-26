@@ -28,6 +28,7 @@ import { setActiveKeymap } from "./activeKeymap";
 import { setCockpitLines } from "./cockpitLines";
 import { setCockpitCompact } from "./cockpitCompact";
 import { setHeaderStatusDefaults } from "./headerStatusColors";
+import { setConversationPaneCoversTerminal } from "./conversationPaneCover";
 import { setCopyOnSelect } from "./copyOnSelect";
 import { setFileLinkOpensPane } from "./fileLinkOpensPane";
 import { setCellSendButton } from "./cellSendButton";
@@ -37,6 +38,7 @@ import { setShowLoadAverage } from "./showLoadAverage";
 import { setPaletteSearchBox } from "./paletteSearchBox";
 import { setUsageGauge, setUsageProbeIntervalMinutes } from "./usageGauge";
 import { setRemoteServer } from "./remoteServer";
+import { setMissingDirMode } from "./missingDirMode";
 import { setPlayfulEffects } from "./playfulEffects";
 import { loadPlayfulMedia } from "./playfulMedia";
 import { setConfetti } from "./useConfetti";
@@ -44,16 +46,11 @@ import { botJobsMark, setBotJobs } from "./botJobs";
 import { setDefaultAgent } from "./defaultAgent";
 import { seedLaunchAgentFromConfig } from "./useChatLauncher";
 import { setToolbarPins, toolbarPinsMark } from "./toolbarPins";
-import { setPrWorkdirFooter } from "./prWorkdirFooter";
-import { setAppendSystemPrompt } from "./appendSystemPrompt";
-import { setDecisionDigest } from "./decisionDigest";
-import { setWorklogEnabled, setWorklogIntervalHours } from "./worklog";
-import { setFeedRefreshEnabled, setCalendarSyncEnabled, setRepoInsightsRefreshEnabled } from "./systemTasks";
-import { setSessionIdleReapDays, setSessionReapIntervalHours } from "./sessionReap";
-import { setHeaderConfigSummary } from "./headerConfigSummary";
-import { setGlobalHeaderChips } from "./headerChipsConfig";
-import { setGlobalHeaderButtons } from "./headerButtonsConfig";
 import { postConfigField } from "./postConfigField";
+import { adoptServerSideSettings } from "./adoptServerSideSettings";
+import { configAdopted, noteConfigAdopted } from "./configAdopted";
+import { configWritesTaken, noteConfigWriteTaken } from "./configWrites";
+import { createWholeListSaver } from "./wholeListSaver";
 import { postEntryChange, type EntryChange } from "./configEntryChange";
 import { isEntryProblem } from "../../common/agentEntries";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
@@ -89,12 +86,12 @@ export const currentSoundConfig = (): SoundConfig => ({ kinds: soundKinds.value,
 
 // Adopt the sound settings from a /api/config response. Module-level so loadConfig stays a
 // readable list of assignments rather than growing a third ternary per field.
-function adoptSoundConfig(c: Record<string, unknown>): void {
+function adoptSoundConfig(c: Record<string, unknown>, lists: ListReads): void {
   soundFile.value = typeof c.soundFile === "string" ? c.soundFile : null;
   // A config written before #873 has no soundKinds; the defaults keep it beeping exactly as it
   // did rather than going silent on upgrade.
-  soundKinds.value = Array.isArray(c.soundKinds) ? c.soundKinds.filter(isNotifyKind) : [...DEFAULT_SOUND_KINDS];
-  sounds.value = isRecord(c.sounds) ? readSoundMap(c.sounds) : {};
+  lists.soundKinds(Array.isArray(c.soundKinds) ? c.soundKinds.filter(isNotifyKind) : [...DEFAULT_SOUND_KINDS]);
+  lists.sounds(isRecord(c.sounds) ? readSoundMap(c.sounds) : {});
 }
 
 // Cross-repo PR list's repos — also a SINGLETON, so the settings modal (openable from
@@ -443,10 +440,10 @@ function createPresetManager(presets: Ref<CwdPreset[]>, saving: Ref<boolean>, er
    *  the file's real contents after the change, so this tab ends up agreeing with disk even when
    *  its own copy was empty or stale — which is the point.
    *
-   *  A failed call leaves the list exactly as it was: the directory is simply not recorded, and
+   *  A failed call leaves this tab's list exactly as it was, whether or not the server recorded it, and
    *  the next launch tries again. An adopted answer counts as a local write (`version++`) so a GET
    *  already in flight cannot re-adopt the pre-change list over it (#164). Only an ADOPTED one: a
-   *  failed call wrote nothing, and bumping anyway made the config read's retry discard the good
+   *  failed call brought no list, and bumping anyway made the config read's retry discard the good
    *  list it brought, leaving the launcher empty. */
   const mutateOneOnServer: MutateOneOnServer = async (url, body, adoptExtra) => {
     try {
@@ -495,19 +492,11 @@ async function savePushEnabled(on: boolean): Promise<boolean> {
   return r.ok;
 }
 // Persist the cross-repo PR list's repos (partial update, other fields untouched).
-async function savePrRepos(next: string[]): Promise<boolean> {
-  const r = await postConfigField("prRepos", next);
-  if (r.ok) prRepos.value = stringsOf(r.value);
-  return r.ok;
-}
+const { save: savePrRepos, edited: editedPrRepos, startRead: startReadPrRepos } = createWholeListSaver("prRepos", prRepos, stringsOf);
 // Persist the self-hosted GitLab hosts. The server drops anything that is not a bare hostname, so
 // the echo is what lands here rather than what was sent — a rejected entry has to disappear from
 // the list, not sit there looking saved.
-async function saveGitlabHosts(next: string[]): Promise<boolean> {
-  const r = await postConfigField("gitlabHosts", next);
-  if (r.ok) gitlabHosts.value = stringsOf(r.value);
-  return r.ok;
-}
+const { save: saveGitlabHosts, edited: editedGitlabHosts, startRead: startReadGitlabHosts } = createWholeListSaver("gitlabHosts", gitlabHosts, stringsOf);
 
 // The settings that are PUSHED into other modules rather than held as refs here. Grouped for the
 // same reason as adoptSoundConfig: loadConfig should read as what the config decides, not as the
@@ -528,6 +517,7 @@ function applyGlobalSettings(c: Record<string, unknown>, pinsMark: number, jobsM
   setCopyOnSelect(c.copyOnSelect);
   setQuestionPaneEnabled(c.questionPaneEnabled);
   setFileLinkOpensPane(c.fileLinkOpensPane);
+  setConversationPaneCoversTerminal(c.conversationPaneCoversTerminal);
   setCellSendButton(c.cellSendButton);
   // Whether a cell may comment on the issue it is working on (#979). Off unless opted in.
   setIssueWorkComments(c.issueWorkComments);
@@ -538,6 +528,7 @@ function applyGlobalSettings(c: Record<string, unknown>, pinsMark: number, jobsM
   setUsageProbeIntervalMinutes(c.usageProbeIntervalMinutes);
   setPaletteSearchBox(c.paletteSearchBox);
   setRemoteServer(c.remoteServer);
+  setMissingDirMode(c.missingDir);
   setPlayfulEffects(c.playfulEffects);
   void loadPlayfulMedia();
   setConfetti(c.confetti);
@@ -569,46 +560,27 @@ function applyGlobalSettings(c: Record<string, unknown>, pinsMark: number, jobsM
   refreshTheme();
 }
 
-// The settings this browser only DISPLAYS — the server is what acts on each of them. They still
-// have to be adopted, because Settings shows and writes them; before there were controls, nothing
-// on this side had a reason to know their values.
-function adoptServerSideSettings(c: Record<string, unknown>): void {
-  setHeaderConfigSummary(c);
-  setGlobalHeaderChips(c.chips);
-  setGlobalHeaderButtons(c.buttons);
-  setPrWorkdirFooter(c.prWorkdirFooter);
-  setAppendSystemPrompt(c.appendSystemPrompt);
-  setDecisionDigest(c.decisionDigest);
-  setWorklogEnabled(c.worklogEnabled);
-  setWorklogIntervalHours(c.worklogIntervalHours);
-  setFeedRefreshEnabled(c.feedRefreshEnabled);
-  setCalendarSyncEnabled(c.calendarSyncEnabled);
-  setRepoInsightsRefreshEnabled(c.repoInsightsRefreshEnabled);
-  setSessionIdleReapDays(c.sessionIdleReapDays);
-  setSessionReapIntervalHours(c.sessionReapIntervalHours);
-}
-
 // The user's own lists, adopted together — grouped like the sound and repo fields above.
 //
 // Each is filtered by the SAME guard its own save path uses. They used to differ: a save
 // validated, the load on every page open did not.
-function adoptListConfig(c: Record<string, unknown>): void {
-  launchers.value = listOf(c.launchers, isLauncher);
+function adoptListConfig(c: Record<string, unknown>, lists: ListReads): void {
+  lists.launchers(listOf(c.launchers, isLauncher));
   customAgents.value = listOf(c.customAgents, isCustomAgent);
   gridOrders.value = sanitizeGridOrders(c.gridOrders);
   paletteAliases.value = sanitizePaletteAliases(c.paletteAliases);
   paletteFavorites.value = sanitizePaletteFavorites(c.paletteFavorites);
   accounts.value = listOf(c.accounts, isAgentAccount);
   tokenRotation.value = sanitizeTokenRotation(c.tokenRotation);
-  quickCommands.value = listOf(c.quickCommands, isQuickCommand);
-  userMcpServers.value = listOf(c.userMcpServers, isUserMcpServer);
+  lists.quickCommands(listOf(c.quickCommands, isQuickCommand));
+  lists.userMcpServers(listOf(c.userMcpServers, isUserMcpServer));
 }
 
 // The repo fields, adopted together — like adoptSoundConfig, so loadConfig keeps reading as a list
 // of facts rather than growing a ternary per field.
-function adoptRepoConfig(c: Record<string, unknown>): void {
-  prRepos.value = stringsOf(c.prRepos);
-  gitlabHosts.value = stringsOf(c.gitlabHosts);
+function adoptRepoConfig(c: Record<string, unknown>, lists: ListReads): void {
+  lists.prRepos(stringsOf(c.prRepos));
+  lists.gitlabHosts(stringsOf(c.gitlabHosts));
   repoDirs.value = isRecord(c.repoDirs) ? readRepoDirs(c.repoDirs) : {};
 }
 
@@ -625,16 +597,18 @@ const readRepoDirs = (raw: Record<string, unknown>): Record<string, string> => {
 // replacing it: this is called with one repo's answer, and a whole-map write would drop every
 // other repo's choice.
 async function saveRepoDir(repo: string, dir: string): Promise<boolean> {
-  const r = await postConfigField("repoDirs", { ...repoDirs.value, [repo]: dir });
+  // Nothing to merge into yet, so the write would be the whole map.
+  if (!configAdopted.value) return false;
+  const r = await postConfigField("repoDirs", { ...repoDirs.value, [repo]: dir }, { explain: false });
   if (r.ok) repoDirs.value = isRecord(r.value) ? readRepoDirs(r.value) : repoDirs.value;
   return r.ok;
 }
 // Persist the cell-launcher commands (partial update).
-async function saveLaunchers(next: Launcher[]): Promise<boolean> {
-  const r = await postConfigField("launchers", next);
-  if (r.ok) launchers.value = Array.isArray(r.value) ? r.value.filter(isLauncher) : [];
-  return r.ok;
-}
+const {
+  save: saveLaunchers,
+  edited: editedLaunchers,
+  startRead: startReadLaunchers,
+} = createWholeListSaver("launchers", launchers, (echo) => listOf(echo, isLauncher));
 // Add or remove ONE custom agent or account (#2620), against the list on disk — a tab sending its
 // whole list would drop an entry added elsewhere since it loaded, as the palette favorites below say.
 async function changeCustomAgents(action: "add" | "remove", payload: Record<string, unknown>): Promise<EntryChange> {
@@ -658,6 +632,7 @@ async function setPaletteFavorite(key: string, favorite: boolean): Promise<boole
     });
     if (!res.ok) return false;
     const saved: unknown = await res.json();
+    noteConfigWriteTaken();
     paletteFavorites.value = sanitizePaletteFavorites(isRecord(saved) ? saved.paletteFavorites : undefined);
     return true;
   } catch {
@@ -665,41 +640,68 @@ async function setPaletteFavorite(key: string, favorite: boolean): Promise<boole
   }
 }
 // Persist which kinds of push to send (partial update).
-async function savePushKinds(next: PushKind[]): Promise<boolean> {
-  const r = await postConfigField("pushKinds", next);
-  if (r.ok) pushKinds.value = Array.isArray(r.value) ? r.value.filter(isPushKind) : [];
-  return r.ok;
-}
+const {
+  save: savePushKinds,
+  edited: editedPushKinds,
+  startRead: startReadPushKinds,
+} = createWholeListSaver("pushKinds", pushKinds, (echo) => (Array.isArray(echo) ? echo.filter(isPushKind) : []));
 // Persist which moments beep (partial update).
-async function saveSoundKinds(next: NotifyKind[]): Promise<boolean> {
-  const r = await postConfigField("soundKinds", next);
-  if (r.ok) soundKinds.value = Array.isArray(r.value) ? r.value.filter(isNotifyKind) : [];
-  return r.ok;
-}
+const {
+  save: saveSoundKinds,
+  edited: editedSoundKinds,
+  startRead: startReadSoundKinds,
+} = createWholeListSaver("soundKinds", soundKinds, (echo) => (Array.isArray(echo) ? echo.filter(isNotifyKind) : []));
 // Persist the per-kind sounds (partial update). The whole map goes each time — the server
 // merges by FIELD, not by key, so sending one kind would drop the others.
-async function saveSounds(next: SoundMap): Promise<boolean> {
-  const r = await postConfigField("sounds", next);
-  if (r.ok) sounds.value = isRecord(r.value) ? readSoundMap(r.value) : {};
-  return r.ok;
-}
+const {
+  save: saveSounds,
+  edited: editedSounds,
+  startRead: startReadSounds,
+} = createWholeListSaver("sounds", sounds, (echo) => (isRecord(echo) ? readSoundMap(echo) : {}));
 // Persist the phone quick commands (partial update).
-async function saveQuickCommands(next: QuickCommand[]): Promise<boolean> {
-  const r = await postConfigField("quickCommands", next);
-  if (r.ok) quickCommands.value = Array.isArray(r.value) ? r.value.filter(isQuickCommand) : [];
-  return r.ok;
-}
+const {
+  save: saveQuickCommands,
+  edited: editedQuickCommands,
+  startRead: startReadQuickCommands,
+} = createWholeListSaver("quickCommands", quickCommands, (echo) => listOf(echo, isQuickCommand));
 // Persist the user MCP servers (partial update).
-async function saveUserMcpServers(next: UserMcpServer[]): Promise<boolean> {
-  const r = await postConfigField("userMcpServers", next);
-  if (r.ok) userMcpServers.value = Array.isArray(r.value) ? r.value.filter(isUserMcpServer) : [];
-  return r.ok;
-}
+const {
+  save: saveUserMcpServers,
+  edited: editedUserMcpServers,
+  startRead: startReadUserMcpServers,
+} = createWholeListSaver("userMcpServers", userMcpServers, (echo) => listOf(echo, isUserMcpServer));
+
+// What the Settings lists are edited through, as one object for the same reason as the sounds below.
+const settingsLists = {
+  editedPrRepos,
+  savePrRepos,
+  editedLaunchers,
+  saveLaunchers,
+  editedQuickCommands,
+  saveQuickCommands,
+  editedUserMcpServers,
+  saveUserMcpServers,
+  editedGitlabHosts,
+  saveGitlabHosts,
+};
 
 // The notification-sound settings, as one object: every part is a module-level singleton or
 // saver already, and listing all six in the return below is what pushed useAppConfig past its
 // line budget without saying anything a reader needed.
-const soundSettings = { soundFile, soundKinds, sounds, saveSound, saveSoundKinds, saveSounds };
+const soundSettings = { soundFile, soundKinds, sounds, editedSoundKinds, editedSounds, saveSound, saveSoundKinds, saveSounds };
+
+// Each list saved whole, as one config read may set it.
+const startListReads = () => ({
+  soundKinds: startReadSoundKinds(),
+  sounds: startReadSounds(),
+  pushKinds: startReadPushKinds(),
+  prRepos: startReadPrRepos(),
+  gitlabHosts: startReadGitlabHosts(),
+  launchers: startReadLaunchers(),
+  quickCommands: startReadQuickCommands(),
+  userMcpServers: startReadUserMcpServers(),
+});
+type ListReads = ReturnType<typeof startListReads>;
 
 /** What one config read has to reach that is not module-level state: the per-call refs and the
  *  preset manager's version coordination. Passed in rather than closed over so the read itself can
@@ -735,10 +737,12 @@ type ConfigRead = (attempt: ReadAttempt) => Promise<boolean>;
 function createConfigReader({ defaultCwd, snapshotVersion, adoptServerPresets, migrateLegacyRecents, afterRead }: ConfigReaderDeps): ConfigRead {
   return async function readConfig({ signal, stale }: ReadAttempt): Promise<boolean> {
     const version = snapshotVersion();
+    const writesBefore = configWritesTaken();
     // Taken BEFORE the request, like `version` above and for a sibling reason: this answer must not
     // undo a toolbar-pin save that lands while it is in flight (CodeRabbit, PR #1991).
     const pinsMark = toolbarPinsMark();
     const jobsMark = botJobsMark(); // the same race, for the bot-jobs switch
+    const lists = startListReads(); // and for every list saved whole
     let res: Response;
     try {
       res = await fetchWithTimeout("/api/config", { signal });
@@ -753,6 +757,7 @@ function createConfigReader({ defaultCwd, snapshotVersion, adoptServerPresets, m
       // adopting now would put the older config back (Codex on #1771). The abort covers the
       // request itself; this covers a response that had already landed when it fired.
       if (stale()) return true;
+      if (writesBefore !== configWritesTaken()) return await readConfig({ signal, stale });
       if (!isRecord(body)) return true;
       const c = body;
       defaultCwd.value = typeof c.cwd === "string" ? c.cwd : null;
@@ -763,13 +768,14 @@ function createConfigReader({ defaultCwd, snapshotVersion, adoptServerPresets, m
       document.title = windowTitleFor(c.wsl === true);
       storiesRoots.value = readStoriesRoots(c.storiesRoots);
       adoptServerPresets(c.cwdPresets, version);
-      adoptSoundConfig(c);
+      adoptSoundConfig(c, lists);
       pushEnabled.value = c.pushEnabled === true;
-      pushKinds.value = listOf(c.pushKinds, isPushKind);
-      adoptRepoConfig(c);
-      adoptListConfig(c);
+      lists.pushKinds(listOf(c.pushKinds, isPushKind));
+      adoptRepoConfig(c, lists);
+      adoptListConfig(c, lists);
       applyGlobalSettings(c, pinsMark, jobsMark);
       adoptServerSideSettings(c);
+      noteConfigAdopted();
       await migrateLegacyRecents();
       // Asked again after that await: a view that went away during it must not start a check.
       if (stale()) return true;
@@ -936,7 +942,6 @@ export function useAppConfig() {
     configUnavailable,
     prRepos,
     gitlabHosts,
-    saveGitlabHosts,
     repoDirs,
     saveRepoDir,
     launchers,
@@ -949,8 +954,10 @@ export function useAppConfig() {
     quickCommands,
     userMcpServers,
     ...soundSettings,
+    ...settingsLists,
     pushEnabled,
     pushKinds,
+    editedPushKinds,
     saving,
     error,
     loadConfig,
@@ -961,12 +968,8 @@ export function useAppConfig() {
     pruneMissingPresets,
     savePushEnabled,
     savePushKinds,
-    savePrRepos,
-    saveLaunchers,
     changeCustomAgents,
     changeAccounts,
     setPaletteFavorite,
-    saveQuickCommands,
-    saveUserMcpServers,
   };
 }

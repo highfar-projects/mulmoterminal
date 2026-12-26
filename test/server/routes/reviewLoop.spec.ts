@@ -4,6 +4,7 @@
 // head and every CI check passing, and nothing less.
 import { describe, it, expect } from "vitest";
 import {
+  isAwaitedReviewer,
   lgtmCountOn,
   loopKey,
   parseEndRequest,
@@ -36,11 +37,23 @@ const loopWith = (rounds: ReviewRound[], extra: Partial<ReviewLoop> = {}): Revie
   workspace: null,
   rounds,
   running: false,
+  launches: 0,
   ...extra,
 });
 const request = { author: AUTHOR, reviewer: REVIEWER, head: HEAD };
 
 describe("parseReviewRequest / parseEndRequest", () => {
+  it("names another forge's repository in its commands as it is", () => {
+    const facts = { repo: "gitlab.com/group/repo", pr: 7, head: HEAD, round: 1, maxRounds: 3, skill: "s" };
+    expect(reviewPrompt(facts as Parameters<typeof reviewPrompt>[0])).toContain("gh pr diff 7 -R gitlab.com/group/repo.");
+  });
+
+  it("knows a repository named with its host as the same one", () => {
+    expect(parseReviewRequest({ repo: "github.com/Owner/repo", pr: 7 })).toMatchObject({ repo: "Owner/repo" });
+    expect(parseEndRequest({ repo: "github.com/Owner/repo", pr: 7 })).toMatchObject({ repo: "Owner/repo" });
+    expect(parseEndRequest({ repo: "gitlab.com/group/repo", pr: 7 })).toMatchObject({ repo: "gitlab.com/group/repo" });
+  });
+
   it("accepts a repository, a PR number and a reviewer session", () => {
     expect(parseReviewRequest({ repo: " owner/repo ", pr: 7, reviewer: REVIEWER })).toEqual({ ok: true, repo: "owner/repo", pr: 7, reviewer: REVIEWER });
     expect(parseEndRequest({ repo: "owner/repo", pr: 7 })).toEqual({ ok: true, repo: "owner/repo", pr: 7 });
@@ -98,6 +111,8 @@ describe("roundRefusal", () => {
     ["another author's loop", loopWith([], { author: OTHER }), /Another session/],
     ["another reviewer on the PR", loopWith([], { reviewer: OTHER }), /one reviewer stays with one PR/],
     ["a round still running", loopWith([], { running: true }), /still running/],
+    ["a round of a reviewer that has ended, whoever is named", loopWith([], { running: true, reviewer: "" }), /Round 1 of .* is still running/],
+    ["a round that is being described", loopWith([{ head: HEAD, verdict: "lgtm" }], { running: true, describing: true }), /Round 1 of .* has just ended/],
     [
       "the round limit",
       loopWith([
@@ -169,12 +184,13 @@ describe("reviewPrompt", () => {
     const prompt = reviewPrompt({ ...facts, skill: "my-plugin:deep-review" });
     expect(prompt).toContain("Follow the my-plugin:deep-review skill");
     expect(prompt).toContain("this message wins");
-    expect(prompt).toContain("gh pr comment 7 -R owner/repo");
+    expect(prompt).toContain("gh pr comment 7 -R github.com/owner/repo");
   });
 
   it("names the PR, the head, and both verdict lines in a form the parser reads", () => {
     const prompt = reviewPrompt(facts);
-    expect(prompt).toContain(`gh pr diff 7 -R owner/repo`);
+    expect(prompt).toContain(`gh pr diff 7 -R github.com/owner/repo`);
+    expect(prompt).toContain("gh pr view 7 -R github.com/owner/repo");
     expect(prompt).toContain(HEAD);
     const lines = [...prompt.matchAll(/REVIEW VERDICT: [A-Z ]+ \(head [0-9a-f]+\)/g)].map((match) => match[0]);
     expect(lines.map((line) => parseVerdictLine(line))).toEqual([
@@ -207,12 +223,23 @@ describe("reviewPrompt", () => {
 });
 
 describe("roundEndMessage", () => {
+  const MERGE = `gh pr merge ${loopWith([]).pr} -R github.com/${loopWith([]).repo} --merge --match-head-commit ${HEAD}`;
   const ended = (
     rounds: ReviewRound[],
     now: { open?: boolean; head: string; ci: "passing" | "pending" | "failing" | "none" } | null,
     timedOut = false,
     settings = SETTINGS,
-  ) => roundEndMessage({ loop: loopWith(rounds), settings, now: now && { open: true, ...now }, timedOut });
+    reviewer = loopWith([]).reviewer,
+  ) => roundEndMessage({ loop: { ...loopWith(rounds), reviewer }, settings, now: now && { open: true, ...now }, timedOut });
+
+  it("sends the author to the PR's comments for the review of a reviewer that has ended", () => {
+    const now = { head: HEAD, ci: "passing" } as const;
+    const rounds: ReviewRound[] = [{ head: HEAD, verdict: "changes" }];
+    expect(ended(rounds, now)).toMatch(/waitForSessionReply/);
+    const message = ended(rounds, now, false, SETTINGS, "");
+    expect(message).toContain(`gh pr view ${loopWith([]).pr} -R github.com/${loopWith([]).repo} --comments`);
+    expect(message).not.toMatch(/waitForSessionReply/);
+  });
 
   it("never invites a merge of a PR that closed or merged during the round", () => {
     const message = ended([{ head: HEAD, verdict: "lgtm" }], { open: false, head: HEAD, ci: "passing" });
@@ -224,15 +251,19 @@ describe("roundEndMessage", () => {
     const message = ended([{ head: HEAD, verdict: "lgtm" }], { head: HEAD, ci: "passing" });
     expect(message).toMatch(/Merge condition met: 1\/1 LGTM on the current head/);
     expect(message).toMatch(/endReview/);
+    // It can be read much later, when the PR has moved: it names what may be merged, and what has to hold still.
+    expect(message).toContain(`if its head is still ${HEAD} and every check still passes, you may merge that head (${MERGE})`);
   });
 
   it.each<["passing" | "pending" | "failing" | "none", RegExp]>([
-    ["pending", /CI is pending: merge once every check passes/],
-    ["failing", /CI is failing: merge once every check passes/],
+    ["pending", /CI is pending: wait until every check passes/],
+    ["failing", /CI is failing: wait until every check passes/],
     ["none", /no CI checks are reported yet/],
   ])("holds the merge back while CI is %s", (ci, reason) => {
     const message = ended([{ head: HEAD, verdict: "lgtm" }], { head: HEAD, ci });
     expect(message).toMatch(reason);
+    expect(message).toContain(`(gh pr checks ${loopWith([]).pr} -R github.com/owner/repo --watch)`);
+    expect(message).toContain(`if its head is still ${HEAD} by then, you may merge that head (${MERGE})`);
     expect(message).not.toMatch(/Merge condition met/);
   });
 
@@ -288,5 +319,22 @@ describe("roundEndMessage", () => {
 
   it("is one line", () => {
     expect(ended([{ head: HEAD, verdict: "changes" }], { head: HEAD, ci: "passing" })).not.toMatch(/\n/);
+  });
+});
+
+// Such a reviewer is kept running with no browser open (#4310).
+describe("isAwaitedReviewer", () => {
+  const started = loopWith([], { workspace: "/review/7" });
+  const everyone = (): boolean => true;
+  it.each([
+    ["one MulmoTerminal started, its author running", [started], REVIEWER, everyone, true],
+    ["one whose author is gone", [started], REVIEWER, (id: string) => id !== AUTHOR, false],
+    ["one that has ended, a shell left beside it", [started], REVIEWER, (id: string) => id !== REVIEWER, false],
+    ["the user's own session", [loopWith([], { workspace: null })], REVIEWER, everyone, false],
+    ["another session", [started], OTHER, everyone, false],
+    ["the author", [started], AUTHOR, everyone, false],
+    ["one whose review has ended", [], REVIEWER, everyone, false],
+  ])("%s", (_what, loops, session, isRunning, expected) => {
+    expect(isAwaitedReviewer(loops, session, isRunning)).toBe(expected);
   });
 });

@@ -88,7 +88,7 @@ describe("a worktree row", () => {
     expect(row.find('[data-testid="wt-busy"]').exists()).toBe(false);
     await row.trigger("click");
     await flushPromises();
-    expect(w.emitted("start")?.[0]).toEqual(["/wt/fix-login"]);
+    expect(w.emitted("start")?.[0]?.[0]).toEqual("/wt/fix-login");
     expect(w.emitted("resume")).toBeUndefined();
   });
 
@@ -102,7 +102,7 @@ describe("a worktree row", () => {
     expect(row.find('[data-testid="wt-resume"]').exists()).toBe(true);
     await row.trigger("click");
     await flushPromises();
-    expect(w.emitted("resume")?.[0]).toEqual([{ id: "s-1", cwd: "/wt/fix-login", agent: "codex" }]);
+    expect(w.emitted("resume")?.[0]?.[0]).toEqual({ id: "s-1", cwd: "/wt/fix-login", agent: "codex" });
     expect(w.emitted("start")).toBeUndefined();
   });
 
@@ -128,7 +128,7 @@ describe("a worktree row", () => {
     await flushPromises();
     await w.find('[data-testid="worktree-reuse"]').trigger("click");
     await flushPromises();
-    expect(w.emitted("start")?.[0]).toEqual(["/wt/fix-login"]);
+    expect(w.emitted("start")?.[0]?.[0]).toEqual("/wt/fix-login");
   });
 
   it("says why a worktree only ever has one session", async () => {
@@ -157,7 +157,7 @@ describe("a worktree row", () => {
     await flushPromises();
     expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining("/wt/fix-login"));
     // A decline never blocks the launch — the session still starts on the host.
-    expect(w.emitted("start")?.[0]).toEqual(["/wt/fix-login"]);
+    expect(w.emitted("start")?.[0]?.[0]).toEqual("/wt/fix-login");
   });
 });
 
@@ -257,7 +257,7 @@ describe("a worktree reached without its row", () => {
     expect(w.find('[data-testid="cell-dir-busy"]').exists()).toBe(false);
     await w.find('[data-testid="cell-dir-input"]').trigger("keydown.enter");
     await flushPromises();
-    expect(w.emitted("start")?.[0]).toEqual(["/wt/fix-login"]);
+    expect(w.emitted("start")?.[0]?.[0]).toEqual("/wt/fix-login");
   });
 
   // The limit is on AGENTS sharing one working tree. A shell is not one — dir-session.ts leaves
@@ -269,7 +269,7 @@ describe("a worktree reached without its row", () => {
     expect(w.find('[data-testid="cell-dir-go"]').attributes("disabled")).toBeUndefined();
     await w.find('[data-testid="cell-dir-input"]').trigger("keydown.enter");
     await flushPromises();
-    expect(w.emitted("start")?.[0]).toEqual(["/wt/fix-login"]);
+    expect(w.emitted("start")?.[0]?.[0]).toEqual("/wt/fix-login");
   });
 
   // The chip fills the field instead of launching, which is what puts the reason on screen — a
@@ -303,7 +303,7 @@ describe("a worktree reached without its row", () => {
     // The workspace chip leads the row, so reach the ordinary directory's by path.
     await launchButtonFor(w, "/repo").trigger("click");
     await flushPromises(); // selectPreset() checks /api/devcontainer/status before emitting start
-    expect(w.emitted("start")?.[0]).toEqual(["/repo"]);
+    expect(w.emitted("start")?.[0]?.[0]).toEqual("/repo");
   });
 
   // The bug this covers: selectPreset (the chip's quick-launch) never called offerDevcontainerIfNeeded
@@ -323,7 +323,7 @@ describe("a worktree reached without its row", () => {
     await launchButtonFor(w, "/repo").trigger("click");
     await flushPromises();
     expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining("/repo"));
-    expect(w.emitted("start")?.[0]).toEqual(["/repo"]);
+    expect(w.emitted("start")?.[0]?.[0]).toEqual("/repo");
   });
 
   // spawn-shell.ts doesn't read the devcontainer flag the way spawn-claude.ts does — offering one
@@ -345,7 +345,7 @@ describe("a worktree reached without its row", () => {
     await launchButtonFor(w, "/repo").trigger("click");
     await flushPromises();
     expect(confirmSpy).not.toHaveBeenCalled();
-    expect(w.emitted("start")?.[0]).toEqual(["/repo"]);
+    expect(w.emitted("start")?.[0]?.[0]).toEqual("/repo");
   });
 });
 
@@ -416,7 +416,7 @@ describe("the resume filter", () => {
     await flushPromises();
     await w.find('[data-testid="cell-resume-filter"]').setValue("parser");
     await w.find('[data-testid="cell-resume-item"]').trigger("click");
-    expect(w.emitted("resume")?.[0]).toEqual([{ id: "s-2", cwd: "/repo", agent: "claude", account: null }]);
+    expect(w.emitted("resume")?.[0]?.[0]).toEqual({ id: "s-2", cwd: "/repo", agent: "claude", account: null });
   });
 });
 
@@ -430,7 +430,7 @@ describe("a resume row", () => {
     const w = mountForm();
     await flushPromises();
     await w.find('[data-testid="cell-resume-item"]').trigger("click");
-    expect(w.emitted("resume")?.[0]).toEqual([{ id: "s-9", cwd: "/repo", agent: "claude", account: null }]);
+    expect(w.emitted("resume")?.[0]?.[0]).toEqual({ id: "s-9", cwd: "/repo", agent: "claude", account: null });
   });
 
   // The case the grid's own list is blind to: the other viewer is a second browser tab or a second
@@ -487,7 +487,7 @@ describe("a resume row whose session is still running", () => {
     const w = mountForm();
     await flushPromises();
     await w.find('[data-testid="cell-resume-item"]').trigger("click");
-    expect(w.emitted("resume")?.[0]).toEqual([{ id: "key-1", cwd: "/repo", agent: "claude", account: null }]);
+    expect(w.emitted("resume")?.[0]?.[0]).toEqual({ id: "key-1", cwd: "/repo", agent: "claude", account: null });
   });
 
   it("says nothing when the server reports no running session", async () => {
@@ -680,7 +680,7 @@ describe("the recent-directory filter", () => {
     await typeInto(w, "acme");
     await w.find('[data-testid="cell-chip-launch"]').trigger("click");
     await flushPromises(); // fork: the chip asks about a devcontainer before it starts
-    expect(w.emitted("start")?.at(-1)).toEqual(["/home/me/clients/acme/api"]);
+    expect(w.emitted("start")?.at(-1)?.[0]).toEqual("/home/me/clients/acme/api");
     await w.find('[data-testid="cell-chip-del"]').trigger("click");
     expect(w.emitted("remove-preset")?.at(-1)).toEqual(["/home/me/clients/acme/api"]);
   });
@@ -1134,7 +1134,7 @@ describe("the resume list follows the Agent Picker", () => {
     expect(asked).toContain("/api/grok/sessions");
     expect(w.find('[data-testid="ri-title"]').text()).toBe("a grok chat");
     await w.find('[data-testid="cell-resume-item"]').trigger("click");
-    expect(w.emitted("resume")?.[0]).toEqual([{ id: "id-a grok chat", cwd: "/repo", agent: "grok", account: null }]);
+    expect(w.emitted("resume")?.[0]?.[0]).toEqual({ id: "id-a grok chat", cwd: "/repo", agent: "grok", account: null });
   });
 
   // A custom agent runs Claude Code, so its history IS Claude's — the same rule that gives it the
@@ -1246,7 +1246,7 @@ describe("creating a worktree", () => {
     expect(startButton(w).text()).toContain("Creating…");
     finish();
     await flushPromises();
-    expect(w.emitted("start")?.at(-1)).toEqual(["/wt/fix-login"]);
+    expect(w.emitted("start")?.at(-1)?.[0]).toEqual("/wt/fix-login");
     expect(startButton(w).text()).toContain("New worktree");
   });
 
@@ -1307,7 +1307,7 @@ describe("creating a worktree", () => {
     await beginCreate(w);
     await flushPromises();
     expect(upBodies.some((b) => b.includes("/wt/fix-login"))).toBe(true);
-    expect(w.emitted("start")?.at(-1)).toEqual(["/wt/fix-login"]);
+    expect(w.emitted("start")?.at(-1)?.[0]).toEqual("/wt/fix-login");
   });
 
   // `hasDevcontainer: false` (or absent) must not even ask — createWorktree's answer is the fast
@@ -1328,7 +1328,7 @@ describe("creating a worktree", () => {
     await beginCreate(w);
     await flushPromises();
     expect(confirmSpy).not.toHaveBeenCalled();
-    expect(w.emitted("start")?.at(-1)).toEqual(["/wt/fix-login"]);
+    expect(w.emitted("start")?.at(-1)?.[0]).toEqual("/wt/fix-login");
   });
 
   it("refuses to launch on an answer that names no worktree", async () => {

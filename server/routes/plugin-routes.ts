@@ -61,6 +61,7 @@ import type {
   SpawnCursorPty,
   SpawnShellCellPty,
 } from "../session/spawn/spawners.js";
+import { noteUserSession } from "../session/user-sessions.js";
 
 export interface PluginRouteDeps {
   spawnClaudePty: SpawnClaudePty;
@@ -194,6 +195,7 @@ const markFailedOnError =
     if (didError) markFailedWorker(sessionId);
   };
 
+// eslint-disable-next-line max-lines-per-function -- fork-only additions on top of upstream; the 17.6.0 merge took it past the limit
 export function mountPluginRoutes(app: Express, deps: PluginRouteDeps): void {
   // Host tool: spawnBackgroundChat. Unlike a plugin (handled by mountAllRoutes'
   // catch-all), it needs server internals — it spawns a brand-new interactive Claude
@@ -232,11 +234,12 @@ export function mountPluginRoutes(app: Express, deps: PluginRouteDeps): void {
       // The session that asked is the one sendToSession lets talk to this one (#3404).
       const caller = sessionIdFromHeader(req.get(SESSION_HEADER));
       if (caller) spawnedSessions.recordSpawn(sessionId, caller);
+      else if (!hidden) noteUserSession(sessionId);
       // Visible: somebody should be able to SEE this session. The browser that asked for it
       // places it immediately (useChatLauncher), and this covers every other caller — an agent
       // calling the tool from another session, with no tab open at all. The mark is cleared the
       // moment any cell attaches, so the browser-placed case does not come back as a duplicate.
-      if (!hidden) markUnplacedSession(sessionId, agent, reveal);
+      if (!hidden) markUnplacedSession(sessionId, agent, reveal, cwd);
       if (hidden) {
         deps.registerBackgroundSession(sessionId);
         // A hidden worker is invisible on purpose, which is exactly why a FAILED one needs a

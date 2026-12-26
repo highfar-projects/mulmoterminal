@@ -1,14 +1,17 @@
 // @vitest-environment node
+/* eslint-disable max-lines -- fork-only additions on top of upstream; the 17.6.0 merge took it past the limit */
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { HOME_SCOPE_SUFFIX } from "../../../../server/config/env.js";
 import {
   tmuxSessionName,
   tmuxSessionTarget,
   tmuxPaneTarget,
   tmuxSessionIdsFrom,
   tmuxHoldsNothing,
+  tmuxKillFrom,
   tmuxNewSessionArgs,
   TMUX_CONF_LINES,
   tmuxConfLinesFor,
@@ -23,7 +26,6 @@ import {
   redrawTargets,
   planMsOverride,
   MS_OVERRIDE_ENTRY,
-  parseTmuxPanePids,
   parseTmuxPaneCwds,
   isScrubbedGlobalEnvEntry,
   tmuxClientUnsetNames,
@@ -33,6 +35,7 @@ import {
   tmuxClientDroppedNames,
 } from "../../../../server/infra/process/tmux";
 import { isPsmuxVersion, psmuxVersionOf, psmuxVtInputFor } from "../../../../server/infra/process/psmux";
+import { parseTmuxPanePids } from "../../../../server/infra/process/tmux-pane-pids.js";
 
 describe("tmuxSessionName", () => {
   it("prefixes the session id", () => {
@@ -88,6 +91,8 @@ const TARGET_BUILDER_FOR: Record<string, string> = {
   "capture-pane": "tmuxPaneTarget",
   "display-message": "tmuxPaneTarget",
   "send-keys": "tmuxPaneTarget",
+  // Measured on tmux 3.6a: its format is that pane's, and what it runs is given a target of its own, checked below.
+  "if-shell": "tmuxPaneTarget",
   "set-option": "tmuxPsmuxSessionTarget",
 };
 
@@ -117,6 +122,14 @@ describe("every tmux target in server/infra/process/tmux.ts is built exactly", (
     expect(wrong).toEqual([]);
   });
 
+  it("targets a pane exactly in a command handed to tmux as one string", () => {
+    const source = readFileSync(TMUX_SOURCE_PATH, "utf8");
+    expect(new Set(source.match(/ -t \$\{[^}]*\}/g))).toEqual(new Set([" -t ${tmuxPaneTarget(id)}"]));
+    expect(source.match(/typingPlan\([^,]*, [^,]*,/g)).toEqual(["typingPlan(chunk, tmuxPaneTarget(id),"]);
+    const typing = readFileSync(TMUX_SOURCE_PATH.replace(/tmux\.ts$/, "tmux-typing.ts"), "utf8");
+    expect(new Set(typing.match(/ -t (?:\$\{[^}]*\}|\S+)/g))).toEqual(new Set([" -t ${pane}"]));
+  });
+
   // The bare name is what the bug was. Nothing may pass it as a target again.
   it("passes no bare session name as a target", () => {
     const bare = lines.filter(({ text }) => text.includes('"-t", tmuxSessionName(')).map(({ line }) => line);
@@ -128,7 +141,7 @@ describe("tmuxNewSessionArgs", () => {
   const args = tmuxNewSessionArgs("id1", "/bin/zsh", ["-lc", "exec codex"], "/proj");
 
   it("targets our isolated tmux server and config", () => {
-    expect(args.slice(0, 4)).toEqual(["-L", "mulmoterminal", "-f", expect.stringMatching(/tmux\.conf$/)]);
+    expect(args.slice(0, 4)).toEqual(["-L", `mulmoterminal${HOME_SCOPE_SUFFIX}`, "-f", expect.stringMatching(/tmux\.conf$/)]);
   });
   it("uses new-session -A (create-or-attach) with the mt- session name and cwd", () => {
     expect(args).toContain("new-session");
@@ -153,10 +166,20 @@ describe("tmuxNewSessionArgs", () => {
   // #3272: agents only. A shell's status is its last command's, so it must not be recorded.
   it("starts the program under the exit recorder only when asked, its argv intact", () => {
     expect(args).not.toContain("/bin/sh");
-    const recording = tmuxNewSessionArgs("id1", "/bin/zsh", ["-lc", "exec codex"], "/proj", {}, { recordExit: true });
+    const recording = tmuxNewSessionArgs(
+      "id1",
+      "/bin/zsh",
+      ["-lc", "exec codex"],
+      "/proj",
+      { MULMOTERMINAL_PORT: "34567", MULMOTERMINAL_SESSION_ID: "abc" },
+      { recordExit: true },
+    );
     const dashdash = recording.indexOf("--");
     expect(recording[dashdash + 1]).toBe("/bin/sh");
     expect(recording.slice(-4)).toEqual(["mt-id1", "/bin/zsh", "-lc", "exec codex"]);
+    // What the user opens beside the program is told so by the session's own environment.
+    const given = ["-e", "MULMOTERMINAL_PORT=34567", "-e", "MULMOTERMINAL_SESSION_ID=abc", "-e", "MULMOTERMINAL_PROCESS=other"];
+    expect(recording.slice(0, dashdash).slice(-given.length)).toEqual(given);
   });
 
   it("passes no -e when there is no per-session environment", () => {
@@ -630,6 +653,15 @@ describe("parseTmuxSessionActivity", () => {
     );
   });
 
+  it("takes the later of a client's keys and what the host typed by name", () => {
+    expect(parseTmuxSessionActivity("mt-a 200 100\nmt-b 100 200\n")).toEqual(
+      new Map([
+        ["a", 200],
+        ["b", 200],
+      ]),
+    );
+  });
+
   it("ignores sessions outside our prefix — the user's own tmux is not ours to list", () => {
     expect(parseTmuxSessionActivity("work 1700000000\nmt-a 1700000001\n")).toEqual(new Map([["a", 1700000001]]));
   });
@@ -663,14 +695,33 @@ describe("parseTmuxPanePids", () => {
 
 // A pane standing in a worktree is what keeps it off the removal list, so a path that is dropped
 // or cut short here offers a worktree somebody's shell is in.
+describe("tmuxKillFrom", () => {
+  it.each<[string, number | null, string]>([
+    ["ended", 0, ""],
+    ["absent", 1, "can't find session: mt-aaaa\n"],
+    ["absent", 1, "no server running on /tmp/tmux-501/mulmoterminal\n"],
+    ["unknown", 1, "error connecting to /tmp/tmux-501/mulmoterminal (Permission denied)\n"],
+    ["unknown", 1, ""],
+    ["unknown", null, "can't find session: mt-aaaa\n"],
+  ])("says %s for status %s and %j", (expected, status, stderr) => {
+    expect(tmuxKillFrom({ status, stderr })).toBe(expected);
+  });
+});
+
 describe("parseTmuxPaneCwds", () => {
   it("keeps our panes' directories whole, spaces included", () => {
     const stdout = ["mt-aaaa\t/repo/wt one", "other\t/elsewhere", "mt-bbbb\t/repo/wt-two"].join("\n");
-    expect(parseTmuxPaneCwds(stdout)).toEqual(["/repo/wt one", "/repo/wt-two"]);
+    expect(parseTmuxPaneCwds(stdout)).toEqual([
+      { session: "aaaa", cwd: "/repo/wt one" },
+      { session: "bbbb", cwd: "/repo/wt-two" },
+    ]);
   });
 
-  it("ignores a row without a tab or without a path", () => {
-    expect(parseTmuxPaneCwds(["", "mt-aaaa /no/tab", "mt-bbbb\t", "mt-cccc\t  "].join("\n"))).toEqual([]);
+  it("ignores a row without a tab, and says of which pane no directory is named", () => {
+    expect(parseTmuxPaneCwds(["", "mt-aaaa /no/tab", "mt-bbbb\t", "mt-cccc\t  "].join("\n"))).toEqual([
+      { session: "bbbb", cwd: null },
+      { session: "cccc", cwd: null },
+    ]);
   });
 });
 

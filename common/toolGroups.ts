@@ -129,6 +129,7 @@ const GROUP_BY_TOOL = new Map<string, ToolGroup>([
   // where the user asks for "open a codex cell in ~/other-repo". Auto-allowed, as it already was
   // in the workspace; the session it opens runs under its own agent's permission prompts.
   ["openCell", "render"],
+  ["askUser", "render"],
 
   // presentCollection RENDERS, but it renders collection data and only makes sense next to
   // manageCollection — a cell offered the view without the store gets a tool it cannot fill.
@@ -304,6 +305,7 @@ export const AUTO_ALLOWED_TOOLS: readonly string[] = [
   "presentBrep",
   "showInPane",
   "requestCheck",
+  "askUser",
   "retouchPhoto",
   "composeLayers",
   "drawVector",

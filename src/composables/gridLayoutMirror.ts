@@ -4,15 +4,17 @@
 // A grid that loads with no sessions HOLDS its writes until the user restores or dismisses the offer:
 // its first change would otherwise overwrite the very copy it is offering.
 import { ref } from "vue";
-import { initialState, LEGACY_KEY, parseGridState, STATE_KEY, type GridState } from "../components/gridTabs";
+import { initialState, LEGACY_KEY, parseGridState, STATE_KEY, type Cell, type GridState } from "../components/gridTabs";
 import { memoryOf, planWrite, withStoredElsewhere, type SaveMemory } from "../components/gridLayoutToWrite";
+import { changeStoredCell } from "../components/storedCellChange";
 import { cellsToOffer, sessionIdsOf, type OfferedCell } from "../components/gridLayoutOffer";
-import { openCellAt } from "./useNewTerminal";
+import { restoreCell } from "./useNewTerminal";
 import { isRecord } from "../../common/isRecord";
 import { isUnknownArray } from "../../common/isUnknownArray";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { officeMode } from "./officeMode";
 import { adoptOfficeGrid, viewOf, withView, type PlaceView } from "../components/officePlace";
+import { openedSince } from "../components/cellOpening";
 import { activityKeyOf } from "../components/remoteCell";
 
 // The grid and the office show one set of cells, and each has its own view of them (officePlace.ts).
@@ -168,6 +170,30 @@ export function saveGridState(state: GridState): boolean {
   return kept;
 }
 
+/** Keep one change of one cell, `after` being this grid with it made, and leave the rest of the stored layout as it is.
+ *  Answers false when only a save of the whole grid will do: nothing is stored, or the browser does not store. */
+export function saveCellChange(cell: Cell, now: Cell | null, after: GridState): boolean {
+  if (refusedGrid) return false;
+  // The office's enlarged cell is not the stored layout's (`stored`).
+  const zoomed = officeMode.value ? null : (after.cells.find((other) => other.uid === after.expanded) ?? null);
+  try {
+    const change = changeStoredCell(localStorage.getItem(STATE_KEY), memory, { cell, now, zoomed, others: after.cells.filter(({ uid }) => uid !== cell.uid) });
+    if (!change) return false;
+    // Another tab's office may have shown a conversation since, which this cell's going says nothing of.
+    // One shown before it had a session left nothing stored, which is then what this tab stored.
+    const wasShown = localStorage.getItem(OFFICE_SHOWN_KEY) === activityKeyOf(cell) && (activityKeyOf(cell) !== null || after.expanded === cell.uid);
+    if (officeMode.value && wasShown) keepOfficeShown(after, after.expanded);
+    localStorage.setItem(STATE_KEY, change.text);
+    memory = change.memory;
+    // What is sent if the browser's copy cannot be read by then.
+    latest = parseGridState(change.text);
+  } catch {
+    return false;
+  }
+  schedule();
+  return true;
+}
+
 function release(): void {
   held = false;
   offeredCells.value = null;
@@ -240,14 +266,14 @@ function withOfficeGrid(state: GridState): GridState {
 
 // Asked again at the moment of restoring: the offer can sit on screen while another tab opens one of
 // its sessions (taking it here would push that tab off it) or closes one (restoring it would bring
-// back what was closed). The sessions still offered now; null when the copy cannot be asked.
-async function offeredNow(): Promise<Set<string> | null> {
+// back what was closed). The cells still offered now, by session; null when the copy cannot be asked.
+async function offeredNow(): Promise<Map<string, OfferedCell> | null> {
   try {
     const answer = await readCopy();
     // A copy the server could not read comes back as no layout; it is not a copy now empty.
     if (!answer || parseGridState(JSON.stringify(answer.layout ?? null)) === null) return null;
     const offered = cellsToOffer(answer.layout, openKeys(), stringsIn(answer.attached));
-    return new Set(offered.flatMap((cell) => activityKeyOf(cell) ?? []));
+    return openedSince(offered, new Map());
   } catch {
     return null;
   }
@@ -263,7 +289,8 @@ export async function restoreOfferedCells(): Promise<void> {
     offeredCells.value = offered;
     return;
   }
-  offered.filter((cell) => still.has(activityKeyOf(cell) ?? "")).forEach((cell) => openCellAt(cell, null));
+  const sessions = new Set(offered.map((cell) => activityKeyOf(cell) ?? ""));
+  [...sessions].flatMap((session) => still.get(session) ?? []).forEach(restoreCell);
   release();
 }
 

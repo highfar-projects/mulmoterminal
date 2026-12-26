@@ -7,7 +7,7 @@
 // The singleton is exported so module-level stores (useCollectionBrowse,
 // useAccountingView) can push routes / read currentRoute without component context.
 // `routes` is exported for unit tests that want a throwaway memory-history router.
-import { createRouter, createWebHistory, type RouteRecordRaw } from "vue-router";
+import { createRouter, createWebHistory, isNavigationFailure, NavigationFailureType, type RouteLocationNormalized, type RouteRecordRaw } from "vue-router";
 import { defineComponent } from "vue";
 import { followRoute, OFFICE_DOCUMENTS_PATH, OFFICE_DOCUMENTS_PLACE, OFFICE_PATH, OFFICE_ROUTE } from "../composables/officeMode";
 
@@ -59,6 +59,8 @@ export const routes: RouteRecordRaw[] = [
   { path: "/usage", name: "usage", component: Stub },
   // The scheduler's tasks and their runs, read-only (#4014).
   { path: "/automations", name: "automations", component: Stub },
+  // Everything waiting on the user, over every project (#4225).
+  { path: "/overview", name: "overview", component: Stub },
   // Full-screen file explorer + editor, rooted at a project dir (?cwd=). Opened from a
   // terminal header's Files button.
   { path: "/files", name: "files", component: Stub },
@@ -73,4 +75,11 @@ export const routes: RouteRecordRaw[] = [
 ];
 
 export const router = createRouter({ history: createWebHistory(), routes });
-router.afterEach((to) => followRoute(to.name, router.options.history.state.returnPath));
+
+/** `afterEach`, without a place that was not gone to: the user chose to stay (askBeforeLeaving.ts), or went elsewhere at once. */
+export function afterArriving(arrived: (to: RouteLocationNormalized) => void): void {
+  router.afterEach((to, _from, failure) => {
+    if (!failure || isNavigationFailure(failure, NavigationFailureType.duplicated)) arrived(to);
+  });
+}
+afterArriving((to) => followRoute(to.name, router.options.history.state.returnPath));

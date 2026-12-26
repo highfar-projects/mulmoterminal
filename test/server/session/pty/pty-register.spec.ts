@@ -9,13 +9,17 @@ import { fakePtyEntry } from "../../../helpers/fakePtyEntry.js";
 // Only the pty table: the real registry hydrates its logs from the user's home on import.
 vi.mock("../../../../server/session/registry.js", () => ({ ptys: new Map() }));
 
-const { registerPty, onPtyRegistered } = await import("../../../../server/session/pty/pty-register.js");
+const reopened = vi.hoisted(() => ({ ids: [] as string[] }));
+vi.mock("../../../../server/session/closed-sessions.js", () => ({ forgetSessionClosed: (id: string) => reopened.ids.push(id) }));
+
+const { registerPty, onPtyRegistered, onSessionOpenedAnew } = await import("../../../../server/session/pty/pty-register.js");
 const { ptys } = await import("../../../../server/session/registry.js");
 
 const entry = (cwd: string): PtyEntry => fakePtyEntry({ cwd });
 
 afterEach(() => {
   onPtyRegistered(null);
+  onSessionOpenedAnew(null);
   ptys.clear();
 });
 
@@ -33,9 +37,24 @@ describe("registerPty", () => {
     ]);
   });
 
+  it("takes back a remembered close of the session, whoever opened it again (#4216)", () => {
+    reopened.ids.length = 0;
+    registerPty("s1", entry("/w/a"));
+    expect(reopened.ids).toEqual(["s1"]);
+  });
+
   it("still records the entry with no listener set", () => {
     registerPty("s1", entry("/w/a"));
     expect(ptys.has("s1")).toBe(true);
+  });
+
+  it("tells of a session whose program was started now, and not of one it attached to", () => {
+    const anew: string[] = [];
+    onSessionOpenedAnew((sessionId) => anew.push(sessionId));
+    registerPty("s1", { ...entry("/w/a"), reattached: true });
+    registerPty("s2", { ...entry("/w/b"), reattached: false });
+    registerPty("s3", { ...entry("/w/c"), reattached: false, mayHaveAttached: true });
+    expect(anew).toEqual(["s2"]);
   });
 
   it("stops telling a listener once it is cleared", () => {

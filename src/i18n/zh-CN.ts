@@ -1,7 +1,9 @@
+import { missingDirZhCN } from "./missingDir/zh-CN";
 import { launchMcpGroupsZhCN } from "./launchMcpGroups/zh-CN";
 import type { Messages } from "./messages";
 import { usageViewZhCN } from "./usageView/zh-CN";
 import { automationsViewZhCN } from "./automationsView/zh-CN";
+import { overviewZhCN } from "./overview/zh-CN";
 import { blueprintsZhCN } from "./blueprints/zh-CN";
 import { tipsZhCN } from "./tips/zh-CN";
 import { commandPaletteZhCN } from "./commandPalette/zh-CN";
@@ -12,7 +14,10 @@ import { screenTabsZhCN } from "./screenTabs/zh-CN";
 import { requestTimeoutZhCN } from "./requestTimeout/zh-CN";
 import { appLauncherZhCN } from "./appLauncher/zh-CN";
 import { gridRestoreZhCN } from "./gridRestore/zh-CN";
+import { noCellZhCN } from "./noCell/zh-CN";
 import { gridDeepLinkZhCN } from "./gridDeepLink/zh-CN";
+import { launchedBehindZhCN } from "./launchedBehind/zh-CN";
+import { leavingScreenZhCN } from "./leavingScreen/zh-CN";
 import { fileHistoryZhCN } from "./fileHistory/zh-CN";
 import { filesRecentZhCN } from "./filesRecent/zh-CN";
 import { dirConfigSaveZhCN } from "./dirConfigSave/zh-CN";
@@ -32,6 +37,7 @@ import { settingsTabLabelsZhCN } from "./settingsTabLabels/zh-CN";
 import { shortcutsZhCN } from "./shortcuts/zh-CN";
 import { filesTreeZhCN } from "./filesTree/zh-CN";
 import { previewCodeCopyZhCN } from "./previewCodeCopy/zh-CN";
+import { terminalHistoryZhCN } from "./terminalHistory/zh-CN";
 import { fileLinksZhCN } from "./fileLinks/zh-CN";
 import { skillsViewZhCN } from "./skillsView/zh-CN";
 import { libraryViewZhCN } from "./libraryView/zh-CN";
@@ -273,6 +279,12 @@ export const zhCN: Messages = {
     common: {
       add: "添加",
       remove: "移除 {name}",
+      limits: {
+        full: "已满（最多 {max} 项）。请先删除一项再添加。",
+        label: "标签太长（最多 {max} 个字符）。",
+        command: "命令太长（最多 {max} 个字符）。",
+        text: "文本太长（最多 {max} 个字符）。",
+      },
     },
 
     dirAppearance: {
@@ -531,8 +543,9 @@ export const zhCN: Messages = {
     runsAtOnceAutoApproved: "{agent} 启动后会立即执行 Issue 正文，并自动批准其工具的使用。任何能编写该 Issue 的人都可以左右它的行为。",
   },
 
+  missingDir: missingDirZhCN,
+
   launch: {
-    dirMissing: "此文件夹不存在，无法在此启动。",
     dirSuggestions: "匹配的文件夹",
     resumeFilterAria: "筛选对话",
     resumeFilterPlaceholder: "按标题筛选",
@@ -585,6 +598,7 @@ export const zhCN: Messages = {
   },
   usageView: usageViewZhCN,
   ...automationsViewZhCN,
+  ...overviewZhCN,
   rowMenu: rowMenuZhCN,
   fileOutline: {
     button: "大纲",
@@ -608,10 +622,14 @@ export const zhCN: Messages = {
   requestTimeout: requestTimeoutZhCN,
   appLauncher: appLauncherZhCN,
   gridRestore: gridRestoreZhCN,
+  noCell: noCellZhCN,
   gridDeepLink: gridDeepLinkZhCN,
+  launchedBehind: launchedBehindZhCN,
+  leavingScreen: leavingScreenZhCN,
   settingsControls: settingsControlsZhCN,
   ...filesTreeZhCN,
   ...previewCodeCopyZhCN,
+  ...terminalHistoryZhCN,
   ...fileLinksZhCN,
   ...skillsViewZhCN,
   ...libraryViewZhCN,

@@ -6,6 +6,7 @@
 // restart. Claude survives the same restart via its HTTP hooks; codex has only this tail.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createCodexSpawner } from "../../../../../server/session/spawn/agents/spawn-codex.js";
+import { codexRolloutsOfOthers, noteOwnCodexRollout } from "../../../../../server/session/codex-rollout-claims.js";
 import { claimedCodexRollouts, ptys } from "../../../../../server/session/registry.js";
 import type { SpawnDeps } from "../../../../../server/session/spawn/spawn-deps.js";
 import { codexPermissionHookOverride } from "../../../../../server/agents/codex/codex-hook.js";
@@ -27,6 +28,8 @@ const mocks = vi.hoisted(() => ({
   writes: [] as string[],
   tracked: [] as { sessionId: string; file: string; mode: unknown }[],
   remembered: [] as { sessionId: string; conversationId: string; cwd: string }[],
+  hooksComeHere: [] as (() => boolean)[],
+  startedHere: vi.fn<(id: string) => boolean>(),
   watcherRuns: 0,
   watcherCancelled: null as (() => boolean) | null,
   // The hydrated session -> rollout mapping, as the WS route's awaited hydration leaves it.
@@ -88,15 +91,25 @@ vi.mock("../../../../../server/session/spawn/agents/codex-open-rollout-recovery.
   findOpenCodexRollout: vi.fn(() => (mocks.probe ? mocks.probe() : Promise.resolve(mocks.openRollout))),
 }));
 
+const isWrittenByAnother = vi.hoisted(() => vi.fn(async () => true));
+const tellsOwnRollout = vi.hoisted(() => vi.fn(() => false));
+vi.mock("../../../../../server/session/spawn/agents/codex-rollout-writer.js", () => ({ isWrittenByAnother, tellsOwnRollout }));
+
 vi.mock("../../../../../server/agents/codex/codex-sessions.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../../../server/agents/codex/codex-sessions.js")>()),
   codexRolloutPath: (_root: string, id: string) => `/codex-root/rollout-${id}.jsonl`,
 }));
 
 vi.mock("../../../../../server/session/activity/codex-activity-track.js", () => ({
-  trackCodexActivity: vi.fn((sessionId: string, file: string, mode: unknown) => {
+  trackCodexActivity: vi.fn((sessionId: string, file: string, mode: unknown, deps: { hooksComeHere: () => boolean }) => {
+    mocks.hooksComeHere.push(deps.hooksComeHere);
     mocks.tracked.push({ sessionId, file, mode });
   }),
+}));
+
+vi.mock("../../../../../server/infra/process/tmux.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../../../server/infra/process/tmux.js")>()),
+  tmuxStartedHere: mocks.startedHere,
 }));
 
 vi.mock("../../../../../server/session/registry.js", async (importOriginal) => ({
@@ -169,6 +182,25 @@ describe("createCodexSpawner", () => {
     expect(ptys.get(SID)?.agent).toBe("codex");
   });
 
+  it("has the watch ask who writes a rollout, for this session and its own terminal", async () => {
+    const { watchForCodexSession } = await import("../../../../../server/agents/codex/codex-session.js");
+    const entry = spawn()(SID, null, null, "/w", false);
+    expect(await vi.mocked(watchForCodexSession).mock.calls.at(-1)?.[2]?.isAnothers?.(OPEN_ROLLOUT)).toBe(true);
+    expect(isWrittenByAnother).toHaveBeenLastCalledWith(SID, entry, OPEN_ROLLOUT);
+  });
+
+  it("has the watch note this session's own rollout only where the answers can tell it", async () => {
+    const { watchForCodexSession } = await import("../../../../../server/agents/codex/codex-session.js");
+    const noteOwn = () => vi.mocked(watchForCodexSession).mock.calls.at(-1)?.[2]?.noteOwn;
+    spawn()(SID, null, null, "/w", false);
+    expect(noteOwn()).toBeUndefined();
+    tellsOwnRollout.mockReturnValueOnce(true);
+    spawn()(SID, null, null, "/w", false);
+    claimedCodexRollouts.add("/codex-root/own.jsonl");
+    noteOwn()?.("/codex-root/own.jsonl");
+    expect([codexRolloutsOfOthers(SID).size, codexRolloutsOfOthers("other").size]).toEqual([0, 1]);
+  });
+
   // #3464: a cold resume reconnects with nothing but the session id, so the grants a server-started
   // codex was spawned with have to come back from the record, or it loses gh, commits and never-ask.
   it("brings a session's sandbox grants back on a cold resume that asks for none", () => {
@@ -205,6 +237,15 @@ describe("createCodexSpawner", () => {
   // The #1536 case: a tmux attach after a server restart. The resume id is rightly withheld (a
   // `codex resume` would start a second process beside the surviving one), so activity has to be
   // re-armed from the hydrated mapping — from the END, or days-old turns would flag the cell.
+  it.each([true, false])("asks tmux whether that session's approvals come to this server: %s", (here) => {
+    mocks.reattached = true;
+    mocks.rollouts.set(SID, { sessionId: SID, conversationId: ROLLOUT_ID, cwd: "/w", startedAt: 1 });
+    mocks.startedHere.mockReturnValue(here);
+    spawn()(SID, null, null, "/w", false);
+    expect(mocks.hooksComeHere.at(-1)?.()).toBe(here);
+    expect(mocks.startedHere).toHaveBeenLastCalledWith(SID);
+  });
+
   it("re-arms activity from the hydrated mapping on a tmux reattach, without a resume argv", () => {
     mocks.reattached = true;
     mocks.rollouts.set(SID, { sessionId: SID, conversationId: ROLLOUT_ID, cwd: "/w", startedAt: 1 });
@@ -282,6 +323,18 @@ describe("createCodexSpawner", () => {
       expect(mocks.tracked).toEqual([]);
       expect(mocks.remembered).toEqual([]);
       expect(mocks.watcherRuns).toBe(1);
+    });
+
+    it.each([
+      { whose: "this session's", owner: SID, adopted: 1 },
+      { whose: "another's", owner: "other", adopted: 0 },
+    ])("adopts one that is already known for $whose: $adopted", async ({ owner, adopted }) => {
+      mocks.openRollout = OPEN_ROLLOUT;
+      claimedCodexRollouts.add(OPEN_ROLLOUT);
+      noteOwnCodexRollout(owner, OPEN_ROLLOUT);
+      spawn()(SID, null, null, "/w", false);
+      await settle();
+      expect(mocks.remembered).toHaveLength(adopted);
     });
 
     it("adopts nothing for a pty replaced while the probe ran", async () => {

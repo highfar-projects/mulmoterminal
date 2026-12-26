@@ -80,23 +80,25 @@ describe("buildRunWsUrl", () => {
 
 describe("buildLaunchWsUrl", () => {
   it("targets /ws/launch with the launcher index + reattach session", () => {
-    const url = buildLaunchWsUrl({ host: "h", secure: false, sessionId: "abc", cwd: "/work/proj", launcher: 2 });
+    const url = buildLaunchWsUrl({ host: "h", secure: false, sessionId: "abc", cwd: "/work/proj", launcher: { index: 2, label: "R & D" } });
     const u = new URL(url);
     expect(u.pathname).toBe("/ws/launch");
     expect(u.searchParams.get("launcher")).toBe("2");
+    expect(u.searchParams.get("label")).toBe('"R & D"');
     expect(u.searchParams.get("session")).toBe("abc");
     expect(u.searchParams.get("cwd")).toBe("/work/proj");
   });
 
   it("fresh launch (null id): no session param, still sends the launcher index", () => {
-    const url = buildLaunchWsUrl({ host: "h", secure: false, sessionId: null, launcher: 0 });
+    const url = buildLaunchWsUrl({ host: "h", secure: false, sessionId: null, launcher: { index: 0, label: "zsh" } });
     const q = new URL(url).searchParams;
     expect(q.has("session")).toBe(false);
     expect(q.get("launcher")).toBe("0");
+    expect(q.get("label")).toBe('"zsh"');
   });
 
   it("uses wss when secure", () => {
-    const url = buildLaunchWsUrl({ host: "h", secure: true, sessionId: null, launcher: 1 });
+    const url = buildLaunchWsUrl({ host: "h", secure: true, sessionId: null, launcher: { index: 1, label: "zsh" } });
     expect(url.startsWith("wss://")).toBe(true);
   });
 
@@ -243,7 +245,7 @@ describe("connWsUrl — endpoint precedence", () => {
   });
 
   it("sends a launcher slot to the launch endpoint", () => {
-    expect(pathOf(connWsUrl(target({ launcher: { index: 2 } }), "abc", HOST, false))).toBe("/ws/launch");
+    expect(pathOf(connWsUrl(target({ launcher: { index: 2, label: "zsh" } }), "abc", HOST, false))).toBe("/ws/launch");
   });
 
   it("sends a command slot to the run endpoint", () => {
@@ -273,9 +275,9 @@ describe("connWsUrl — endpoint precedence", () => {
 
   it("distinguishes the OS shell launcher from a configured one", () => {
     const shell = new URL(connWsUrl(target({ launcher: { shell: true } }), "abc", HOST, false)).searchParams;
-    const indexed = new URL(connWsUrl(target({ launcher: { index: 4 } }), "abc", HOST, false)).searchParams;
+    const indexed = new URL(connWsUrl(target({ launcher: { index: 4, label: "zsh" } }), "abc", HOST, false)).searchParams;
     expect([shell.get("shell"), shell.get("launcher")]).toEqual(["1", null]);
-    expect([indexed.get("shell"), indexed.get("launcher")]).toEqual([null, "4"]);
+    expect([indexed.get("shell"), indexed.get("launcher"), indexed.get("label")]).toEqual([null, "4", '"zsh"']);
   });
 
   it("re-resolves a header button server-side, sending its context rather than a command", () => {
@@ -319,6 +321,28 @@ describe("connWsUrl — endpoint precedence", () => {
       const q = new URL(connWsUrl(target(), "sess-1", HOST, false, size)).searchParams;
       expect([q.get("cols"), q.get("rows")]).toEqual([null, null]);
     }
+  });
+
+  // The cell goes on with a session it had, so one closed meanwhile is not started again (#4216).
+  it("says when a cell goes on with its session, on this machine and on a remote host", () => {
+    const continuesOf = (url: string) => new URL(url).searchParams.get("continues");
+    const cells = [{}, { agent: "codex" }, { agent: "grok" }, { launcher: { shell: true } }, { remoteHost: "lx" }] as const;
+    cells.forEach((over) => expect(continuesOf(connWsUrl(target(over), "sess-1", HOST, false, null, null))).toBe("1"));
+    expect(continuesOf(connWsUrl(target(), "sess-1", HOST, false))).toBeNull();
+    expect(continuesOf(connWsUrl(target(), null, HOST, false, null, null))).toBeNull();
+    const command = { source: "button", buttonId: "diff", label: "Diff", cwd: "/w", session: "s1", agent: "codex", model: "opus" } as const;
+    expect(continuesOf(connWsUrl(target({ command }), "sess-1", HOST, false, null, null))).toBeNull();
+  });
+
+  it("names the user's opening of a session, and then does not say that the cell goes on with it", () => {
+    const asked = (resumeId: string | null, over: Partial<ConnTargetUrlInput> = {}) => {
+      const query = new URL(connWsUrl(target(over), resumeId, HOST, false, null, "opening-1")).searchParams;
+      return [query.get("opening"), query.get("continues")];
+    };
+    expect(asked("sess-1")).toEqual(["opening-1", null]);
+    expect(asked("sess-1", { remoteHost: "lx" })).toEqual(["opening-1", null]);
+    expect(asked(null)).toEqual([null, null]);
+    expect(new URL(connWsUrl(target(), "sess-1", HOST, false)).searchParams.has("opening")).toBe(false);
   });
 
   it("uses wss over https", () => {

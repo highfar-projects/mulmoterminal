@@ -8,13 +8,14 @@ import type { Express } from "express";
 import type { AskQuestionEvent } from "../../../common/askQuestion.js";
 import type { TurnSnapshot } from "../../../common/turnCorrelation.js";
 import type { ReviewSettings } from "../../../common/reviewSettings.js";
-import { mountReviewLoopRoutes } from "../../../server/routes/review-loop-routes.js";
+import { noLoopsKept } from "../../support/noLoopsKept.js";
+import { mountReviewLoopRoutes, type ReviewWorkspaces } from "../../../server/routes/review-loop-routes.js";
 import { DELIVERY_ATTEMPTS } from "../../../server/routes/deliverWhenFree.js";
 import { REVIEW_WAIT_MS, type ReviewLoop } from "../../../server/routes/reviewLoop.js";
-import type { ReviewerStart } from "../../../server/routes/review-loop-routes.js";
 import type { PrReviewState } from "../../../server/git/pr-review-state.js";
 import { createSpawnedSessions, type SpawnedSessions } from "../../../server/session/spawned-sessions.js";
-import { InputBlockedError, type SendOptions } from "../../../server/backends/remoteHost/terminalInput.js";
+import { askingSend } from "../../support/askingSend.js";
+import { InputBlockedError, NotTypedError, SubmitLostError, type SendOptions } from "../../../server/backends/remoteHost/terminalInput.js";
 import { SESSION_HEADER } from "../../../server/backends/files/presentPathRoot.js";
 
 const AUTHOR = "0b7d2c1e-1111-4222-8333-944455556666";
@@ -38,7 +39,7 @@ const openQuestion = vi.fn<(sessionId: string) => Promise<AskQuestionEvent | nul
 const close = vi.fn<(session: string) => boolean>(() => true);
 const WORKSPACE = "/review/owner-repo-pr7";
 /** The reviewer MulmoTerminal starts when a request names none. */
-const startReviewer = vi.fn<(spec: ReviewerStart) => Promise<{ session: string; workspace: string } | string>>();
+const startReviewer = vi.fn<ReviewWorkspaces["start"]>();
 const moveReviewer = vi.fn<(loop: ReviewLoop, head: string) => Promise<string | null>>();
 const dropWorkspace = vi.fn<(loop: ReviewLoop) => Promise<void>>();
 /** Sessions whose agent reported a permission prompt it is still waiting on. */
@@ -52,6 +53,7 @@ let pr: PrReviewState | string;
 let prGate: (() => Promise<void>) | null;
 let sleep: (ms: number) => Promise<void>;
 let agent: string | undefined;
+let unopened = new Set<string>();
 /** Sessions other than the reviewer that are running here. */
 let running: Set<string>;
 let spawned: SpawnedSessions;
@@ -86,14 +88,17 @@ function routes(): { requestRoute: Handler; endRoute: Handler } {
     now: () => (clock_ms += TICK_MS),
     nonce: () => "nonce000",
     loops,
+    ...noLoopsKept,
     settingsOf: async () => settings,
     prState: async () => {
       await prGate?.();
       return pr;
     },
+    isRunning: (session) => running.has(session),
+    runsUnopened: (session) => unopened.has(session),
     agentOf,
-    close,
-    workspaces: { start: startReviewer, move: moveReviewer, drop: dropWorkspace },
+    close: async (session) => close(session),
+    workspaces: { adopt: () => undefined, start: startReviewer, move: moveReviewer, drop: dropWorkspace },
   });
   const requestRoute = map["/api/plugin/requestReview"];
   const endRoute = map["/api/plugin/endReview"];
@@ -117,6 +122,7 @@ const roundsEnded = (count: number): Promise<void> => vi.waitFor(() => expect(ty
 beforeEach(() => {
   // Ends any round a previous test left waiting: its watcher stops once its loop is gone.
   loops.clear();
+  unopened = new Set();
   send.mockReset();
   send.mockImplementation(async () => undefined);
   openQuestion.mockReset();
@@ -128,7 +134,7 @@ beforeEach(() => {
   startReviewer.mockReset();
   startReviewer.mockImplementation(async () => {
     spawned.recordSpawn(REVIEWER2, AUTHOR);
-    return { session: REVIEWER2, workspace: WORKSPACE };
+    return { session: REVIEWER2, workspace: WORKSPACE, clone: "/src/repo" };
   });
   moveReviewer.mockReset();
   moveReviewer.mockImplementation(async () => null);
@@ -230,21 +236,33 @@ describe("a review round", () => {
       throw new InputBlockedError();
     });
     const { requestRoute } = routes();
-    expect(await call(requestRoute, req(BODY))).toMatch(/waiting on a question dialog or a permission prompt; nothing was sent/);
+    expect(await call(requestRoute, req(BODY))).toMatch(/waiting on a question dialog, a permission prompt or a screen of its start.*; nothing was sent/);
     expect(loops.get("owner/repo#7")?.running).toBe(false);
     expect(await call(requestRoute, req(BODY))).toMatch(/Round 1 of/);
   });
 
+  it.each([
+    ["may have been submitted", () => new SubmitLostError(REVIEWER), /Round 1 of.*not certain that it was submitted.*input box/],
+    ["waits for its Enter behind a dialog", () => new InputBlockedError("", true), /Round 1 of.*not submitted yet.*press Enter/],
+  ])("runs a round that %s, once, and counts its reply", async (_what, failure, told) => {
+    send.mockImplementationOnce(async () => {
+      throw failure();
+    });
+    const { requestRoute } = routes();
+    expect(await call(requestRoute, req(BODY))).toMatch(told);
+    expect(await call(requestRoute, req(BODY))).toMatch(/is still running/);
+    await roundsEnded(1);
+    expect(send.mock.calls.filter(([session]) => session === REVIEWER)).toHaveLength(1);
+    expect(loops.get("owner/repo#7")?.rounds).toMatchObject([{ head: HEAD, verdict: expect.anything() }]);
+  });
+
   // An Enter typed into a permission prompt answers it, so neither the request nor the result may be typed there.
   it("types into neither the reviewer nor the author while a permission prompt holds it", async () => {
-    let typedIntoAuthor = 0;
-    send.mockImplementation(async (session, _text, options) => {
-      if (await options.blocked?.()) throw new InputBlockedError();
-      if (session === AUTHOR) typedIntoAuthor += 1;
-    });
+    const typed = vi.fn<(session: string) => void>();
+    send.mockImplementation(askingSend(typed));
     permissionPending.add(REVIEWER);
     const { requestRoute } = routes();
-    expect(await call(requestRoute, req(BODY))).toMatch(/permission prompt; nothing was sent/);
+    expect(await call(requestRoute, req(BODY))).toMatch(/a permission prompt or .*; nothing was sent/);
     permissionPending.clear();
     permissionPending.add(AUTHOR);
     let held = 0;
@@ -253,18 +271,34 @@ describe("a review round", () => {
       if (held === 2) permissionPending.clear();
     };
     expect(await call(requestRoute, req(BODY))).toMatch(/Round 1 of/);
-    await vi.waitFor(() => expect(typedIntoAuthor).toBe(1));
+    await vi.waitFor(() => expect(typed.mock.calls.filter(([session]) => session === AUTHOR)).toHaveLength(1));
     expect(held).toBe(2);
     expect(typedToAuthor()).toHaveLength(3);
   });
 
-  it("holds the result while a dialog is open in the author's session, then types it", async () => {
+  it.each([
+    ["a dialog is open in the author's session", () => new InputBlockedError()],
+    ["another pane is in front of the author's", () => new NotTypedError(AUTHOR)],
+  ])("holds the result while %s, then types it", async (_why, refusal) => {
     let blockedTimes = 2;
     send.mockImplementation(async (session) => {
-      if (session === AUTHOR && blockedTimes-- > 0) throw new InputBlockedError();
+      if (session === AUTHOR && blockedTimes-- > 0) throw refusal();
     });
     await call(routes().requestRoute, req(BODY));
     await vi.waitFor(() => expect(send.mock.calls.filter(([session]) => session === AUTHOR)).toHaveLength(3));
+  });
+
+  it.each([
+    ["was not confirmed", () => new SubmitLostError(AUTHOR)],
+    ["is in the box, its Enter held back", () => new InputBlockedError("", true)],
+  ])("types a result that %s no second time", async (_why, failure) => {
+    send.mockImplementation(async (session) => {
+      if (session === AUTHOR) throw failure();
+    });
+    await call(routes().requestRoute, req(BODY));
+    await roundsEnded(1);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(typedToAuthor()).toHaveLength(1);
   });
 
   it("gives up on delivery after the last attempt rather than retrying forever", async () => {
@@ -332,7 +366,7 @@ describe("findings of the first review round", () => {
     await call(requestRoute, req(BODY));
     await vi.waitFor(() => expect(held).toBe(true));
     pr = { open: true, head: NEXT, ci: "passing" };
-    expect(await call(requestRoute, req(BODY))).toMatch(/still running/);
+    expect(await call(requestRoute, req(BODY))).toMatch(/has just ended/);
     release();
     await roundsEnded(1);
     expect(typedToAuthor()[0]).toMatch(/round 1\/3/);
@@ -384,7 +418,7 @@ describe("endReview", () => {
     await call(requestRoute, req(BODY));
     await roundsEnded(1);
     const message = await call(endRoute, req({ repo: "owner/repo", pr: 7 }));
-    expect(message).toMatch(/could not be closed: it is still running/);
+    expect(message).toMatch(/could not be closed: it may still be running/);
     expect(message).not.toMatch(/and closed reviewer/);
   });
 
@@ -422,7 +456,7 @@ describe("a reviewer MulmoTerminal starts (requestReview without `reviewer`)", (
     reply = "REVIEW VERDICT: LGTM (head bbbbbbb)";
     expect(await call(routes().requestRoute, req(UNNAMED))).toMatch(/Round 2 of owner\/repo#7 was sent/);
     expect(startReviewer).toHaveBeenCalledTimes(1);
-    expect(moveReviewer).toHaveBeenCalledWith(expect.objectContaining({ workspace: WORKSPACE }), NEXT);
+    expect(moveReviewer).toHaveBeenCalledWith(expect.objectContaining({ workspace: WORKSPACE }), NEXT, expect.any(Function));
     const askedAt = send.mock.calls.findIndex(([session]) => session === REVIEWER2);
     expect(askedAt).toBeGreaterThanOrEqual(0);
     expect(moveReviewer.mock.invocationCallOrder[0]).toBeLessThan(send.mock.invocationCallOrder[askedAt] ?? 0);
@@ -448,11 +482,21 @@ describe("a reviewer MulmoTerminal starts (requestReview without `reviewer`)", (
     startReviewer.mockImplementation(async () => {
       agent = "codex";
       spawned.recordSpawn(REVIEWER, AUTHOR);
-      return { session: REVIEWER, workspace: WORKSPACE };
+      return { session: REVIEWER, workspace: WORKSPACE, clone: "/src/repo" };
     });
     pr = { open: true, head: NEXT, ci: "passing" };
     expect(await call(routes().requestRoute, req(UNNAMED))).toMatch(new RegExp(`Round 2 of owner/repo#7 was sent to reviewer session ${REVIEWER}`));
     expect(loops.get("owner/repo#7")?.reviewer).toBe(REVIEWER);
+  });
+
+  it("starts no second reviewer beside one that only lost its terminal here, and asks for its cell to be opened", async () => {
+    reply = "REVIEW VERDICT: CHANGES REQUESTED (head aaaaaaa)";
+    await call(routes().requestRoute, req(UNNAMED));
+    await roundsEnded(1);
+    unopened.add(REVIEWER2);
+    pr = { open: true, head: NEXT, ci: "passing" };
+    expect(await call(routes().requestRoute, req(UNNAMED))).toMatch(/still runs, but its terminal here was lost.*open its cell/);
+    expect([startReviewer.mock.calls.length, moveReviewer.mock.calls.length]).toEqual([1, 0]);
   });
 
   it("tells the author to ask again without a reviewer when the one it started stops mid-round", async () => {
@@ -491,7 +535,7 @@ describe("a reviewer MulmoTerminal starts (requestReview without `reviewer`)", (
     startReviewer.mockImplementation(async () => {
       await new Promise<void>((resolve) => (finish = resolve));
       spawned.recordSpawn(REVIEWER2, AUTHOR);
-      return { session: REVIEWER2, workspace: WORKSPACE };
+      return { session: REVIEWER2, workspace: WORKSPACE, clone: "/src/repo" };
     });
     const { requestRoute, endRoute } = routes();
     const starting = call(requestRoute, req(UNNAMED));
@@ -499,7 +543,7 @@ describe("a reviewer MulmoTerminal starts (requestReview without `reviewer`)", (
     expect(await call(endRoute, req(UNNAMED))).toMatch(/while its reviewer was starting/);
     expect(close).not.toHaveBeenCalled();
     finish();
-    expect(await starting).toMatch(/ended while its reviewer was starting, so the reviewer was closed/);
+    expect(await starting).toMatch(/ended while its reviewer was starting\. The reviewer was closed/);
     expect(close).toHaveBeenCalledWith(REVIEWER2);
     expect(dropWorkspace).toHaveBeenCalledWith(expect.objectContaining({ reviewer: REVIEWER2, workspace: WORKSPACE }));
     expect(loops.size).toBe(0);
@@ -521,7 +565,7 @@ describe("a reviewer MulmoTerminal starts (requestReview without `reviewer`)", (
     await vi.waitFor(() => expect(moveReviewer).toHaveBeenCalled());
     await call(endRoute, req(UNNAMED));
     finish();
-    expect(await moving).toMatch(/ended while its reviewer's worktree was being moved; nothing was sent/);
+    expect(await moving).toMatch(/ended before its request was typed; nothing was sent/);
     expect(send).not.toHaveBeenCalledWith(REVIEWER2, expect.anything(), expect.anything());
   });
 
@@ -529,9 +573,13 @@ describe("a reviewer MulmoTerminal starts (requestReview without `reviewer`)", (
     const { requestRoute } = routes();
     startReviewer.mockImplementation(async () => {
       spawned.recordSpawn(OTHER, AUTHOR);
-      return { session: OTHER, workspace: WORKSPACE };
+      return { session: OTHER, workspace: WORKSPACE, clone: "/src/repo" };
     });
     unreadable.add(OTHER);
+    close.mockImplementationOnce(() => false);
+    expect(await call(requestRoute, req(UNNAMED))).toMatch(/cannot be read.*could not be closed/);
+    // It may be at work there still.
+    expect(dropWorkspace).not.toHaveBeenCalled();
     expect(await call(requestRoute, req(UNNAMED))).toMatch(/cannot be read/);
     expect(close).toHaveBeenCalledWith(OTHER);
     expect(dropWorkspace).toHaveBeenCalledWith(expect.objectContaining({ workspace: WORKSPACE }));
@@ -542,22 +590,29 @@ describe("a reviewer MulmoTerminal starts (requestReview without `reviewer`)", (
     await call(routes().requestRoute, req(UNNAMED));
     await roundsEnded(1);
     close.mockImplementation(() => false);
-    expect(await call(routes().endRoute, req(UNNAMED))).toMatch(/still running/);
+    expect(await call(routes().endRoute, req(UNNAMED))).toMatch(/may still be running/);
     expect(dropWorkspace).not.toHaveBeenCalled();
-    loops.set("owner/repo#7", { repo: "owner/repo", pr: 7, author: AUTHOR, reviewer: REVIEWER2, workspace: WORKSPACE, rounds: [], running: false });
+    loops.set("owner/repo#7", {
+      ...{ repo: "owner/repo", pr: 7, author: AUTHOR, reviewer: REVIEWER2 },
+      ...{ workspace: WORKSPACE, rounds: [], running: false, launches: 0 },
+    });
     close.mockImplementation(() => true);
     expect(await call(routes().endRoute, req(UNNAMED))).toMatch(/closed reviewer session/);
     expect(dropWorkspace).toHaveBeenCalledWith(expect.objectContaining({ workspace: WORKSPACE }));
     expect(close.mock.invocationCallOrder.at(-1)).toBeLessThan(dropWorkspace.mock.invocationCallOrder[0] ?? 0);
   });
 
-  it("removes the worktree when the author is gone and another session takes the PR", async () => {
+  it.each([
+    ["removes", true],
+    ["keeps", false],
+  ])("%s the worktree when the author is gone and another session takes the PR, as its reviewer was closed or not", async (_what, isClosed) => {
     await call(routes().requestRoute, req(UNNAMED));
     await roundsEnded(1);
     running.delete(AUTHOR);
     spawned.recordSpawn(REVIEWER, OTHER);
+    close.mockImplementation(() => isClosed);
     await call(routes().requestRoute, req(BODY, OTHER));
-    expect(dropWorkspace).toHaveBeenCalledWith(expect.objectContaining({ workspace: WORKSPACE }));
+    expect(dropWorkspace).toHaveBeenCalledTimes(isClosed ? 1 : 0);
   });
 });
 
@@ -588,11 +643,8 @@ describe("a reviewer held on the user mid-round", () => {
 
   it("says nothing about a hold once the loop has ended", async () => {
     reply = null;
-    let typedIntoAuthor = 0;
-    send.mockImplementation(async (session, _text, options) => {
-      if (await options.blocked?.()) throw new InputBlockedError();
-      if (session === AUTHOR) typedIntoAuthor += 1;
-    });
+    const typed = vi.fn<(session: string) => void>();
+    send.mockImplementation(askingSend(typed));
     const { requestRoute, endRoute } = routes();
     expect(await call(requestRoute, req(BODY))).toMatch(/Round 1 of/);
     // The reviewer is held, and so is the author, so the notice waits to be delivered; the loop
@@ -608,6 +660,6 @@ describe("a reviewer held on the user mid-round", () => {
     };
     await vi.waitFor(() => expect(loops.size).toBe(0));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(typedIntoAuthor).toBe(0);
+    expect(typed).not.toHaveBeenCalledWith(AUTHOR);
   });
 });

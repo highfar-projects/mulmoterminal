@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi } from "vitest";
 import type { SessionAgent } from "../../../../common/sessionAgent.js";
+import type { WriteOutcome } from "../../../../server/infra/process/write-outcome.js";
 
 import {
   sanitizeTerminalInput,
@@ -122,7 +123,7 @@ const PASTE_END = "\x1b[201~";
 describe("createTerminalInputSender", () => {
   // `scheduleSubmit` runs the delayed Enter synchronously, so these tests need no real (or fake)
   // timers for the send itself — only the duplicate-window tests below need to move a clock.
-  function makeSender(writeToSession = vi.fn(() => true)) {
+  function makeSender(writeToSession = vi.fn((): WriteOutcome => "written")) {
     const send = createTerminalInputSender({ writeToSession, scheduleSubmit: (submit) => submit() });
     return { send, writeToSession };
   }
@@ -137,22 +138,25 @@ describe("createTerminalInputSender", () => {
   });
 
   it("rejects when the session has no live terminal to write to", async () => {
-    const { send } = makeSender(vi.fn(() => false));
+    const { send } = makeSender(vi.fn((): WriteOutcome => "refused"));
     await expect(send("s1", "hello")).rejects.toThrow(/no live terminal/);
   });
 
   // The bug this exists to fix: the phone's only confirmation a send landed is this call's own
   // response, so a slow or dropped response reads as "did that even go through?" and gets resent —
   // typing the same text again into whatever the session is doing by then, unrelated turn included.
+  // Only the phone asks for it (terminalSession.ts); see the last test for every other sender.
+  const RESEND = { dropResend: true };
+
   describe("resending the same text", () => {
     it("suppresses an exact resend to the same session within the window", async () => {
       vi.useFakeTimers();
       try {
         const { send, writeToSession } = makeSender();
-        await send("s1", "hello");
+        await send("s1", "hello", RESEND);
         writeToSession.mockClear();
         vi.advanceTimersByTime(DUPLICATE_INPUT_WINDOW_MS - 1);
-        await expect(send("s1", "hello")).resolves.toEqual({ sent: false, duplicate: true });
+        await expect(send("s1", "hello", RESEND)).resolves.toEqual({ sent: false, duplicate: true });
         expect(writeToSession).not.toHaveBeenCalled(); // nothing typed a second time
       } finally {
         vi.useRealTimers();
@@ -163,39 +167,47 @@ describe("createTerminalInputSender", () => {
       vi.useFakeTimers();
       try {
         const { send, writeToSession } = makeSender();
-        await send("s1", "hello");
+        await send("s1", "hello", RESEND);
         writeToSession.mockClear();
         vi.advanceTimersByTime(DUPLICATE_INPUT_WINDOW_MS);
-        await expect(send("s1", "hello")).resolves.toEqual({ sent: true });
+        await expect(send("s1", "hello", RESEND)).resolves.toEqual({ sent: true });
         expect(writeToSession).toHaveBeenCalled();
       } finally {
         vi.useRealTimers();
       }
     });
 
-    it("does not suppress different text to the same session", async () => {
+    it("types a repeat again for a sender that did not ask: an answer or a review round means it", async () => {
       const { send, writeToSession } = makeSender();
       await send("s1", "hello");
       writeToSession.mockClear();
-      await expect(send("s1", "goodbye")).resolves.toEqual({ sent: true });
+      await expect(send("s1", "hello")).resolves.toEqual({ sent: true });
+      expect(writeToSession).toHaveBeenCalled();
+    });
+
+    it("does not suppress different text to the same session", async () => {
+      const { send, writeToSession } = makeSender();
+      await send("s1", "hello", RESEND);
+      writeToSession.mockClear();
+      await expect(send("s1", "goodbye", RESEND)).resolves.toEqual({ sent: true });
       expect(writeToSession).toHaveBeenCalled();
     });
 
     it("does not suppress the same text sent to a DIFFERENT session", async () => {
       const { send, writeToSession } = makeSender();
-      await send("s1", "hello");
+      await send("s1", "hello", RESEND);
       writeToSession.mockClear();
-      await expect(send("s2", "hello")).resolves.toEqual({ sent: true });
+      await expect(send("s2", "hello", RESEND)).resolves.toEqual({ sent: true });
       expect(writeToSession).toHaveBeenCalled();
     });
 
     // A dispatch that never actually happened is not something to protect against resending —
     // the caller already saw it fail, and refusing the retry would strand them.
     it("does not treat a failed dispatch as something to protect from a retry", async () => {
-      const writeToSession = vi.fn(() => false); // every write fails: no live PTY
+      const writeToSession = vi.fn((): WriteOutcome => "refused"); // every write fails: no live PTY
       const { send } = makeSender(writeToSession);
-      await expect(send("s1", "hello")).rejects.toThrow();
-      await expect(send("s1", "hello")).rejects.toThrow(); // NOT { sent: false, duplicate: true }
+      await expect(send("s1", "hello", RESEND)).rejects.toThrow();
+      await expect(send("s1", "hello", RESEND)).rejects.toThrow(); // NOT { sent: false, duplicate: true }
       expect(writeToSession).toHaveBeenCalledTimes(2);
     });
   });

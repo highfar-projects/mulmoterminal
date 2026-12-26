@@ -46,6 +46,7 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
     "POST /api/office/documents/:id/open",
     "POST /api/office/sessions",
   ],
+  "The Overview gathers what this machine's own sessions are waiting for; each host answers for its own.": ["GET /api/overview"],
   "It is an agent's own channel back to its server, never a browser's.": [
     "DELETE /api/mcp/:group/:sessionId",
     "DELETE /api/mcp/:sessionId",
@@ -57,6 +58,7 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
     "POST /api/agent/toolResult",
     "POST /api/apps/call",
     "POST /api/hook",
+    "POST /api/plugin/manageIssueQueue",
     "POST /api/hook/context",
     "POST /api/mcp-resolve",
     "POST /api/mcp/:group/:sessionId",
@@ -118,6 +120,17 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
     ],
   "It ends processes beyond the one cell that asked.": ["POST /api/processes/kill", "POST /api/tmux/cleanup-orphans", "POST /api/worktrees/cleanup/remove"],
   "It types into a terminal on behalf of an agent, with no person at the keyboard.": ["POST /api/terminal/:sessionId/reply"],
+  "The Overview answers what this machine's own sessions asked; each host answers for its own.": [
+    "POST /api/plugin/askUser",
+    "POST /api/asked/:sessionId/answer",
+    "POST /api/asked/:sessionId/dismiss",
+  ],
+  "The Overview shows this machine's own issue queue; each host works off its own.": [
+    "POST /api/issue-queue/drop",
+    "POST /api/issue-queue/seen",
+    "POST /api/issue-queue/start",
+    "POST /api/work-request",
+  ],
   "The chat view is not offered on a remote cell, which keeps its terminal.": [
     "POST /api/terminal/:sessionId/chat",
     "POST /api/terminal/:sessionId/chat-interrupt",
@@ -148,7 +161,9 @@ export const NEVER_FORWARDED: Record<string, readonly string[]> = {
   "Fork-only: it deletes one of this machine's conversations from the resume list.": ["DELETE /api/session/:param"],
   "Only the path menu asks it, and a remote cell's path is a plain Files button with no menu.": ["POST /api/forge-counts", "POST /api/npm-package"],
   "Only the strip of the last reply's files asks it, and that strip is shown for a local cell only.": ["GET /api/transcript/last-turn-files"],
+  "Only the launch form for this machine asks it: the remote one does not check whether a folder exists there.": ["POST /api/create-dir"],
   "Only the header's Outputs menu asks it, and that menu is drawn for a local cell only.": ["GET /api/outputs"],
+  "Only the button that opens a shell cell's whole output asks it, and that button is drawn for a local cell only.": ["GET /api/terminal/:sessionId/history"],
   "The insights store is this machine's own file, read through this machine's gh login; the view opens from the local GitHub view only.": [
     "GET /api/github/insights",
     "GET /api/github/insights/repos",

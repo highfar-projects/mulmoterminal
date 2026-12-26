@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pressing } from "../composables/pressedControl";
 import { takeFilesPanelSeed } from "../composables/filesPanelSeed";
 import { ref, computed, onMounted, onBeforeUnmount, onActivated, watch, nextTick, useTemplateRef } from "vue";
 import TerminalCell from "./TerminalCell.vue";
@@ -72,6 +73,7 @@ import {
 } from "./splitterWidth";
 import { setFilesPaneOpener, tryOpenInPane } from "../composables/filesPaneOpener";
 import { isFileLinkOpensPaneEnabled } from "../composables/fileLinkOpensPane";
+import { arrivesOverTerminal } from "../composables/conversationPaneCover";
 import type { FileLocation } from "../../common/filePathLocation";
 import { paneCanShowClick, paneRootedHere, paneToOpenBeside } from "./paneClickTarget";
 import { onToolGroupsAnnounced } from "../composables/useToolGroupsAnnounce";
@@ -86,7 +88,7 @@ import { PANE_COMMAND_CHANNEL, checkClosedNotice, checkSummary, isPaneCommand, t
 import { createPaneCommandBox } from "../composables/paneCommandBox";
 import { fetchOpenCheck, postCheckClosed } from "../composables/openCheck";
 import { fetchOpenQuestion, postAnswer, postWords } from "../composables/openQuestion";
-import type { AnswerFailure } from "../../common/askQuestion";
+import type { AnswerFailure, AskQuestionEvent } from "../../common/askQuestion";
 import { createQuestionBox } from "../composables/questionBox";
 import { parsePaneStore, rememberPane, recallPane } from "./filesPaneStore";
 import { isRecord } from "../../common/isRecord";
@@ -98,6 +100,8 @@ import { isUnknownArray } from "../../common/isUnknownArray";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { useI18n } from "vue-i18n";
 import { officeMode } from "../composables/officeMode";
+import { useInertWhileCovered } from "../composables/useInertWhileCovered";
+import { waitsForHost } from "../composables/lateRemoteFocus";
 import type { FilesPaneAction, FilesTabAction } from "./filesPaneActions";
 import { givesBackEnlargement, keptPaneEnlargement } from "./paneEnlargement";
 
@@ -169,6 +173,8 @@ const props = defineProps<{
   // the plain grid) so the many existing mounts of this component that don't care about the
   // arrangement don't all need updating for it.
   layoutMode?: GridArrangement;
+  // The cell last gone to, whose terminal can still be waiting for its host.
+  goneTo?: number | null;
 }>();
 
 // The slot key of the cell numbered `uid` in this grid, or null when it holds no such cell.
@@ -562,19 +568,13 @@ function setRightPane(pane: RightPane | null, uid: number | null): void {
   if (retriesMove) retryRefusedMove();
   persistPane(uid, next.stack);
   // Every arrival at a pane is a split row. See paneExpanded: the takeover is asked for, never
-  // inherited — including by the same pane reopened later.
-  //
-  // THE CONVERSATION IS THE EXCEPTION, and it is the one pane where the takeover IS the request:
-  // its whole subject is reading, and a conversation read 340px wide beside the terminal is the
-  // problem it was built to fix — which holds as much for one shown again by closing the pane that
-  // covered it. The others stay as they were — a canvas or a file tree appearing
-  // over the terminal is the surprise that rule exists to prevent. Either way the expand button
-  // puts it back, and unzooming still ends it.
+  // inherited — including by the same pane reopened later. The conversation is the one pane whose
+  // takeover can be asked for ahead of time, in the config (#4244).
   //
   // Only when this is the pane on screen: a button pressed on a tiled cell has not changed what
   // the user is looking at, and collapsing THAT pane out of full width would be a second cell's
   // button rearranging the one in front of them.
-  if (paneUid.value === uid) paneExpanded.value = shown === "transcript";
+  if (paneUid.value === uid) paneExpanded.value = arrivesOverTerminal(shown);
   // Leaving files drops the directory it was on, so coming back re-roots to whichever cell the pane
   // is on THEN rather than resuming a directory the user has since walked away from.
   if (leavingFiles) [paneCwd.value, paneHost.value] = [null, null];
@@ -621,6 +621,9 @@ function startPaneRequest(): () => boolean {
 // The cell enlarged from the tiled grid only so a pane could show; closing what it showed puts the
 // grid back (paneEnlargement.ts). Not reactive: nothing renders from it.
 let enlargedForPane: number | null = null;
+function enlargeFromRow(event: Event, uid: number): void {
+  if (uid !== props.expandedUid) pressing(event, () => emit("toggle-expand", uid));
+}
 function enlargeForPane(uid: number): void {
   enlargedForPane = uid;
   emit("toggle-expand", uid);
@@ -728,7 +731,7 @@ async function openPaneFor(uid: number, pane: RightPane, stillWanted: () => bool
   else if (props.expandedUid !== uid) {
     // The pane is decided before the zoom gets there, so its takeover waits for the move to apply —
     // that flush and no later one, or a refused move would hand it to an unrelated zoom.
-    conversationAskedOnArrival = pane === "transcript" ? uid : null;
+    conversationAskedOnArrival = arrivesOverTerminal(pane) ? uid : null;
     emit("toggle-expand", uid);
     void nextTick(() => (conversationAskedOnArrival = null));
   }
@@ -976,14 +979,21 @@ onBeforeUnmount(() => unsubscribeDrawn?.());
 // dialogs have closed, which is what stops a late hydration from resurrecting one — is in
 // composables/questionBox.ts; what stays here is the PANE, which is the grid's own business.
 const questionBox = createQuestionBox(fetchOpenQuestion);
-// Why the enlarged cell's last answer did not send. Dropped whenever a question arrives or the
-// zoom moves, so it can only ever describe the buttons currently on screen.
-const answerFailure = ref<AnswerFailure | null>(null);
+// Why the last answer did not send, and to which dialog: it can come back after the next question, or
+// another cell, took the screen. Dropped whenever a question arrives or the zoom moves.
+const answerFailure = ref<{ event: AskQuestionEvent; reason: AnswerFailure } | null>(null);
+const isHeldQuestion = (event: AskQuestionEvent): boolean => questionBox.get(event.sessionId)?.toolUseId === event.toolUseId;
 
 // A remote cell's dialog is its host's: published, read and answered there.
 const paneQuestionKey = computed(() => cellKeyOf(paneCellUid.value));
 const expandedQuestionKey = computed(() => cellKeyOf(props.expandedUid));
 const expandedQuestion = computed(() => (paneQuestionKey.value ? (questionBox.questions.value.get(paneQuestionKey.value) ?? null) : null));
+const failureShown = computed(() => {
+  const failed = answerFailure.value;
+  const shown = expandedQuestion.value;
+  const isShown = shown?.sessionId === failed?.event.sessionId && shown?.toolUseId === failed?.event.toolUseId;
+  return failed && isShown ? failed.reason : null;
+});
 
 // Answered — in the terminal, in the pane, or cancelled with Esc. The pane goes with the question
 // it was opened for: it exists to answer one, and leaving an empty panel behind is something the
@@ -1151,12 +1161,12 @@ async function sayInsteadOfChoosing(text: string): Promise<void> {
   // user typed go with it — a refusal would then ask them to write the sentence again.
   const failure = await postWords(event.sessionId, event.toolUseId, text);
   if (!failure) {
-    dropQuestion(event.sessionId);
+    if (isHeldQuestion(event)) dropQuestion(event.sessionId);
     return;
   }
   // Unlike a button press, `closed` is NOT passed over in silence here: the user wrote a sentence,
   // and a pane that simply vanishes tells them nothing about where it went.
-  answerFailure.value = failure;
+  answerFailure.value = { event, reason: failure };
 }
 
 // Answering the enlarged cell's dialog. The picks go to the host, which turns them into the
@@ -1175,7 +1185,7 @@ async function answerQuestion(picks: number[][]): Promise<void> {
   // the dialog up, so put the buttons back — WITH the reason, since coming back unexplained means
   // pressing them again and failing the same way.
   if (!failure || failure === "closed") return;
-  answerFailure.value = failure;
+  answerFailure.value = { event, reason: failure };
   await revealQuestion(event.sessionId);
 }
 
@@ -1676,6 +1686,16 @@ watch([paneOpen, zoomed, tiledPane, () => listMode.value], async ([open, isZoome
 });
 
 const stage = ref<HTMLElement | null>(null);
+useInertWhileCovered(stage, {
+  enlargedUid: () => props.expandedUid,
+  lentUid: () => props.cells.find((cell) => placementOf(cell) === "collection")?.uid ?? null,
+  allUids: () => props.listRows.map((row) => row.uid),
+  awaited: () => waitsForHost(props.cells, props.goneTo ?? null),
+  focus: (uid) => {
+    const key = slotOf(uid);
+    if (key !== null) conn.focus(key);
+  },
+});
 
 // The other two splitters beside an enlarged cell: the roster's width in list mode, and the
 // thumbnail strip's height in strip mode (#1077). Both divide the STAGE — the file pane divides
@@ -2147,9 +2167,9 @@ function onRosterDragLeave(event: DragEvent) {
           :class="rosterAlertClass(row.status, { expanded: row.uid === expandedUid, blink: rosterBlink, parked: row.parked })"
           :data-tip="row.title"
           :aria-label="t('rowMenu.railItem', { title: row.title, status: t(rosterStatusKey(row.status, row.inBackground)) })"
-          @click="row.uid !== expandedUid && emit('toggle-expand', row.uid)"
-          @keydown.enter.self.prevent="row.uid !== expandedUid && emit('toggle-expand', row.uid)"
-          @keydown.space.self.prevent="row.uid !== expandedUid && emit('toggle-expand', row.uid)"
+          @click="enlargeFromRow($event, row.uid)"
+          @keydown.enter.self.prevent="enlargeFromRow($event, row.uid)"
+          @keydown.space.self.prevent="enlargeFromRow($event, row.uid)"
           @contextmenu.prevent="rowMenuAt = { uid: row.uid, point: { top: $event.clientY, left: $event.clientX } }"
         >
           <span class="h-2.5 w-2.5 rounded-full" :class="STATUS_DOT_CLASS[row.status]" aria-hidden="true" />
@@ -2181,9 +2201,9 @@ function onRosterDragLeave(event: DragEvent) {
           data-testid="cockpit-row"
           class="flex shrink-0 cursor-pointer flex-col gap-1 overflow-hidden rounded-lg border px-2.5 py-2 text-left text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#4a9eff]"
           :class="rosterAlertClass(row.status, { expanded: row.uid === expandedUid, blink: rosterBlink, parked: row.parked })"
-          @click="row.uid !== expandedUid && emit('toggle-expand', row.uid)"
-          @keydown.enter.self.prevent="row.uid !== expandedUid && emit('toggle-expand', row.uid)"
-          @keydown.space.self.prevent="row.uid !== expandedUid && emit('toggle-expand', row.uid)"
+          @click="enlargeFromRow($event, row.uid)"
+          @keydown.enter.self.prevent="enlargeFromRow($event, row.uid)"
+          @keydown.space.self.prevent="enlargeFromRow($event, row.uid)"
           @contextmenu.prevent="rowMenuAt = { uid: row.uid, point: { top: $event.clientY, left: $event.clientX } }"
         >
           <!-- The status + directory line is the row's header: a bar tinted with the directory's
@@ -2426,7 +2446,7 @@ function onRosterDragLeave(event: DragEvent) {
         <QuestionPane
           v-else-if="rightPane === 'question'"
           :event="expandedQuestion"
-          :failure="answerFailure"
+          :failure="failureShown"
           :expanded="paneFull"
           :style="rightPaneStyle(paneFull, paneWidth)"
           @answer="answerQuestion"
@@ -2506,6 +2526,7 @@ function onRosterDragLeave(event: DragEvent) {
           :style="stackItemStyle(index)"
           :launcher="cell.launcher"
           :session="cell.session"
+          :opened="!!cell.opened"
           :cwd="cell.cwd"
           :remote-host="cell.remoteHost ?? null"
           v-on="gridCellEvents(cell)"
@@ -2520,6 +2541,7 @@ function onRosterDragLeave(event: DragEvent) {
           :style="stackItemStyle(index)"
           :reply-files-mark="cell.uid === expandedUid ? expandedReplyMark : 0"
           :initial-session-id="cell.session"
+          :opened="!!cell.opened"
           :initial-cwd="cell.cwd"
           :initial-agent="cell.agent"
           :initial-custom-agent="cell.customAgent"

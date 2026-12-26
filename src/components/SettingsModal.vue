@@ -15,11 +15,14 @@ import { useSettingsTabLabel } from "./settings/useSettingsTabLabel";
 import { MODAL_FOCUSABLE } from "../utils/focusTrap";
 import { useModalKeyboard } from "../composables/useModalKeyboard";
 import { fetchVoiceInputStatus } from "../composables/voiceModelStatus";
+import { configAdopted } from "../composables/configAdopted";
 import { requestedSettingsTab } from "../composables/settingsOpener";
 import { launchAgent } from "../composables/useChatLauncher";
 import SettingsButton from "./SettingsButton.vue";
 import AppVersionLine from "./settings/AppVersionLine.vue";
 import ConfigReloadButton from "./settings/ConfigReloadButton.vue";
+import ConfigSaveFailureNotice from "./settings/ConfigSaveFailureNotice.vue";
+import ConfigUnreadNotice from "./settings/ConfigUnreadNotice.vue";
 import ThemeSection from "./settings/ThemeSection.vue";
 import TerminalFontSizeSection from "./settings/TerminalFontSizeSection.vue";
 import TerminalFontFamilySection from "./settings/TerminalFontFamilySection.vue";
@@ -58,7 +61,7 @@ import { openHelpChat } from "./helpChat";
 import LanguageSection from "./settings/LanguageSection.vue";
 import SkillLaunchConfirm from "./settings/SkillLaunchConfirm.vue";
 import { SECTION_HEADING } from "./settings/sectionClasses";
-import { DEFAULT_SETTINGS_TAB, SETTINGS_GROUPS, isSettingsTabId, type SettingsTabId } from "./settings/settingsTabs";
+import { DEFAULT_SETTINGS_TAB, SAVES_TO_CONFIG, SETTINGS_GROUPS, isSettingsTabId, type SettingsTabId } from "./settings/settingsTabs";
 import type { Launcher } from "./launchers";
 import type { UserMcpServer } from "./userMcp";
 import type { QuickCommand } from "../../common/quickCommands";
@@ -107,10 +110,6 @@ const emit = defineEmits<
 
 const { t } = useI18n();
 
-// After the server adopted config.json again (#2627): a fresh page reads it the one way every screen
-// always does. Unsaved editor buffers are flushed on the way out, as on any reload.
-const reloadPage = (): void => window.location.reload();
-
 const modalEl = ref<HTMLElement>();
 const activeTab = ref<SettingsTabId>(DEFAULT_SETTINGS_TAB);
 const SETTINGS_PANE_ID = "settings-pane";
@@ -144,8 +143,22 @@ watch(
 // keeps a typed stack in a local draft precisely so a failed POST doesn't lose it, and arrowing
 // past the tab discarded it (Codex review on #1565). Closing the modal still resets everything:
 // the shells `v-if` the modal itself, so nothing here outlives it.
+const paneEl = ref<HTMLElement>();
 const visitedTabs = reactive(new Set<SettingsTabId>());
-watch(activeTab, (tab) => visitedTabs.add(tab), { immediate: true });
+// A section that saves to config.json is created only once it has been read (#4278): the lists are
+// saved whole, so an edit of the empty one on screen before that would replace the file's.
+const waitsForConfig = computed(() => SAVES_TO_CONFIG[activeTab.value] && !configAdopted.value);
+watch(
+  [activeTab, waitsForConfig],
+  ([tab, waits]) => {
+    if (!waits) visitedTabs.add(tab);
+  },
+  { immediate: true },
+);
+// The notice goes when the config arrives, and the focus with it when it was on its button.
+watch(waitsForConfig, (waits) => {
+  if (!waits && paneEl.value?.contains(document.activeElement)) void nextTick(() => paneEl.value?.focus());
+});
 
 const visibleGroups = computed(() =>
   SETTINGS_GROUPS.map((group) => ({ ...group, tabs: group.tabs.filter((tab) => tab !== "voice" || voiceCapable.value) })).filter(
@@ -271,7 +284,7 @@ useModalKeyboard({
         <div class="min-w-0">
           <h2 class="m-0 text-[15px] font-semibold">{{ t("settings.title") }}</h2>
           <AppVersionLine />
-          <ConfigReloadButton @reloaded="reloadPage" />
+          <ConfigReloadButton />
         </div>
         <button
           class="cursor-pointer rounded-md border-0 bg-transparent px-1.5 py-1 text-[14px] text-muted hover:bg-[var(--err-hover-bg)] hover:text-err-text"
@@ -329,12 +342,15 @@ useModalKeyboard({
 
         <div
           :id="SETTINGS_PANE_ID"
+          ref="paneEl"
+          tabindex="0"
           class="min-w-0 flex-1 overflow-y-auto px-4 pb-4"
           role="tabpanel"
           :aria-labelledby="`settings-tab-${activeTab}`"
           data-testid="settings-pane"
         >
           <h3 :class="SECTION_HEADING">{{ tabLabel(activeTab) }}</h3>
+          <ConfigUnreadNotice v-if="waitsForConfig" />
 
           <div v-if="visitedTabs.has('language')" v-show="activeTab === 'language'" data-testid="settings-pane-language">
             <LanguageSection />
@@ -463,6 +479,7 @@ useModalKeyboard({
         <SkillLaunchConfirm :agent="launchAgent" @confirm="startPendingSkill" @cancel="dismissConfirm" />
       </div>
 
+      <ConfigSaveFailureNotice />
       <div class="flex items-center gap-2 border-t border-border px-4 py-3">
         <span class="flex-1" />
         <SettingsButton primary @click="emit('close')">{{ t("settings.close") }}</SettingsButton>

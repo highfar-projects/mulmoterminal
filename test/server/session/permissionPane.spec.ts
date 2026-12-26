@@ -3,15 +3,19 @@
 // our own client, is either: with no PTY here, our client switched to another session, or keys not
 // reaching the pane, the digit would not land on this session's dialog.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fakePtyEntry } from "../../helpers/fakePtyEntry";
+import { fakePty, fakePtyEntry } from "../../helpers/fakePtyEntry";
 import type { KeyRoute } from "../../../server/infra/process/tmux-key-route";
 
-// fakePtyEntry's pid is 1.
-const OPEN: KeyRoute = { pane: { inMode: false, inputOff: false }, clients: [{ pid: 1, readonly: false, keyTable: "root" }] };
-const pane = vi.hoisted(() => ({ route: null as KeyRoute | null, styled: "" as string | null, captures: 0 }));
+const { pid: OUR_CLIENT } = fakePty();
+const OPEN: KeyRoute = { pane: { inMode: false, inputOff: false }, clients: [{ pid: OUR_CLIENT, readonly: false, keyTable: "root" }] };
+const pane = vi.hoisted(() => ({ route: null as KeyRoute | null, styled: "" as string | null, captures: 0, alone: true, recorded: [] as boolean[] }));
 vi.mock("../../../server/infra/process/tmux.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   tmuxKeyRouteNow: () => pane.route,
+  tmuxAgentPaneAlone: (_id: string, isRecorded: boolean) => {
+    pane.recorded.push(isRecorded);
+    return pane.alone;
+  },
   tmuxKeyRouteAsync: async () => pane.route,
   tmuxCaptureVisiblePaneAsync: async () => {
     pane.captures += 1;
@@ -19,7 +23,7 @@ vi.mock("../../../server/infra/process/tmux.js", async (importOriginal) => ({
   },
 }));
 
-const { paneTakesKeys, permissionScreenText } = await import("../../../server/session/permissionPane");
+const { agentTakesKeys, paneTakesKeys, permissionScreenText } = await import("../../../server/session/permissionPane");
 const { ptys } = await import("../../../server/session/registry");
 const { permissionKeyFor } = await import("../../../server/session/permissionPrompt");
 const BASH_ASK = { toolName: "Bash", toolInput: { command: "touch x", description: "Run it" } };
@@ -30,9 +34,35 @@ const MENU =
 
 afterEach(() => {
   ptys.delete(ID);
-  Object.assign(pane, { route: OPEN, styled: "", captures: 0 });
+  Object.assign(pane, { route: OPEN, styled: "", captures: 0, alone: true, recorded: [] });
 });
 pane.route = OPEN;
+
+describe("agentTakesKeys", () => {
+  it("is for a terminal that takes keys and whose agent is alone in it, and never when tmux cannot say", () => {
+    expect(agentTakesKeys(ID)).toBe(false);
+    ptys.set(ID, fakePtyEntry({ tmux: true, recordsExit: true }));
+    expect(agentTakesKeys(ID)).toBe(true);
+    pane.alone = false;
+    expect(agentTakesKeys(ID)).toBe(false);
+    pane.alone = true;
+    const refused: KeyRoute[] = [
+      { ...OPEN, pane: { inMode: true, inputOff: false } },
+      { ...OPEN, pane: null },
+      { ...OPEN, clients: null },
+    ];
+    refused.forEach((route) => {
+      pane.route = route;
+      expect(agentTakesKeys(ID), JSON.stringify(route)).toBe(false);
+    });
+    expect(pane.recorded).toEqual([true, true]);
+  });
+  it("says whether the agent's own pane can be told from another", () => {
+    ptys.set(ID, fakePtyEntry({ tmux: true }));
+    agentTakesKeys(ID);
+    expect(pane.recorded).toEqual([false]);
+  });
+});
 
 describe("permissionScreenText", () => {
   it("reads the visible pane", async () => {
@@ -57,7 +87,7 @@ describe("permissionScreenText", () => {
     ptys.set(ID, fakePtyEntry({ tmux: false, buffer: MENU }));
     expect(await permissionScreenText(ID)).toBe("");
     ptys.set(ID, fakePtyEntry({ tmux: true }));
-    pane.route = { ...OPEN, clients: [{ pid: 2, readonly: false, keyTable: "root" }] };
+    pane.route = { ...OPEN, clients: [{ pid: OUR_CLIENT + 1, readonly: false, keyTable: "root" }] };
     expect(await permissionScreenText(ID)).toBe("");
     expect(pane.captures).toBe(0);
   });
@@ -68,8 +98,8 @@ describe("permissionScreenText", () => {
     const unreachable: KeyRoute[] = [
       { ...OPEN, pane: { inMode: true, inputOff: false } },
       { ...OPEN, pane: { inMode: false, inputOff: true } },
-      { ...OPEN, clients: [{ pid: 1, readonly: true, keyTable: "root" }] },
-      { ...OPEN, clients: [{ pid: 1, readonly: false, keyTable: "prefix" }] },
+      { ...OPEN, clients: [{ pid: OUR_CLIENT, readonly: true, keyTable: "root" }] },
+      { ...OPEN, clients: [{ pid: OUR_CLIENT, readonly: false, keyTable: "prefix" }] },
       { ...OPEN, pane: null },
       { ...OPEN, clients: null },
     ];

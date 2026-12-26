@@ -57,6 +57,17 @@ describe("buildActivitySnapshot", () => {
   });
 });
 
+describe("open dialogs", () => {
+  const dialogs = [{ kind: "permission" as const, at: 7, call: "digest" }];
+  it("survive a restart, though nothing else about the session would", () => {
+    const written = buildActivitySnapshot([["a", { dialogs }]], never);
+    expect(parseActivityState(JSON.parse(JSON.stringify(written)), anyId)).toEqual([{ id: "a", ...P({ dialogs }) }]);
+  });
+  it("keep a session from counting among the idle ones that are let go", () => {
+    expect(boundIdleActivity({ a: P({ at: 1, dialogs }), b: P({ at: 2 }) }, 0)).toEqual({ a: P({ at: 1, dialogs }) });
+  });
+});
+
 describe("parseActivityState", () => {
   it("parses id -> {working, waiting, event}", () => {
     const raw = { a: { working: false, waiting: true, event: "Stop" }, b: { working: true, waiting: false, event: null } };
@@ -183,6 +194,12 @@ describe("boundIdleActivity", () => {
   it("never drops a working or waiting entry, whatever its time", () => {
     const entries = { w: P({ working: true, at: 1 }), d: P({ waiting: true, event: "Stop" }), a: idle(5), b: idle(6) };
     expect(boundIdleActivity(entries, 1)).toEqual({ w: entries.w, d: entries.d, b: idle(6) });
+  });
+
+  it("keeps one that only its own record calls idle, through the file too", () => {
+    const entries = { p: P({ presumedIdle: true, at: 1 }), a: idle(5) };
+    expect(boundIdleActivity(entries, 0)).toEqual({ p: entries.p });
+    expect(parseActivityState(buildActivitySnapshot([["p", { presumedIdle: true }]], never), anyId)).toEqual([{ id: "p", ...P({ presumedIdle: true }) }]);
   });
 
   it("drops an idle entry with no time before any timed one", () => {

@@ -1,7 +1,9 @@
+import { missingDirJa } from "./missingDir/ja";
 import { launchMcpGroupsJa } from "./launchMcpGroups/ja";
 import type { Messages } from "./messages";
 import { usageViewJa } from "./usageView/ja";
 import { automationsViewJa } from "./automationsView/ja";
+import { overviewJa } from "./overview/ja";
 import { blueprintsJa } from "./blueprints/ja";
 import { tipsJa } from "./tips/ja";
 import { commandPaletteJa } from "./commandPalette/ja";
@@ -12,7 +14,10 @@ import { screenTabsJa } from "./screenTabs/ja";
 import { requestTimeoutJa } from "./requestTimeout/ja";
 import { appLauncherJa } from "./appLauncher/ja";
 import { gridRestoreJa } from "./gridRestore/ja";
+import { noCellJa } from "./noCell/ja";
 import { gridDeepLinkJa } from "./gridDeepLink/ja";
+import { launchedBehindJa } from "./launchedBehind/ja";
+import { leavingScreenJa } from "./leavingScreen/ja";
 import { fileHistoryJa } from "./fileHistory/ja";
 import { filesRecentJa } from "./filesRecent/ja";
 import { dirConfigSaveJa } from "./dirConfigSave/ja";
@@ -32,6 +37,7 @@ import { settingsTabLabelsJa } from "./settingsTabLabels/ja";
 import { shortcutsJa } from "./shortcuts/ja";
 import { filesTreeJa } from "./filesTree/ja";
 import { previewCodeCopyJa } from "./previewCodeCopy/ja";
+import { terminalHistoryJa } from "./terminalHistory/ja";
 import { fileLinksJa } from "./fileLinks/ja";
 import { skillsViewJa } from "./skillsView/ja";
 import { libraryViewJa } from "./libraryView/ja";
@@ -284,6 +290,12 @@ export const ja: Messages = {
     common: {
       add: "追加",
       remove: "{name} を削除",
+      limits: {
+        full: "いっぱいです（{max} 件まで）。追加するには、先に一つ消してください。",
+        label: "ラベルが長すぎます（{max} 文字まで）。",
+        command: "コマンドが長すぎます（{max} 文字まで）。",
+        text: "本文が長すぎます（{max} 文字まで）。",
+      },
     },
 
     dirAppearance: {
@@ -550,8 +562,9 @@ export const ja: Messages = {
       "{agent} は起動するとすぐ Issue の本文を実行し、ツールの使用も自動で承認します。Issue を書ける人なら誰でも、その動きを左右できます。",
   },
 
+  missingDir: missingDirJa,
+
   launch: {
-    dirMissing: "このフォルダはありません。ここでは起動できません。",
     dirSuggestions: "一致するフォルダ",
     resumeFilterAria: "会話を絞り込む",
     resumeFilterPlaceholder: "題名で絞り込む",
@@ -601,6 +614,7 @@ export const ja: Messages = {
   },
   usageView: usageViewJa,
   ...automationsViewJa,
+  ...overviewJa,
   rowMenu: rowMenuJa,
   fileOutline: {
     button: "見出し",
@@ -624,10 +638,14 @@ export const ja: Messages = {
   requestTimeout: requestTimeoutJa,
   appLauncher: appLauncherJa,
   gridRestore: gridRestoreJa,
+  noCell: noCellJa,
   gridDeepLink: gridDeepLinkJa,
+  launchedBehind: launchedBehindJa,
+  leavingScreen: leavingScreenJa,
   settingsControls: settingsControlsJa,
   ...filesTreeJa,
   ...previewCodeCopyJa,
+  ...terminalHistoryJa,
   ...fileLinksJa,
   ...skillsViewJa,
   ...libraryViewJa,

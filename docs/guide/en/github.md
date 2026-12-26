@@ -188,6 +188,8 @@ reads new activity at any time.
   by reason; bugs and regressions; deploys; the CI failure rate of the same two lines; and, over all time, bug issues by severity label. **Period**
   narrows the monthly charts to the last 12 or 24 months, ending this month. **Show as table**, on
   each chart, shows its numbers as a table.
+- **Bottleneck report**, at the top, starts an agent on this repository's last 30 days
+  ([below](#bottleneck-report)).
 - **How things are counted**: the reason for a change is its PR title prefix (`feat:`, `fix:`,
   `refactor:`, `docs:`, `chore:`, the rest as Other). A bug is an issue labelled `bug` or titled
   `fix:` / `bug:`; a fix PR is one titled `fix:`; severity is the `major` / `normal` / `minor` label.
@@ -215,6 +217,58 @@ reads new activity at any time.
   to date by itself (switch it off under Settings → Sessions → *Refresh repository insights*); a
   repository you never opened is not read.
 - GitHub repositories only.
+
+### Bottleneck report {#bottleneck-report}
+
+Open a repository's Insights and press **Bottleneck report**. A new cell opens in the workspace and
+the bundled `mulmoterminal-repo-report` skill goes to work; a busy repository takes a minute or two
+to read. You can also ask any agent, for example "what is the bottleneck of owner/repo?". It works on
+any github.com repository your `gh` login can read, with nothing to set up in it.
+
+What it answers:
+
+- **Where the time goes** while a pull request is open: CI, the author's turn, a reviewer's turn, or
+  waiting to be merged. Given both added up over pull requests and as time on the clock, since ten
+  pull requests waiting through one night are still one night.
+- **Whose turn it is**, and what is stuck right now. A review nobody was asked for shows as nobody's.
+  Before calling a stuck pull request ready to merge, the agent checks whether it still needs a review or has conflicts.
+- **Which checks** are slow, fail often, or keep pull requests waiting on their own. A check that finishes last may
+  hold nothing up, because the next one finished moments earlier. So the report counts the time in which only that
+  check was still running. That is the most that making it faster can save, unless other jobs wait for it or for its runner,
+  or a check running beside it does not hold back the merge.
+  Jobs with names such as `test (ubuntu, 1)` and `test (ubuntu, 2)` are also counted together. Cancelled runs are shown
+  with their minutes. Some outside CI services tell GitHub only the result and not when they started; the report then
+  says that their time cannot be seen.
+- **Whether checks are slow or start late**: how long each check took to start after its workflow was set off, and how
+  much of the CI time had passed before the check that finished last started. A late start can be a queue for runners, a job
+  that waits for others (`needs`), a re-run or a wait for approval. The figures cannot tell these apart, so the
+  agent looks at the workflow file and the runs.
+- **Where the bugs gather**: the files whose changes are fixes more often than the rest of the
+  repository, and whether fixes there are more common in the week after a new feature than in the week before. Documentation, tests and
+  translations are left out, so this says little about a repository made of texts.
+- **Which pull requests had to be repaired afterwards**, and which fixes did not hold. For each fix or revert, the report looks up who
+  last wrote the lines it replaced. When a pull request merged at most 21 days earlier wrote at least a fifth of them, the fix is listed
+  under it (under the one with the most lines, if there are several), and a fix of a fix shows as a chain. That is the order things happened in, not proof of a cause: the agent opens the pull requests and says
+  whether the first one brought the bug in. A fix that only adds lines, or changes only comments or very short lines (`i++`), names nobody; the report says how many there were. Dependency updates titled like `fix(deps)` are left out, and
+  only the pull requests with the most fixes are listed.
+- **Which files change together**: pairs of source files that are in the same pull requests more often than
+  chance easily explains by our estimate, those in different folders first, with the fixes that touched only one of the two. A pair is a question to check in
+  the code, not a defect: the agent looks whether one really has to follow the other. Pull requests of very many
+  files are left out, and the report says how many.
+
+The figures are computed by a program; the agent explains them, says what speaks against each finding,
+and asks which to file as issues. Nothing is filed before you pick. Each issue names the figure to read
+again, so later you can ask "did #123 help?".
+
+If Claude Code on this machine opened the pull requests, the report also separates the time spent
+waiting for **your** answers, and lists the short one-line replies you typed again and again while those
+pull requests were open. Those conversations are
+read by a program on this machine and only the totals and those short replies reach the agent. They are
+never put in an issue.
+
+A pull request counts as a fix when its title starts with `fix`, `bug`, `bugfix` or `hotfix`, or when it or an
+issue it closes has a `bug` label. The agent checks whether the repository marks its fixes that way, and says so
+in the report when it does not.
 
 ## Using GitLab {#gitlab}
 

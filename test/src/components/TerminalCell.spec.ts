@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { nextTick } from "vue";
+import { registerNewTerminalHandler, type NewTerminalRequest } from "../../../src/composables/useNewTerminal";
 import TerminalCell from "../../../src/components/TerminalCell.vue";
+import { cellSlotKey } from "../../../src/components/cellSlotKey";
+import { isRemovingWorktree } from "../../../src/components/worktreeRemovals";
 import { CELL_CHIP_BTN, CELL_CHIP_ICON } from "../../../src/components/cellChromeClasses";
 import { SUNK_CELL } from "../../../src/components/cellParked";
 import { TOOL_GROUPS } from "../../../common/toolGroups";
@@ -39,7 +42,7 @@ vi.mock("../../../src/composables/useHeaderAction", async (importOriginal) => ({
 vi.mock("../../../src/components/Terminal.vue", () => ({
   default: {
     name: "TerminalView",
-    props: ["sessionId", "connectKey", "cwd", "hideHeader", "launch", "customAgent", "agent", "pathMenuPicker", "attention"],
+    props: ["opened", "sessionId", "connectKey", "cwd", "hideHeader", "launch", "customAgent", "agent", "pathMenuPicker", "attention"],
     emits: ["session", "cwd", "placement"],
     // Render both of the header's slots so the cell's path menu (header-lead) and its icon
     // buttons (header-actions) are present in the test DOM — but only when the header is
@@ -374,6 +377,8 @@ describe("TerminalCell", () => {
     expect(confirmSpy).not.toHaveBeenCalled();
     expect(w.findComponent({ name: "TerminalView" }).props("sessionId")).toBe(id);
     confirmSpy.mockRestore();
+    // The user's own choice, so started again even when it was closed (#4216).
+    expect(w.findComponent({ name: "TerminalView" }).props("opened")).toBe(true);
   });
 
   it("lists script.json scripts for the dir and emits run with the resolved cwd", async () => {
@@ -785,6 +790,55 @@ describe("TerminalCell", () => {
     await flushPromises();
     await nextTick();
     expect(dotClass(w)).toContain("is-done");
+  });
+
+  // A turn that ended while the server was down is corrected with no hook to have told the prompt.
+  it.each(["before", "after"])("keeps the prompt when the end of an unheard turn is told %s the first answer", async (order) => {
+    const id = "44444444-4444-4444-4444-444444444444";
+    const gate = deferred<boolean>();
+    globalThis.fetch = vi.fn(async (url: string) => {
+      if (!String(url).includes(`/api/session/${id}`)) return { ok: true, json: async () => ({ sessions: [] }) };
+      await gate.promise;
+      return { ok: true, json: async () => ({ working: true, waiting: false, lastPrompt: "tidy the shelves", aiTitle: null, memo: null }) };
+    }) as unknown as typeof fetch;
+    const w = mountCell(id);
+    const answered = async () => {
+      gate.resolve(true);
+      await flushPromises();
+    };
+    if (order === "after") await answered();
+    captured?.({ id, working: false, waiting: false, event: "EndedWhileDown", aiTitle: null, memo: null });
+    await answered();
+    expect(w.text()).toContain("tidy the shelves");
+    expect(dotClass(w)).not.toContain("is-working");
+  });
+
+  it.each([
+    ["takes the newer prompt from an answer overtaken by a push that said nothing of it", undefined, "water the plants", "water the plants"],
+    ["takes the prompt away when such an answer says there is none", undefined, null, "77777777"],
+    ["does not put a prompt back that a push took away", null, "water the plants", "77777777"],
+    ["does not put a prompt back over the one a push gave", "sweep the floor", "water the plants", "sweep the floor"],
+  ])("%s", async (_what, pushed, answered, shown) => {
+    const id = "77777777-4444-4444-4444-444444444444";
+    let prompt: string | null = "tidy the shelves";
+    let gate = Promise.resolve();
+    globalThis.fetch = vi.fn(async (url: string) => {
+      if (!String(url).includes(`/api/session/${id}`)) return { ok: true, json: async () => ({ sessions: [] }) };
+      await gate;
+      return { ok: true, json: async () => ({ working: true, waiting: false, lastPrompt: prompt, aiTitle: null, memo: null }) };
+    }) as unknown as typeof fetch;
+    const w = mountCell(id);
+    await flushPromises();
+    expect(w.text()).toContain("tidy the shelves");
+    prompt = answered;
+    let answer = (): void => {};
+    gate = new Promise((resolve) => (answer = resolve));
+    reconnect?.();
+    captured?.({ id, working: false, waiting: false, event: "EndedWhileDown", ...(pushed === undefined ? {} : { lastPrompt: pushed }) });
+    answer();
+    await flushPromises();
+    expect(w.text()).toContain(shown);
+    expect(w.text()).not.toContain("tidy the shelves");
   });
 
   it("does not let an older seed clobber a newer one when two reconnect re-seeds overlap", async () => {
@@ -1803,6 +1857,7 @@ describe("TerminalCell", () => {
     branch: string | null;
     task: string;
     dirty: boolean;
+    session?: { id: string; agent: string; attached: boolean };
   }
   function mockFetchWithWorktrees(worktrees: Wt[] = [], created: { path: string; branch: string } = { path: "/wt/fix-login", branch: "agent/fix-login" }) {
     const posts: { url: string; body: string }[] = [];
@@ -1862,6 +1917,25 @@ describe("TerminalCell", () => {
     const term = w.findComponent({ name: "TerminalView" });
     expect(term.exists()).toBe(true);
     expect(term.props("cwd")).toBe("/wt/old-task");
+  });
+
+  // The row offers it: the other cell is not connected, so the server sees nobody attached (#4232).
+  it.each([
+    { name: "hands a worktree's session to the cell that has it", held: true },
+    { name: "resumes a worktree's session no cell has in this cell", held: false },
+  ])("$name", async ({ held }) => {
+    const id = "99999999-9999-4999-8999-999999999999";
+    mockFetchWithWorktrees([{ path: "/wt/old", branch: "agent/old", task: "old", dirty: false, session: { id, agent: "codex", attached: false } }]);
+    const asked: NewTerminalRequest[] = [];
+    const off = registerNewTerminalHandler((request) => void asked.push(request));
+    const w = mountCell(null, { initialCwd: "/home/me/repo", defaultCwd: WORKSPACE, openSessionIds: held ? [id] : [] });
+    await flushPromises();
+    await w.find('[data-testid="worktree-reuse"]').trigger("click");
+    await flushPromises();
+    expect(w.findComponent({ name: "TerminalView" }).exists()).toBe(!held);
+    expect(asked.map((request) => request.cell)).toEqual(held ? [{ session: id, cwd: "/wt/old", agent: "codex" }] : []);
+    off();
+    w.unmount();
   });
 
   it("removes a clean worktree (deleteBranch, no force) without confirming", async () => {
@@ -2285,6 +2359,8 @@ describe("TerminalCell", () => {
     await flushPromises();
     await w.find(".cell-close").trigger("click");
     expect(w.find('[data-testid="cell-close-confirm"]').exists()).toBe(true);
+    // The grid's keys go on working in the other cells: this covers only its own.
+    expect(w.find('[data-testid="cell-close-confirm"]').attributes("data-covers")).toBe("cell");
     expect(w.findComponent({ name: "TerminalView" }).exists()).toBe(true); // session not torn down yet
   });
 
@@ -2389,8 +2465,10 @@ describe("TerminalCell", () => {
     await w.find(".cell-close").trigger("click");
     await flushPromises(); // the close() diff refresh releases the button
     const remove = () => w.find('[data-testid="ccx-remove"]');
+    expect(isRemovingWorktree(cellSlotKey("1"))).toBe(false);
     await remove().trigger("click");
     await flushPromises();
+    expect(isRemovingWorktree(cellSlotKey("1"))).toBe(true); // the grid leaves the cell alone meanwhile
     // The dialog hands over to the whole-cell spinner (#1551), so the second click has no button
     // left to land on — the handler's own guard is what the count below is really testing.
     expect(w.find('[data-testid="cell-removing"]').exists()).toBe(true);
@@ -2399,6 +2477,7 @@ describe("TerminalCell", () => {
     expect(removes).toBe(1);
     gate.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) });
     await flushPromises();
+    expect(isRemovingWorktree(cellSlotKey("1"))).toBe(false);
     expect(w.find('[data-testid="cell-launch"]').exists()).toBe(true);
     expect(w.find('[data-testid="cell-removing"]').exists()).toBe(false);
   });

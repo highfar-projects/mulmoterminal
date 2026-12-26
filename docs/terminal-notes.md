@@ -77,6 +77,14 @@ server   ── node-pty  ── tmux (persistence)  ── agent (claude / code
   The default stack ends in CJK faces (JP first, then KR/SC/TC): xterm reserves exactly two cells
   for a fullwidth character, and the face a browser picks for an unnamed glyph is not required to
   be em-square, so leaving CJK to the generic `monospace` fallback tears box-drawing frames.
+- `rescaleOverlappingGlyphs` (#4306) — on. Characters of ambiguous width (`①`, `℃`, `※`) get one cell,
+  and CJK faces draw them two wide, over the next character. The canvas renderer then draws one
+  inside its cell when it is more than half a cell too wide; emoji, powerline and Nerd Font glyphs
+  are left alone. The DOM renderer has no such thing.
+  **The character under a block cursor is a separate draw** that the addon does not narrow, and it
+  clears only the cursor's cell afterwards, so `①` cut into the next character and the cut stayed.
+  `terminalCursorGlyph.ts` replaces that draw on the addon's cursor layer, by its private names. A
+  spec fails when the shipped addon no longer has them.
 
 ### Character widths — measured from tmux (#3117, #3173, #3180)
 
@@ -445,14 +453,17 @@ or `terminal-overrides` capability. The isolation test: write the sequence **dir
   receives only the visible screen and the scrollback lives in tmux's copy-mode. Hence nothing for
   the scrollbar to show, and selection reaching only what is on screen. Measured: with tmux off the
   same xterm keeps 305 lines and the scrollbar tracks; with the canvas addon off, nothing changes.
-  A fix is a design decision about handing the wheel to tmux copy-mode (see #782), which collides
-  with the #729/#737 mouse swallow. **Do not reach for a renderer swap** — that hypothesis is dead,
+  The scrolled-off output is reached another way: a shell cell's **Open the whole output as text**
+  button reads the pane's history from tmux into a dialog, where a selection has no such limit. The
+  missing scrollbar and the drag that does not auto-scroll stay: fixing those means handing the drag
+  to tmux copy-mode, which collides with the #729/#737 mouse swallow. **Do not reach for a renderer swap** — that hypothesis is dead,
   and this entry said otherwise until it was corrected.
 - **Selection & copy/paste** — several sharp edges:
   - macOS: selection is **Option+drag** (`macOptionClickForcesSelection`), not plain drag.
   - You can only select what's on screen: an agent TUI runs in the **alternate buffer**,
     which has no xterm scrollback, and the normal-buffer selection **auto-scroll is broken** (#782)
-    — so copying more than the visible screen isn't possible today.
+    — so copying more than the visible screen is done from the whole-output dialog (shell cells) or
+    the conversation pane (agents), not by dragging.
   - Copy (auto): Claude's OSC 52 auto-copy works only via the tmux `Ms` override + `set-clipboard
     on` (#206). Paste uses the browser's native Cmd+V into xterm (there is no app paste button).
 - **Phone submit** — the submit byte is env-dependent (`terminalSubmit`, #445/#772); the sanitizer
@@ -466,7 +477,7 @@ looking) — flag them for QA on the release.
 
 | Area | Check in code | Needs user QA |
 |---|---|---|
-| Renderer / CJK | canvas addon still **loads** (the console warns when it falls back to DOM). The peer-major mismatch is expected and is not the check — a silent fallback is, because the CJK grid goes with it | long Japanese line doesn't drift off the right edge |
+| Renderer / CJK | canvas addon still **loads** (the console warns when it falls back to DOM). The peer-major mismatch is expected and is not the check — a silent fallback is, because the CJK grid goes with it | long Japanese line doesn't drift off the right edge; `①とか②` shows each digit clear of the next character, also with the cursor on the digit and after it leaves |
 | Scrollbar / selection | — (no unit coverage) | scrollbar visible + synced; Option+drag selects; selection auto-scrolls past the visible screen (#782) |
 | OSC 8 links | tmux `terminal-features '*:hyperlinks'` present; xterm `linkHandler` set | click Claude statusline `PR #NNNN` → opens the PR (no confirm dialog) |
 | OSC 52 clipboard | tmux `Ms` override + `set-clipboard on` present (`planMsOverride`) | Claude auto-copy reaches the browser clipboard |
