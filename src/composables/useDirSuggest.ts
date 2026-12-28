@@ -7,9 +7,9 @@ import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 export const DIR_SUGGEST_IDLE_MS = 1_000;
 
 // null is "could not tell" — a failed read, an older server, a malformed body.
-async function fetchDirSuggest(typed: string): Promise<DirSuggestResponse | null> {
+async function fetchDirSuggest(route: string, typed: string): Promise<DirSuggestResponse | null> {
   try {
-    const response = await fetchWithTimeout(`${DIR_SUGGEST_ROUTE}?path=${encodeURIComponent(typed)}`);
+    const response = await fetchWithTimeout(`${route}?path=${encodeURIComponent(typed)}`);
     if (!response.ok) return null;
     const body: unknown = await response.json();
     return isDirSuggestResponse(body) ? body : null;
@@ -21,7 +21,8 @@ async function fetchDirSuggest(typed: string): Promise<DirSuggestResponse | null
 // The Working directory field's completions and its "this is not there" verdict. Both describe the
 // text the answer was asked for, so both go the moment the text changes, and an answer for text
 // the user has since typed past is dropped rather than shown under the new text.
-export function useDirSuggest(typed: () => string) {
+// `route` (fork): a remote host's form asks that host's, through the gateway.
+export function useDirSuggest(typed: () => string, route: string = DIR_SUGGEST_ROUTE) {
   const suggestions = shallowRef<string[]>([]);
   const missing = ref(false);
   let latestAsk = 0;
@@ -47,7 +48,7 @@ export function useDirSuggest(typed: () => string) {
     const thisAsk = ++latestAsk;
     requestedPath = path;
     answered = false;
-    const reply = path.trim() ? await fetchDirSuggest(path.trim()) : null;
+    const reply = path.trim() ? await fetchDirSuggest(route, path.trim()) : null;
     if (thisAsk === latestAsk) settle(reply);
     return reply;
   }
