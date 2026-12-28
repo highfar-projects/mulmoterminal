@@ -15,6 +15,7 @@ import { isTerminalAgent, type TerminalAgent } from "../../common/sessionAgent";
 import { LAUNCH_ROW } from "./launchFormClasses";
 import { usePresetChipFilter } from "../composables/usePresetChipFilter";
 import RemoteWorktrees from "./RemoteWorktrees.vue";
+import RemoteDirInput from "./RemoteDirInput.vue";
 import type { OnScreen } from "../composables/onScreen";
 import type { RemoteHostSummary } from "../../common/remoteHosts";
 
@@ -162,14 +163,7 @@ function resume(session: ResumableSession): void {
     </div>
     <label :class="LAUNCH_ROW" class="flex flex-col gap-1 text-[12px] text-secondary">
       {{ t("tips.launch.remote.dirLabel", { label: host.label }) }}
-      <input
-        v-model="dir"
-        data-testid="cell-dir-input"
-        class="box-border w-full rounded-md border border-border bg-input px-2.5 py-[7px] font-mono text-[12px] text-fg focus:border-accent focus:outline-none"
-        :placeholder="t('tips.launch.remote.dirPlaceholder')"
-        spellcheck="false"
-        autocomplete="off"
-      />
+      <RemoteDirInput v-model="dir" :host="host.id" :workspace="dirs?.cwd ?? null" :placeholder="t('tips.launch.remote.dirPlaceholder')" />
       <span v-if="showDirHint" data-testid="remote-dir-hint" class="font-sans text-[11px] leading-snug text-amber">{{
         t("tips.launch.remote.dirNeedsAbsolute", { label: host.label })
       }}</span>
