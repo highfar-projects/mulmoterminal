@@ -56,8 +56,9 @@ cannot ask. A server on Windows makes no socket, so its devcontainer cells canno
 
 ## Limits
 
-- A Windows session reaches only Windows sessions and a WSL session only WSL sessions. The two servers
-  are separate and have separate tokens.
+- The two servers, Windows and WSL, are separate and have separate tokens, and the script reaches the
+  sessions of one of them. From Windows, the skill reaches WSL sessions by running the copy installed in
+  WSL through `wsl.exe`, so it has to be installed on both sides. WSL to Windows is not covered.
 - A request is one paragraph of at most 3960 characters.
 - Every request is tagged and logged with the `label` from the settings, `edgar` by default, whoever
   sent it.

@@ -22,7 +22,7 @@ node ~/.claude/skills/clone-ask/external-ask.mjs
 Run it with the **Bash** tool, also on Windows: the commands below are bash, and PowerShell does not
 expand `~` for a program's arguments. Inside a MulmoTerminal cell nothing else is needed: the port
 comes from `MULMOTERMINAL_PORT` and the token from `~/.mulmoterminal/external-ask-token` of the same
-side. Call it `ASK` below.
+side. Outside a cell, add `--port <the server's port>`. Call it `ASK` below.
 
 **Inside a devcontainer cell** this skill is not in `~/.claude/skills`: MulmoTerminal put it in the
 session's own directory (under `/tmp/mulmoterminal-drops…/<session>/.claude/skills/clone-ask/`), so use
@@ -31,8 +31,43 @@ the base directory this skill was loaded from. The server also handed the sessio
 own. It needs `node` in the container. It reaches the sessions of the server that started the
 container, as a host cell of that server does.
 
-A Windows session can only reach Windows sessions and a WSL session only WSL sessions — the two
-servers are separate, with separate tokens. Do not try to cross.
+`ASK` reaches the sessions of its own side only: the Windows server and the WSL server are separate, with
+separate tokens. From Windows, a WSL session is reached by running the WSL side's own copy of the script
+(next section). From WSL to Windows there is no tried way: say so instead of improvising one.
+
+## From Windows to a session in WSL
+
+Use this when the user names a session or folder that is in WSL, or when `ASK --list` does not show the
+one they mean. Everything in Steps and Refusals below applies; only the commands differ. The script, the
+token and `allowDirs` are the WSL side's own, so nothing is copied across — never read or print the token.
+
+The port is the one in the `url` of the WSL entry of `remoteHosts` in the Windows
+`~/.mulmoterminal/config.json` (34567 below). Do not use `MULMOTERMINAL_PORT`: that is the Windows server's.
+`MSYS_NO_PATHCONV=1` keeps Git Bash from rewriting the POSIX paths.
+
+List:
+
+```bash
+MSYS_NO_PATHCONV=1 wsl.exe -e bash -lc 'node ~/.claude/skills/clone-ask/external-ask.mjs --list --port 34567' </dev/null
+```
+
+Send and wait. The request goes in on stdin, so quotes, `$` and Japanese arrive as written:
+
+```bash
+MSYS_NO_PATHCONV=1 wsl.exe -e bash -lc 'node ~/.claude/skills/clone-ask/external-ask.mjs "$1" "$2" "$(cat)" --port 34567 --max-wait 540' _ '<session-id>' '<target cwd exactly as listed>' <<'EOF'
+<request text>
+EOF
+```
+
+Pick up a turn that is still running (exit code 2):
+
+```bash
+MSYS_NO_PATHCONV=1 wsl.exe -e bash -lc 'node ~/.claude/skills/clone-ask/external-ask.mjs "$1" --wait "$2" --port 34567 --max-wait 540' _ '<session-id>' '<askId>' </dev/null
+```
+
+No session is marked `[this session]` there, since yours is on the other side. If the script is missing in
+WSL, or the connection is refused, tell the user: the skill has to be installed in WSL
+(`tools/clone-ask/README.md`), or the WSL server is not running.
 
 ## Steps
 
