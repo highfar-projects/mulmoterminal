@@ -101,6 +101,7 @@ import { mountForgeCountsRoute } from "../git/forge-counts.js";
 import { mountNpmPackageRoute } from "../npm/npm-package.js";
 import { mountWorktreeRoutes } from "../git/worktree-routes.js";
 import { mountDevcontainerRoutes } from "../config/devcontainer-routes.js";
+import { outsideContainerOnHost } from "../session/outside-container.js";
 import { mountPickFileRoute } from "../files/pick-file.js";
 import { mountCommandSummaryRoute } from "../session/transcript/command-summary.js";
 import { mountCostRoute } from "../session/cost.js";
@@ -679,7 +680,7 @@ function mountWorkingTreeRoutes(app: Express, isAllowedOrigin: AppRouteDeps["isA
   mountWorktreeRoutes(app, { isAllowedOrigin });
   // /api/devcontainer — detect + build/start a devcontainer for any directory this app can
   // already reach a git repo from (a worktree or a plain checkout alike), not just worktrees.
-  mountDevcontainerRoutes(app, { isAllowedOrigin });
+  mountDevcontainerRoutes(app, { isAllowedOrigin, outsideContainer: outsideContainerOnHost });
 }
 
 // What a cell's path menu asks about its directory.

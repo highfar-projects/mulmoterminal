@@ -19,6 +19,7 @@
 import { fetchWithTimeout, DEVCONTAINER_UP_TIMEOUT_MS } from "../utils/fetchWithTimeout";
 import { jsonBody } from "../jsonBody";
 import { isRecord } from "../../common/isRecord";
+import { outsideContainerOf, type OutsideContainerSession } from "../../common/outsideContainer";
 import { pathOnHost, repoWritePath } from "../components/remoteCell";
 
 // Every helper below takes the cell's host: a remote cell's directory (a WSL peer's) has its
@@ -67,6 +68,17 @@ export interface DevcontainerBuildResult {
   ok: boolean;
   // The build log tail on failure; empty on success.
   message: string;
+  // After a build: the Claude sessions still running on the host in that directory. Absent for none.
+  outside?: OutsideContainerSession[];
+}
+
+/** What a finished build says of the sessions it left on the host, or "" for none. `own` is the asking cell's, which
+ *  its message is about already. They are only named: any of them may be at work, so ending one is the user's call. */
+export function outsideContainerNote(result: DevcontainerBuildResult, own: string | null = null): string {
+  const others = (result.outside ?? []).filter(({ id }) => id !== own);
+  if (others.length === 0) return "";
+  const lines = others.map(({ id, hasCell }) => `- ${id}${hasCell ? "" : " (not in a cell yet)"}`);
+  return `\n\nStill running outside the container in this directory (Claude sessions; restart one to move it inside):\n${lines.join("\n")}`;
 }
 
 /** `rebuild: true` (TerminalCell.vue's devcontainer badge, once a directory is already enabled)
@@ -79,11 +91,10 @@ export async function buildDevcontainer(cwd: string, { rebuild = false, host }: 
       { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd, rebuild }) },
       DEVCONTAINER_UP_TIMEOUT_MS,
     );
-    if (!res.ok) {
-      const body = await jsonBody(res);
-      return { ok: false, message: isRecord(body) && typeof body.output === "string" ? body.output : res.statusText };
-    }
-    return { ok: true, message: "" };
+    const body = await jsonBody(res);
+    if (!res.ok) return { ok: false, message: isRecord(body) && typeof body.output === "string" ? body.output : res.statusText };
+    const outside = outsideContainerOf(body);
+    return { ok: true, message: "", ...(outside.length > 0 ? { outside } : {}) };
   } catch (e) {
     return { ok: false, message: requestFailureText(e) };
   }
@@ -141,5 +152,7 @@ export async function offerDevcontainerIfNeeded(cwd: string): Promise<void> {
 
   if (!window.confirm(`This directory has a devcontainer:\n${cwd}\n\nBuild and start it now?`)) return;
   const result = await buildDevcontainer(cwd);
-  if (!result.ok) window.alert(`Could not start the devcontainer — continuing on the host.\n\n${result.message}`);
+  if (!result.ok) return window.alert(`Could not start the devcontainer — continuing on the host.\n\n${result.message}`);
+  const note = outsideContainerNote(result);
+  if (note) window.alert(`Devcontainer started.${note}`);
 }

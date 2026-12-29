@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { devcontainerStatus, buildDevcontainer, offerDevcontainerIfNeeded } from "../../../src/composables/useDevcontainerOffer";
+import { devcontainerStatus, buildDevcontainer, offerDevcontainerIfNeeded, outsideContainerNote } from "../../../src/composables/useDevcontainerOffer";
 
 // Stubs `fetch` to answer every request the same way, whatever the URL — enough for the tests
 // that only ever make one call.
@@ -54,6 +54,20 @@ describe("devcontainerStatus", () => {
       vi.fn(() => Promise.reject(new Error("network down"))),
     );
     expect(await devcontainerStatus("/repo")).toBeNull();
+  });
+});
+
+describe("outsideContainerNote", () => {
+  it("names the sessions a build left on the host, but not the asking cell's own", async () => {
+    serveOnce({ ok: true, body: { ok: true, outside: [{ id: "mine", hasCell: true }, { id: "seen", hasCell: true }, { id: "unseen", hasCell: false }, 3] } });
+    const note = outsideContainerNote(await buildDevcontainer("/repo"), "mine");
+    expect(note).toContain("- seen\n- unseen (not in a cell yet)");
+    expect(note).not.toContain("mine");
+  });
+
+  it("is empty when none is left, or only the asking cell's", () => {
+    expect(outsideContainerNote({ ok: true, message: "" })).toBe("");
+    expect(outsideContainerNote({ ok: true, message: "", outside: [{ id: "mine", hasCell: true }] }, "mine")).toBe("");
   });
 });
 

@@ -15,6 +15,7 @@ import {
 import { loadDirConfig } from "./dir/dir-config.js";
 import { requestOriginAllowed } from "../routes/same-origin-guard.js";
 import { requestBody } from "../routes/requestBody.js";
+import type { OutsideContainerSession } from "../../common/outsideContainer.js";
 import {
   applyClaudeJsonPersistenceFix,
   applyClaudeJsonPersistenceFixLive,
@@ -23,6 +24,8 @@ import {
 } from "./devcontainer-claude-persistence.js";
 
 interface DevcontainerRouteOptions {
+  /** The Claude sessions still on the host in a directory, told to whoever built its container. */
+  outsideContainer: (dir: string) => OutsideContainerSession[];
   isAllowedOrigin: (origin: string | undefined, remoteAddress: string | undefined) => boolean;
 }
 
@@ -63,7 +66,7 @@ async function handleStatus(req: Request, res: Response): Promise<void> {
 // `rebuild: true` (TerminalCell.vue's devcontainer badge, once a directory is already enabled)
 // passes `removeExisting` through to runDevcontainerUp — otherwise `up` against an
 // already-running container is just a reattach, not the rebuild the caller asked for.
-async function handleUp(req: Request, res: Response): Promise<void> {
+async function handleUp(req: Request, res: Response, outsideContainer: DevcontainerRouteOptions["outsideContainer"]): Promise<void> {
   const { cwd, rebuild } = requestBody(req.body);
   if (typeof cwd !== "string" || !cwd) {
     res.status(400).json({ error: "cwd is required" });
@@ -79,7 +82,7 @@ async function handleUp(req: Request, res: Response): Promise<void> {
   }
   const result = await runDevcontainerUp(cwd, { removeExisting: rebuild === true });
   if (result.ok) markDevcontainerEnabled(cwd, result.workspaceFolder);
-  res.status(result.ok ? 200 : 500).json(result);
+  res.status(result.ok ? 200 : 500).json(result.ok ? { ...result, outside: outsideContainer(cwd) } : result);
 }
 
 // Stop `cwd`'s running devcontainer and mark the directory back to the host — the way out of "in
@@ -126,14 +129,14 @@ async function handleFixClaudeJsonPersistence(req: Request, res: Response): Prom
   res.json({ ok: true, message: fileResult.message, live: liveResult });
 }
 
-export function mountDevcontainerRoutes(app: Express, { isAllowedOrigin }: DevcontainerRouteOptions): void {
+export function mountDevcontainerRoutes(app: Express, { isAllowedOrigin, outsideContainer }: DevcontainerRouteOptions): void {
   app.get("/api/devcontainer/status", (req, res) => {
     void handleStatus(req, res);
   });
 
   app.post("/api/devcontainer/up", async (req, res) => {
     if (!requestOriginAllowed(req, isAllowedOrigin)) return res.status(403).end();
-    await handleUp(req, res);
+    await handleUp(req, res, outsideContainer);
   });
 
   app.post("/api/devcontainer/down", async (req, res) => {
