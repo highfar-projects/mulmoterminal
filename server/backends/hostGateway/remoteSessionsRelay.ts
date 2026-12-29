@@ -23,12 +23,14 @@ import {
 import { PROMPT_SUBMITTED_CHANNEL, isPromptSubmittedEvent } from "../../../common/promptChannel.js";
 import { ASK_QUESTION_CHANNEL, isAskQuestionDone, isAskQuestionEvent } from "../../../common/askQuestion.js";
 import { TOOL_GROUPS_CHANNEL, toolGroupsAnnouncementOf } from "../../../common/toolGroupsAnnouncement.js";
+import { REMOTE_UNPLACED_CHANNEL } from "../../../common/remoteUnplaced.js";
+import { SESSION_UNPLACED_CHANNEL } from "../../../common/sessionUnplacedChannel.js";
 import { SESSION_ID_RE } from "../../config/env.js";
 import type { RemoteHost } from "./remoteHostsConfig.js";
 import { remoteTokenHeaders } from "./remoteToken.js";
 
 const RELAYED_CHANNEL = "sessions";
-const RELAYED_CHANNELS = [RELAYED_CHANNEL, PROMPT_SUBMITTED_CHANNEL, ASK_QUESTION_CHANNEL, TOOL_GROUPS_CHANNEL] as const;
+const RELAYED_CHANNELS = [RELAYED_CHANNEL, PROMPT_SUBMITTED_CHANNEL, ASK_QUESTION_CHANNEL, TOOL_GROUPS_CHANNEL, SESSION_UNPLACED_CHANNEL] as const;
 // A host added to or removed from config.json is noticed on this tick; nothing watches the file.
 export const RELAY_RECONCILE_MS = 15_000;
 
@@ -123,6 +125,8 @@ function followedChannels() {
 function relayFrame(host: string, message: unknown, following: ReadonlySet<string>, publish: RemoteSessionsRelayDeps["publish"]): void {
   const relayed = relayMessage(host, dataOf(message, RELAYED_CHANNEL));
   if (relayed) publish(REMOTE_SESSIONS_CHANNEL, relayed);
+  // Fork-only: a session there may have come to be without a cell, by either sign a grid of its own goes by (placeUnplacedRow.ts).
+  if (relayed?.row.event === "created" || channelOf(message) === SESSION_UNPLACED_CHANNEL) publish(REMOTE_UNPLACED_CHANNEL, { host });
   const prompt = relayPrompt(host, dataOf(message, PROMPT_SUBMITTED_CHANNEL));
   if (prompt) publish(REMOTE_PROMPT_SUBMITTED_CHANNEL, prompt);
   const question = relayQuestion(host, dataOf(message, ASK_QUESTION_CHANNEL));
@@ -146,6 +150,8 @@ export function startRemoteSessionsRelay(deps: RemoteSessionsRelayDeps): RemoteS
     socket.on("connect", () => {
       [...RELAYED_CHANNELS, ...followed.of(host.id)].forEach((channel) => socket.emit("subscribe", channel));
       resync(host.id);
+      // Fork-only: one that came to be while this was not connected was announced to nobody here.
+      deps.publish(REMOTE_UNPLACED_CHANNEL, { host: host.id });
     });
     socket.on("disconnect", () => resync(host.id));
     socket.on("data", (message) => relayFrame(host.id, message, followed.of(host.id), deps.publish));

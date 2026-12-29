@@ -16,6 +16,10 @@ export const isLocalCellOf = (cell: SessionCell, session: string): boolean => ce
 
 export const localCellOf = <T extends SessionCell>(cells: readonly T[], session: string): T | undefined => cells.find((cell) => isLocalCellOf(cell, session));
 
+/** Whether a cell already holds `session` of the remote host `host`. */
+export const hasRemoteCellOf = (cells: readonly SessionCell[], session: string, host: string): boolean =>
+  cells.some((cell) => cell.session === session && cell.remoteHost === host);
+
 /** The sessions this machine's cells hold, in order. */
 export const localSessionIds = (cells: readonly SessionCell[]): string[] =>
   cells.flatMap((cell) => (cell.session !== null && !isRemoteHost(cell.remoteHost) ? [cell.session] : []));
