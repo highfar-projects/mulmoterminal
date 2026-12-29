@@ -21,6 +21,8 @@ import {
   parseRemoteSessionsMessage,
   type RemoteSessionsMessage,
 } from "../../../../common/remoteHosts.js";
+import { REMOTE_UNPLACED_CHANNEL } from "../../../../common/remoteUnplaced.js";
+import { SESSION_UNPLACED_CHANNEL } from "../../../../common/sessionUnplacedChannel.js";
 import { PROMPT_SUBMITTED_CHANNEL } from "../../../../common/promptChannel.js";
 import { TOOL_GROUPS_CHANNEL } from "../../../../common/toolGroupsAnnouncement.js";
 
@@ -69,16 +71,18 @@ function relayTo(hosts: () => RemoteHost[], usable: () => Promise<boolean> = asy
   const others: [string, unknown][] = [];
   const questions: unknown[] = [];
   const toolGroups: unknown[] = [];
+  const unplaced: unknown[] = [];
   const publish = (channel: string, data: unknown) => {
     if (channel === REMOTE_PROMPT_SUBMITTED_CHANNEL) prompts.push(data);
     else if (channel === REMOTE_TOOL_GROUPS_CHANNEL) toolGroups.push(data);
+    else if (channel === REMOTE_UNPLACED_CHANNEL) unplaced.push(data);
     else if (channel === "remote-ask-question") questions.push(data);
     else if (channel === REMOTE_SESSIONS_CHANNEL && isSessionsMessage(data)) published.push(data);
     else others.push([channel, data]);
   };
   const relay = startRemoteSessionsRelay({ hosts, usable, publish, reconcile_ms: 60_000 });
   cleanups.push(relay.stop);
-  return { relay, published, prompts, others, questions, toolGroups };
+  return { relay, published, prompts, others, questions, toolGroups, unplaced };
 }
 
 async function until(predicate: () => boolean, label: string, budgetMs = 4000): Promise<void> {
@@ -99,7 +103,8 @@ const subscribed = (pubsub: ReturnType<typeof createPubSub>, count = 1) =>
       pubsub.subscriberCount("sessions") === count &&
       pubsub.subscriberCount(PROMPT_SUBMITTED_CHANNEL) === count &&
       pubsub.subscriberCount("ask-question") === count &&
-      pubsub.subscriberCount(TOOL_GROUPS_CHANNEL) === count,
+      pubsub.subscriberCount(TOOL_GROUPS_CHANNEL) === count &&
+      pubsub.subscriberCount(SESSION_UNPLACED_CHANNEL) === count,
     `${count} subscriber(s) on the remote`,
   );
 
@@ -234,6 +239,20 @@ describe("the session relay", () => {
     await until(() => prompts.length > 0, "a relayed prompt");
     expect(prompts).toEqual([{ host: "lx", sessionId: SESSION }]);
     expect(published.filter((message) => !isResync(message))).toEqual([]);
+  });
+
+  // Without it a session a WSL cell's openCell starts gets no cell in this machine's grid.
+  it("says a session there may wait for a cell: on connect, on a created row, and on its own announcement", async () => {
+    const { host, pubsub } = await remote();
+    const { unplaced } = relayTo(() => [host]);
+    await until(() => unplaced.length === 1, "the one for the connect");
+    await subscribed(pubsub);
+    pubsub.publish("sessions", ROW);
+    pubsub.publish("sessions", { id: SESSION, working: false, event: "created" });
+    await until(() => unplaced.length === 2, "the one for the created row");
+    pubsub.publish(SESSION_UNPLACED_CHANNEL, { sessionId: SESSION });
+    await until(() => unplaced.length === 3, "the one for the announcement");
+    expect(unplaced).toEqual([{ host: "lx" }, { host: "lx" }, { host: "lx" }]);
   });
 
   it("says to resync when the remote drops", async () => {

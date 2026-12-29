@@ -3,7 +3,8 @@
 import { nextTick, type Ref } from "vue";
 import { jumpTo, zoomedUid, type GridState } from "../components/gridTabs";
 import { AT_THE_END } from "../components/chatPlacement";
-import { localCellOf } from "../components/localSessionCell";
+import { hasRemoteCellOf, localCellOf } from "../components/localSessionCell";
+import { unplacedRowHost } from "../../common/remoteUnplaced";
 import { isQuiet, placeUnplacedRow, type UnplacedRow } from "../components/placeUnplacedRow";
 import { router } from "../router";
 import { isGridScreen } from "./officeMode";
@@ -45,6 +46,9 @@ export function useStartedChats(
       // Already here: the server clears the mark when a cell attaches, but this tab may still be holding a cell whose attach
       // has not landed yet, and adopting twice would give one session two cells fighting over the same socket.
       if (closed.has(row.id)) continue;
+      // Fork-only: the same for a remote host's, whose cell is not this machine's.
+      const host = unplacedRowHost(row);
+      if (host !== null && hasRemoteCellOf(state.value.cells, row.id, host)) continue;
       if (localCellOf(state.value.cells, row.id)) {
         runsAgain(row.id);
         continue;

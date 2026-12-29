@@ -57,6 +57,9 @@ import {
 } from "../session/session-reads.js";
 import { formatHandoff, formatRelay, type HandoffShape } from "../session/transcript/handoff-text.js";
 import { remoteUnplacedRows } from "../session/remote-unplaced.js";
+import { withWslRows, wslUnplacedRows } from "../session/wsl-unplaced.js";
+import { loadRemoteHosts } from "../backends/hostGateway/remoteHostsRoutes.js";
+import { APP_CONFIG_FILE } from "../config/config-routes.js";
 import { DEFAULT_RELAY_LIMITS, isRelayMark } from "../session/transcript/relay-range.js";
 import { readRelay } from "../session/transcript/relay-read.js";
 import { isRelayDest, type RelayMarkKey } from "../session/transcript/relay-marks.js";
@@ -782,8 +785,9 @@ export function mountSessionRoutes(app: Express, deps: SessionRouteDeps): void {
       // still wins when there is one — it is the process actually running.
       return { id, agent: entry?.agent ?? agent, cwd: entry?.cwd ?? rememberedSessionDir(id), reveal };
     });
-    // Fork-only: openCell's sessions on a remote host (WSL), which the grid adopts as remote cells.
-    res.json({ sessions: [...sessions, ...remoteUnplacedRows()] });
+    // Fork-only: openCell's sessions on a remote host, and those the WSL server has waiting, which the grid adopts as remote cells.
+    const wsl = await wslUnplacedRows(loadRemoteHosts(APP_CONFIG_FILE).hosts);
+    res.json({ sessions: [...sessions, ...withWslRows(remoteUnplacedRows(), wsl)] });
   });
   // Which of these sessions still has something running. The collection pane asks after a dropped
   // pub/sub connection: the `closed` push that retires a chat's tab is not replayed when the socket
