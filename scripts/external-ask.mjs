@@ -86,6 +86,7 @@ function call(urlPath, init = {}) {
 }
 
 function stateOf(s) {
+  if (s.startupPending) return "startup";
   if (s.permissionPending) return "permission";
   if (s.questionOpen) return "question";
   return s.working ? "working" : "idle";

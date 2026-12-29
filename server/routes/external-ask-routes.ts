@@ -62,6 +62,9 @@ export interface ExternalAskRouteDeps {
   peerNameOf: (session: string, agent: string) => Promise<string | null>;
   openQuestion: (session: string) => Promise<AskQuestionEvent | null>;
   permissionPending: (session: string) => boolean;
+  /** The agent may still be at a screen it shows before its first hook: the folder-trust question, a login. A send there
+   *  is not read as a request, and its Enter answers the question in the user's place. */
+  startupPending: (session: string) => boolean;
   /** Resolves once the Enter has gone out; rejects with InputBlockedError when `blocked` says no. */
   send: (session: string, text: string, options: SendOptions) => Promise<unknown>;
   readAnswer: (session: string, askId: string, agent: TerminalAgent) => Promise<ExternalReadResult>;
@@ -120,6 +123,7 @@ function mountList(app: Express, deps: ExternalAskRouteDeps): void {
           ...deps.describe(id),
           questionOpen: question !== null,
           permissionPending: deps.permissionPending(id),
+          startupPending: deps.startupPending(id),
           allowed: dirAllowed(cwd, settings.allowDirs),
           replyReadable: readableAgent(agent),
         };
@@ -146,12 +150,15 @@ const noneHave = (session: string, problems: readonly RemoteProblem[]): string =
 
 /** Why the session cannot take a request right now, or null when it can. */
 async function holdOf(deps: ExternalAskRouteDeps, session: string): Promise<ErrorCode | null> {
+  if (deps.startupPending(session)) return "startup-screen";
   if (deps.permissionPending(session)) return "permission-pending";
   if ((await deps.openQuestion(session)) !== null) return "question-open";
   return null;
 }
 
 const HOLD_MESSAGE: Partial<Record<ErrorCode, string>> = {
+  "startup-screen":
+    "The agent has not got past its startup screen (the folder-trust question, a login); nothing was sent. The user has to answer it in that session's cell.",
   "permission-pending": "The session is waiting on a permission prompt; nothing was sent.",
   "question-open": "A question dialog is open in the session; nothing was sent.",
 };

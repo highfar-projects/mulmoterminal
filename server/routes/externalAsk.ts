@@ -113,6 +113,7 @@ export type ErrorCode =
   | "unsupported-agent"
   | "question-open"
   | "permission-pending"
+  | "startup-screen"
   | "busy"
   | "typed-not-submitted"
   | "text-too-long"
@@ -132,6 +133,7 @@ export const STATUS_OF: Record<ErrorCode, number> = {
   "unsupported-agent": 422,
   "question-open": 409,
   "permission-pending": 409,
+  "startup-screen": 409,
   busy: 409,
   "typed-not-submitted": 409,
   "text-too-long": 413,
