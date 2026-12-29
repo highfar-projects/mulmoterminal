@@ -38,7 +38,7 @@
 ```json
 { "sessions": [ { "id": "…", "agent": "claude", "cwd": "D:\\…\\clone-a", "branch": "main",
   "peerName": "clone-a-3f", "memo": "見積もり担当", "title": "…", "working": false, "waiting": false,
-  "questionOpen": false, "permissionPending": false, "allowed": true, "replyReadable": true } ] }
+  "questionOpen": false, "permissionPending": false, "startupPending": false, "allowed": true, "replyReadable": true } ] }
 ```
 
 - `peerName` は、セルのチップに出る名前。同じマシンの他の Claude Code セッションが、このセッションに送るときに使う。
@@ -73,6 +73,7 @@
 | 404 | `no-session` | 生きている端末が無い / 知らないセッション |
 | 409 | `target-changed` | 今の作業フォルダが `expectCwd` と違う |
 | 409 | `permission-pending` / `question-open` | 承認待ち / 質問ダイアログが開いている。何も送っていない |
+| 409 | `startup-screen` | エージェントが起動画面（フォルダの信頼確認、ログインなど）にいるかもしれない。最初の hook が来るまでが対象。何も送っていない |
 | 409 | `busy` | エージェントが作業中 |
 | 409 | `typed-not-submitted` | Enter の前にダイアログが開いた。文は入力欄に残っている。`askId` も返す |
 | 413 | `text-too-long` | 3960 字を超えた |

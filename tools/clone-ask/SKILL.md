@@ -77,7 +77,7 @@ WSL, or the connection is refused, tell the user: the skill has to be installed 
 2. **Pick the target** by its cwd (and memo, if the user named one). It must be:
    - not `[this session]` — a send to yourself is always refused as busy;
    - `allowed=true` — otherwise the folder is outside the user's allow list; tell the user, do not work around it;
-   - `idle` — `working` will be refused; `permission` / `question` means that session is waiting on the user, so say so instead of sending.
+   - `idle` — `working` will be refused; `permission` / `question` means that session is waiting on the user, and `startup` that its agent is still at the folder-trust question or a login, so say so instead of sending.
    - If two sessions share the cwd and nothing tells them apart, ask the user which one.
 3. **Write the request** so it stands on its own: the receiver sees nothing of this conversation.
    - Say who is asking (this session's folder) and exactly what answer is wanted, in what form.
@@ -104,6 +104,7 @@ WSL, or the connection is refused, tell the user: the skill has to be installed 
 |---|---|
 | `busy` | the target is mid-turn. Tell the user; retry later only if they want |
 | `permission-pending` / `question-open` | the target is waiting on the user. Tell them which session |
+| `startup-screen` | the agent has not got past its first screen (folder trust, login). The user has to answer it in that session's cell; tell them which one |
 | `typed-not-submitted` | a dialog opened before Enter; the text is in its input box. Tell the user |
 | `target-changed` | that session moved folder. List again |
 | `target-not-allowed` | outside `allowDirs` in `~/.mulmoterminal/external-ask.json`. Changing that is the user's call |

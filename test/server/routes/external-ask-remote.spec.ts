@@ -26,6 +26,7 @@ function deps(overrides: Partial<ExternalAskRouteDeps>): ExternalAskRouteDeps {
     peerNameOf: async () => null,
     openQuestion: async () => null,
     permissionPending: () => false,
+    startupPending: () => false,
     send,
     readAnswer: async () => ({ status: "answered", reply: "from wsl" }),
     record: async () => {},

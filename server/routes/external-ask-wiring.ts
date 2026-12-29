@@ -18,6 +18,7 @@ import { claudePeerName } from "../agents/claude/claude-peer-registry.js";
 import { mulmoterminalHome } from "../infra/fs/mulmoterminal-home.js";
 import { appendExternalAskLog, ensureExternalAskToken, readExternalAskSettings } from "../config/external-ask-files.js";
 import { openDialogsOf } from "../session/activity/dialog-record.js";
+import { atStartupScreen } from "../session/agent-startup.js";
 import { APP_CONFIG_FILE } from "../config/config-routes.js";
 import { loadRemoteHosts } from "../backends/hostGateway/remoteHostsRoutes.js";
 import { mountExternalAskRoutes } from "./external-ask-routes.js";
@@ -49,6 +50,7 @@ export function mountExternalAsk(app: Express, openQuestion: (session: string) =
     // A permission prompt or an MCP form the agent reported and that is still open (dialog-record.ts, #4213).
     // A question is openQuestion's, above.
     permissionPending: (id) => openDialogsOf(id).some((dialog) => dialog.kind !== "question"),
+    startupPending: atStartupScreen,
     send: (id, text, options) => sendToSession(id, text, options),
     readAnswer: (id, askId, agent) =>
       readExternalAnswer(

@@ -52,6 +52,7 @@ const openQuestion = vi.fn<(session: string) => Promise<AskQuestionEvent | null>
 const readAnswer = vi.fn<(session: string, askId: string) => Promise<ExternalReadResult>>();
 let settings = { enabled: true, allowDirs: [CWD], label: "edgar" };
 let permission = false;
+let startup = false;
 let working = false;
 let live = [{ id: SESSION, agent: "claude", cwd: CWD }];
 let exists = true;
@@ -74,6 +75,7 @@ function routes(overrides: Partial<ExternalAskRouteDeps> = {}): Record<string, H
     peerNameOf: async (_id, agent) => (agent === "claude" ? "clone-3f" : null),
     openQuestion,
     permissionPending: () => permission,
+    startupPending: () => startup,
     send,
     readAnswer,
     record,
@@ -113,6 +115,7 @@ const wait = async (query: Record<string, string> = {}): Promise<FakeRes> => {
 beforeEach(() => {
   settings = { enabled: true, allowDirs: [CWD], label: "edgar" };
   permission = false;
+  startup = false;
   working = false;
   exists = true;
   live = [{ id: SESSION, agent: "claude", cwd: CWD }];
@@ -177,6 +180,7 @@ describe("POST /api/external/sessions/:sessionId/asks", () => {
 
   it.each([
     ["a permission prompt", () => (permission = true), "permission-pending"],
+    ["the screen before its first hook", () => (startup = true), "startup-screen"],
     ["a question dialog", () => openQuestion.mockResolvedValue({ sessionId: SESSION, toolUseId: "t", questions: [] }), "question-open"],
     ["a turn running", () => (working = true), "busy"],
   ])("sends nothing while the session has %s", async (_label, arrange, code) => {
@@ -192,6 +196,14 @@ describe("POST /api/external/sessions/:sessionId/asks", () => {
     const blocked = send.mock.calls[0]?.[2].blocked;
     expect(await blocked?.()).toBe(false);
     permission = true;
+    expect(await blocked?.()).toBe(true);
+  });
+
+  it("hands the sender a check that also sees a startup screen", async () => {
+    await post({ text: "hi", expectCwd: CWD });
+    const blocked = send.mock.calls[0]?.[2].blocked;
+    expect(await blocked?.()).toBe(false);
+    startup = true;
     expect(await blocked?.()).toBe(true);
   });
 
@@ -265,6 +277,7 @@ describe("GET /api/external/sessions", () => {
           waiting: false,
           questionOpen: false,
           permissionPending: false,
+          startupPending: false,
           allowed: true,
           replyReadable: true,
         },
