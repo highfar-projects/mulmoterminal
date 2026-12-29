@@ -31,14 +31,15 @@ the base directory this skill was loaded from. The server also handed the sessio
 own. It needs `node` in the container. It reaches the sessions of the server that started the
 container, as a host cell of that server does.
 
-`ASK` reaches the sessions of its own side only: the Windows server and the WSL server are separate, with
-separate tokens. From Windows, a WSL session is reached by running the WSL side's own copy of the script
-(next section). From WSL to Windows there is no tried way: say so instead of improvising one.
+The Windows server and the WSL server are separate, with separate tokens. **Run `ASK --list` first**: when
+the Windows `external-ask.json` names WSL in `remotes`, the list has the WSL sessions too (a `/home/...`
+cwd), and `ASK` sends to them like any other, with `MSYS_NO_PATHCONV=1` in front. When it does not, a WSL
+session is reached from Windows by running the WSL side's own copy of the script (next section). From WSL
+to Windows there is no tried way: say so instead of improvising one.
 
-## From Windows to a session in WSL
+## From Windows to a session in WSL, without `remotes`
 
-Use this when the user names a session or folder that is in WSL, or when `ASK --list` does not show the
-one they mean. Everything in Steps and Refusals below applies; only the commands differ. The script, the
+Use this when the session the user means is in WSL and `ASK --list` does not show it. Everything in Steps and Refusals below applies; only the commands differ. The script, the
 token and `allowDirs` are the WSL side's own, so nothing is copied across — never read or print the token.
 
 The port is the one in the `url` of the WSL entry of `remoteHosts` in the Windows

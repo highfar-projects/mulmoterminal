@@ -56,9 +56,10 @@ cannot ask. A server on Windows makes no socket, so its devcontainer cells canno
 
 ## Limits
 
-- The two servers, Windows and WSL, are separate and have separate tokens, and the script reaches the
-  sessions of one of them. From Windows, the skill reaches WSL sessions by running the copy installed in
-  WSL through `wsl.exe`, so it has to be installed on both sides. WSL to Windows is not covered.
+- The two servers, Windows and WSL, are separate and have separate tokens. From Windows, WSL sessions are
+  reached in one of two ways: with `remotes` in the Windows `external-ask.json`
+  (`plans/feat-external-ask.md`), which puts them in the same list, or by running the copy installed in WSL
+  through `wsl.exe`. WSL to Windows is not covered.
 - A request is one paragraph of at most 3960 characters.
 - Every request is tagged and logged with the `label` from the settings, `edgar` by default, whoever
   sent it.
