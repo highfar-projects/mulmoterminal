@@ -61,6 +61,7 @@ import { anchorOf, memoKeyFor, resumePlan, ANCHOR_BYTES, EMPTY_ANCHOR, type Hist
 import { clearedAtOf, promptHistoryIdOf, transcriptIdOf } from "./transcript/cleared-transcripts.js";
 import { currentTurnReplyFromClaudeParsed, lastTurnFromClaudeParsed, lastTurnFromCodexRolloutDocs, EMPTY_TURN, type LastTurn } from "./transcript/last-turn.js";
 import { fileContains } from "../infra/fs/file-contains.js";
+import { devcontainerTranscriptFile } from "./devcontainer-transcript-mirror.js";
 import { forEachJsonlRecord, forEachJsonlRecordIn, readTailRecords, readTailWindow } from "../infra/fs/jsonl-file.js";
 import { copySummaryState, emptySummaryState, foldSummary, summaryPartsOf, type SummaryState } from "./transcript/summary-scan.js";
 import { partitionPending } from "./partitionPending.js";
@@ -82,8 +83,8 @@ import { emptyTurnBoundary, isTurnBoundaryState, windowTurnBoundary, type TurnBo
 
 /** The tail of a claude transcript, with the boundary its first record is read under: a tail that
  *  starts mid-file does not know which turn is open (#3553). */
-function claudeTail(cwd: string, id: string): { records: Record<string, unknown>[]; boundary: TurnBoundaryState } {
-  const { records, fromFileStart } = readTailWindow(claudeTranscriptFile(cwd, id));
+function claudeTail(cwd: string, id: string, file = claudeTranscriptFile(cwd, id)): { records: Record<string, unknown>[]; boundary: TurnBoundaryState } {
+  const { records, fromFileStart } = readTailWindow(file);
   return { records, boundary: fromFileStart ? emptyTurnBoundary() : windowTurnBoundary() };
 }
 import { readString } from "../../common/readString.js";
@@ -395,7 +396,9 @@ export async function sessionLastTurn(cwd: string, id: string, agent: TerminalAg
   // thing and would not have survived the first agent whose ids collided.
   if (agent !== "claude") return EMPTY_TURN;
   try {
-    const tail = claudeTail(cwd, id);
+    // A devcontainer cell's conversation is inside its container (fork-only): the copy taken out of it,
+    // as the conversation pane reads. The host's file has no turn from there.
+    const tail = claudeTail(cwd, id, (await devcontainerTranscriptFile(cwd, id)) ?? undefined);
     return lastTurnFromClaudeParsed(tail.records, tail.boundary);
   } catch {
     return EMPTY_TURN; // no transcript on disk yet
