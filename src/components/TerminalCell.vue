@@ -41,6 +41,7 @@ import {
   devcontainerStatus,
   buildDevcontainer,
   stopDevcontainer,
+  outsideContainerNote,
   fixClaudeJsonPersistence,
   type DevcontainerStatus,
 } from "../composables/useDevcontainerOffer";
@@ -428,7 +429,7 @@ async function copyDevcontainerName(): Promise<void> {
 // Shared by the initial build (badge click, not yet enabled) and the rebuild button (already
 // enabled): both are "run `devcontainer up`, wait it out with a spinner, then report" — only the
 // guard, the confirm, and the closing message differ per caller.
-async function runDevcontainerBuild(rebuild: boolean, onDone: (ok: boolean) => void): Promise<void> {
+async function runDevcontainerBuild(rebuild: boolean, onDone: (note: string) => void): Promise<void> {
   const dir = cwd.value;
   if (!dir || devcontainerBusy.value) return;
   devcontainerBuilding.value = true;
@@ -446,7 +447,7 @@ async function runDevcontainerBuild(rebuild: boolean, onDone: (ok: boolean) => v
   }
   await refreshDevcontainerInfo(dirKey.value);
   if (!result.ok) window.alert(`Could not ${rebuild ? "rebuild" : "build"} the devcontainer.\n\n${result.message}`);
-  else onDone(result.ok);
+  else onDone(outsideContainerNote(result, sessionId.value));
 }
 // No confirm dialog here — unlike useDevcontainerOffer.ts's offer, clicking this badge (only
 // possible once a devcontainer exists and isn't running) already IS the explicit choice. Marks
@@ -456,8 +457,8 @@ async function runDevcontainerBuild(rebuild: boolean, onDone: (ok: boolean) => v
 // pretending the running terminal just moved into the container.
 async function buildDevcontainerNow(): Promise<void> {
   if (!devcontainerInfo.value?.hasConfig || devcontainerInfo.value?.enabled) return;
-  await runDevcontainerBuild(false, () =>
-    window.alert("Devcontainer built and enabled for this directory.\n\nClose and restart this session to run inside it."),
+  await runDevcontainerBuild(false, (note) =>
+    window.alert(`Devcontainer built and enabled for this directory.\n\nClose and restart this session to run inside it.${note}`),
   );
 }
 // Confirmed, unlike the initial build above: `--remove-existing-container` (server/config/
@@ -476,9 +477,9 @@ async function rebuildDevcontainerNow(): Promise<void> {
   ) {
     return;
   }
-  await runDevcontainerBuild(true, () =>
+  await runDevcontainerBuild(true, (note) =>
     window.alert(
-      "Devcontainer rebuilt.\n\nSessions that were running inside it resume in the fresh container. One that does not can be resumed with its Reconnect button.",
+      `Devcontainer rebuilt.\n\nSessions that were running inside it resume in the fresh container. One that does not can be resumed with its Reconnect button.${note}`,
     ),
   );
 }
