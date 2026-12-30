@@ -165,8 +165,9 @@ time `both` runs (and makes a backup of the file before it does):
   two different directories, and so is the same path on the two machines.
 - What a WSL cell can and cannot do follows upstream's remote hosts. Upstream's plans list what is
   not forwarded yet (for example the full-screen `/files` view and collections). This fork's own
-  additions that act on this machine (the launch-config menu, the devcontainer badge, external asks)
-  are not offered on a WSL cell.
+  additions that act on this machine (the launch-config menu, the devcontainer badge)
+  are not offered on a WSL cell. External asks reach a WSL cell once `remotes` is set
+  ([how to set it](remote-control.html#remotes)).
 
 ### Nothing is shared between the two servers
 
