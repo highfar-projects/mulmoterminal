@@ -69,14 +69,9 @@ Windows 側の `~/.mulmoterminal/external-ask.json` に、依頼してよいフ�
 { "enabled": true, "allowDirs": ["C:/Users/you/workspace"], "label": "edgar" }
 ```
 
-リポジトリのフォルダで、Git Bash から `clone-ask` のスキルを入れます。
-
-```bash
-mkdir -p ~/.claude/skills/clone-ask
-cp tools/clone-ask/SKILL.md scripts/external-ask.mjs ~/.claude/skills/clone-ask/
-```
-
-どちらかのファイルが新しくなったら、もう一度コピーします。
+書いたら、MulmoTerminal を再起動します。起動のたびに `clone-ask` のスキルが `~/.claude/skills/clone-ask/` に入り、
+MulmoTerminal を更新すればスキルも新しくなります。自分で書き換えたスキルは上書きしません。元に戻すには、そのフォルダを消して
+再起動します。
 
 ## 3. WSL のセルも相手に加える（`remotes`） {#remotes}
 
