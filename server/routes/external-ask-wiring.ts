@@ -17,6 +17,7 @@ import { currentBranch } from "../git/git-status.js";
 import { claudePeerName } from "../agents/claude/claude-peer-registry.js";
 import { mulmoterminalHome } from "../infra/fs/mulmoterminal-home.js";
 import { appendExternalAskLog, ensureExternalAskToken, readExternalAskSettings } from "../config/external-ask-files.js";
+import { syncCloneAskSkills } from "../config/external-ask-skill.js";
 import { openDialogsOf } from "../session/activity/dialog-record.js";
 import { atStartupScreen } from "../session/agent-startup.js";
 import { APP_CONFIG_FILE } from "../config/config-routes.js";
@@ -24,6 +25,14 @@ import { loadRemoteHosts } from "../backends/hostGateway/remoteHostsRoutes.js";
 import { mountExternalAskRoutes } from "./external-ask-routes.js";
 
 const ASK_ID_BYTES = 6;
+
+/** At startup, when the feature is on: the token, so the caller has one to read before its first request,
+ *  and the clone-ask skill at the version this server ships. */
+async function prepareCaller(home: string): Promise<void> {
+  if (!(await readExternalAskSettings(home)).enabled) return;
+  await ensureExternalAskToken(home).catch((err: unknown) => console.error(`[external-ask] could not make the token: ${String(err)}`));
+  await syncCloneAskSkills();
+}
 
 export function mountExternalAsk(app: Express, openQuestion: (session: string) => Promise<AskQuestionEvent | null>): void {
   const home = mulmoterminalHome;
@@ -70,8 +79,5 @@ export function mountExternalAsk(app: Express, openQuestion: (session: string) =
     now: () => Date.now(),
     remote: { hosts: () => loadRemoteHosts(APP_CONFIG_FILE).hosts },
   });
-  // Made at startup when the feature is on, so the caller has a token to read before its first request.
-  void readExternalAskSettings(home())
-    .then((settings) => (settings.enabled ? ensureExternalAskToken(home()) : null))
-    .catch((err: unknown) => console.error(`[external-ask] could not make the token: ${String(err)}`));
+  void prepareCaller(home()).catch((err: unknown) => console.error(`[external-ask] startup preparation failed: ${String(err)}`));
 }

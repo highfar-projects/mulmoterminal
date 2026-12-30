@@ -69,14 +69,9 @@ In `~/.mulmoterminal/external-ask.json` on the Windows side, list the folders th
 { "enabled": true, "allowDirs": ["C:/Users/you/workspace"], "label": "edgar" }
 ```
 
-From the repository folder, install the `clone-ask` skill in Git Bash:
-
-```bash
-mkdir -p ~/.claude/skills/clone-ask
-cp tools/clone-ask/SKILL.md scripts/external-ask.mjs ~/.claude/skills/clone-ask/
-```
-
-Copy them again when either file changes.
+Then restart MulmoTerminal. At every start it puts the `clone-ask` skill in `~/.claude/skills/clone-ask/`, so updating
+MulmoTerminal updates the skill too. A skill you changed yourself is not written over; to get the shipped one back, delete that
+folder and restart.
 
 ## 3. Add the WSL cells (`remotes`) {#remotes}
 

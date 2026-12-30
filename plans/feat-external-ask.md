@@ -138,7 +138,7 @@ WSL で動くセルは、WSL 内の別のサーバーのセッションなので
 - `server/session/transcript/external-ask-read.ts` — さかのぼり読み
 - `test/server/routes/externalAsk.spec.ts`、`test/server/routes/external-ask-routes.spec.ts`
 - `scripts/external-ask.mjs` — 手で試すための小さなクライアント。`--list` で宛先の一覧、`<session-id> <expected-cwd> "<text>"` で依頼を送って返事を表示する。待つのは `--max-wait` 秒（既定 540）までで、終わらなければ終了コード 2 と askId を出し、`<session-id> --wait <askId>` で待ち直せる。Git Bash から POSIX のパスを渡すときは `MSYS_NO_PATHCONV=1` が要る
-- `tools/clone-ask/` — あるクローンのセッションから、別のクローンのセッションに聞くための Claude Code スキル。同梱スキルではなく、README の手順で `~/.claude/skills/clone-ask/` に `SKILL.md` と上のスクリプトを手でコピーする。
+- `tools/clone-ask/` — あるクローンのセッションから、別のクローンのセッションに聞くための Claude Code スキル。同梱スキル（`BUNDLED_SKILL_NAMES`）ではなく、この機能が有効なときだけ、サーバーが起動時に `~/.claude/skills/clone-ask/` へ `SKILL.md` と上のスクリプトを入れて最新に保つ（`server/config/external-ask-skill.ts`）。利用者が書き換えたファイルは上書きしない。
 
 ## 確かめたこと
 

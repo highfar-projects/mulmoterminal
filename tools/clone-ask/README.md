@@ -4,8 +4,7 @@ A Claude Code skill that lets the session in one clone ask the session open in a
 its answer. It goes through the external ask routes (`plans/feat-external-ask.md`) by way of
 `scripts/external-ask.mjs`.
 
-Not a bundled skill: MulmoTerminal does not ship or mirror it. Install it by hand on each side that
-should use it.
+MulmoTerminal installs it, and keeps it up to date, on each side where the external ask routes are on.
 
 ## Before installing
 
@@ -21,15 +20,16 @@ is made on the first request after the routes are on.
 
 ## Install
 
-From the repository root, on each side (Git Bash on Windows, a shell in WSL):
+Restart MulmoTerminal on that side after turning the routes on. At every start it puts `SKILL.md` and
+`external-ask.mjs` in `~/.claude/skills/clone-ask/` (and in the skills folder of each Claude account in
+`accounts`), so a new version arrives with the update of MulmoTerminal. A session started before the
+first install may need restarting to see the skill.
 
-```bash
-mkdir -p ~/.claude/skills/clone-ask
-cp tools/clone-ask/SKILL.md scripts/external-ask.mjs ~/.claude/skills/clone-ask/
-```
-
-Copy them again after either file changes. A session started before the copy may need restarting to
-see the skill.
+- **A copy you changed is not written over.** The server's log says so. To go back to the shipped one,
+  delete `~/.claude/skills/clone-ask` and restart MulmoTerminal. The same goes for an older copy made by hand.
+- `MULMOTERMINAL_NO_SKILL_INSTALL=1` in the server's environment turns this off, with the bundled skills.
+- To install by hand, from the repository root:
+  `mkdir -p ~/.claude/skills/clone-ask && cp tools/clone-ask/SKILL.md scripts/external-ask.mjs ~/.claude/skills/clone-ask/`
 
 ## Check
 
