@@ -5,6 +5,7 @@ import { MULMOTERMINAL_HOME, PORT } from "../config/env.js";
 import { tmuxPanePidsBySessionAsync } from "../infra/process/tmux.js";
 import { ptys, sessionCwd } from "../session/registry.js";
 import { mountAppUrlRoutes, type AppUrlRouteDeps } from "./app-url-routes.js";
+import { listContainers } from "./docker.js";
 import { listSessionListeners } from "./listeners.js";
 import { isListening, probeApp } from "./probe.js";
 import { createPublishedApps, runTailscale } from "./tailnet.js";
@@ -23,6 +24,7 @@ export function mountAppUrls(app: Express, isAllowedOrigin: AppUrlRouteDeps["isA
   mountAppUrlRoutes(app, {
     isAllowedOrigin,
     listListeners: async () => listSessionListeners(process.platform === "win32" ? new Map() : await panes()),
+    listContainers: () => listContainers(),
     cwdOf: (sessionId) => ptys.get(sessionId)?.cwd ?? sessionCwd(sessionId),
     probe: probeApp,
     tailscale: runTailscale,

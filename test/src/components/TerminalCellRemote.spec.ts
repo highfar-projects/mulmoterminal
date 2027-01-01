@@ -287,7 +287,7 @@ describe("a remote cell", () => {
     remote.unmount();
   });
 
-  it("offers no path menu, which acts on this machine; a local cell does", async () => {
+  it("offers a path menu without the items that act on this machine", async () => {
     const local = mountCell(null);
     await flushPromises();
     expect(local.find('[data-testid="cell-dir"]').attributes("aria-haspopup")).toBe("true");
@@ -299,7 +299,9 @@ describe("a remote cell", () => {
     await flushPromises();
     const dir = remote.find('[data-testid="cell-dir"]');
     expect(dir.text()).toContain("project");
-    expect(dir.attributes("aria-haspopup")).toBeUndefined();
+    await dir.trigger("click");
+    expect(remote.findAll('[data-testid="cell-path-item"]')).toHaveLength(1);
+    expect(remote.find('[data-testid="cell-path-dir-settings"]').exists()).toBe(false);
   });
 
   // #3506. Its turns are read on its host, so it hands them over like a local cell.
@@ -455,12 +457,14 @@ describe("a remote cell", () => {
     expect(remote.findComponent({ name: "CopyCodeBlock" }).props()).toMatchObject({ host: "lx" });
   });
 
-  it("opens its Files pane from its path, without asking this server", async () => {
+  it("opens its Files pane from its path menu, asking only its host", async () => {
     const remote = mountCell("lx");
     await flushPromises();
     await remote.find('[data-testid="cell-dir"]').trigger("click");
+    await remote.find('[data-testid="cell-path-item"]').trigger("click");
+    await flushPromises();
     expect(remote.emitted("open-files")).toHaveLength(1);
-    expect(requested.filter(mentionsCell)).toEqual([]);
+    expect(requested.filter(mentionsCell).filter((url) => !url.startsWith("/remote/lx/"))).toEqual([]);
   });
 
   it("looks for send partners in its directory on its host", async () => {

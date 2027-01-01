@@ -7,6 +7,7 @@ import { APP_URLS_ROUTE, APP_URL_PUBLISH_ROUTE, type AppUrl } from "../../common
 import { canonicalPath } from "../infra/fs/canonical-path.js";
 import { requestBody } from "../routes/requestBody.js";
 import { requestOriginAllowed } from "../routes/same-origin-guard.js";
+import { containerPorts, type Container } from "./docker.js";
 import type { Listener } from "./listeners.js";
 import type { Probed } from "./probe.js";
 import { readServeState, serveTargetOf, tailnetAddressOf, type PublishedApps, type RunTailscale } from "./tailnet.js";
@@ -14,6 +15,7 @@ import { readServeState, serveTargetOf, tailnetAddressOf, type PublishedApps, ty
 export interface AppUrlRouteDeps {
   isAllowedOrigin: (origin: string | undefined, remoteAddress: string | undefined) => boolean;
   listListeners: () => Promise<Listener[] | null>;
+  listContainers: () => Promise<Container[]>;
   cwdOf: (sessionId: string) => string | null;
   probe: (port: number) => Promise<Probed | null>;
   tailscale: RunTailscale;
@@ -32,14 +34,16 @@ const folderKey = (dir: string): string => {
 };
 
 async function appsIn(deps: AppUrlRouteDeps, cwd: string): Promise<FoundApp[] | null> {
-  const listeners = await deps.listListeners();
+  const [listeners, containers] = await Promise.all([deps.listListeners(), deps.listContainers()]);
   if (listeners === null) return null;
   const wanted = folderKey(cwd);
-  const here = listeners.filter(({ port, sessionId }) => {
+  const here = listeners.filter(({ sessionId }) => {
     const dir = deps.cwdOf(sessionId);
-    return !deps.ownPorts.includes(port) && dir !== null && folderKey(dir) === wanted;
+    return dir !== null && folderKey(dir) === wanted;
   });
-  const ports = [...new Set(here.map((listener) => listener.port))].sort((a, b) => a - b);
+  const inContainers = containerPorts(containers, (dir) => folderKey(dir) === wanted);
+  const found = [...here.map((listener) => listener.port), ...inContainers];
+  const ports = [...new Set(found)].filter((port) => !deps.ownPorts.includes(port)).sort((a, b) => a - b);
   const probed = await Promise.all(ports.map(async (port) => ({ port, answer: await deps.probe(port) })));
   return probed.flatMap(({ port, answer }) => (answer ? [{ port, ...answer }] : []));
 }
