@@ -1,3 +1,4 @@
+// @vitest-environment node
 // Fork-only: the apps of a folder's terminals, and publishing only those.
 import os from "node:os";
 import path from "node:path";

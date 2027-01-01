@@ -1,3 +1,4 @@
+// @vitest-environment node
 // Fork-only: publishing a local app with `tailscale serve`, and removing only what this server published.
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";

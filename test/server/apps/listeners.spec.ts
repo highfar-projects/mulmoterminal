@@ -1,3 +1,4 @@
+// @vitest-environment node
 // Fork-only: which listening ports belong to which terminal session.
 import { describe, expect, it } from "vitest";
 import { parseLsofListeners, parseSsListeners, parseWindowsListeners, sessionOfEnv } from "../../../server/apps/listeners";
