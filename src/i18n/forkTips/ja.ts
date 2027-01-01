@@ -41,4 +41,11 @@ export const forkTipsJa: Tree<typeof forkTipsEn> = {
     slow: "時間がかかっています。MulmoTerminal を起動したターミナルを確認してください。インストールがまだ続いているか、エラーで止まっている可能性があります。",
     updateButton: "再起動して更新",
   },
+  appUrls: {
+    heading: "起動中のアプリ",
+    searching: "起動中のアプリを調べています...",
+    untitled: "ポート {port} のアプリ",
+    portTaken: "ポート {port} は別の tailscale serve 設定が使っています",
+    publishFailed: "Tailscale で公開できませんでした: {reason}",
+  },
 };

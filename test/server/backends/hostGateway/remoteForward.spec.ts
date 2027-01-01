@@ -68,9 +68,11 @@ describe("decideForward: which requests cross", () => {
       expect(decideForward(route.method, route.path, { cwd: "/srv/p", path: "src/a.ts" })).toMatchObject({ kind: "forward" });
     });
   });
-  it("ships the search, the whole index, an answer to a question and a new worktree, alone, as routes the browser waits longer for", () => {
+  it("ships the search, the whole index, an answer to a question, a new worktree and the running apps, alone, as routes the browser waits longer for", () => {
     const slow = Object.values(REMOTE_ROUTES).filter((route) => "wait" in route && route.wait === "slow");
     expect(slow.map((route) => route.path).sort()).toEqual([
+      "/api/app-urls",
+      "/api/app-urls/publish",
       "/api/files/browse/index",
       "/api/files/browse/search",
       "/api/files/browse/sha256",

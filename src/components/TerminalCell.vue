@@ -2707,6 +2707,7 @@ onUnmounted(() => document.removeEventListener("keydown", onDiffKey));
                 :slot-key="slotKey"
                 layout="lead"
                 :turns-ended="turnsEnded"
+                :remote-host="remoteHost ?? null"
                 @open-files="emit('open-files')"
                 @reveal-failed="showAskMsg"
                 @insert-failed="(message) => void termRef?.showHint(message, 'folder_open')"

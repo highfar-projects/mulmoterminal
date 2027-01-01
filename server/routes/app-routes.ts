@@ -199,6 +199,7 @@ import { git } from "../git/worktrees.js";
 import { reviewWorktreesRootDir } from "../config/worktree/worktree-task.js";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { mountDevUiRedirect } from "../infra/http/dev-ui-redirect.js";
+import { mountAppUrls } from "../apps/mount.js";
 import { clientPort } from "../../common/client-port.js";
 import { cloneToWorkIn } from "../git/clone-to-work-in.js";
 
@@ -574,6 +575,7 @@ export function mountAppRoutes(app: Express, deps: AppRouteDeps): () => void {
   mountSessionFacingRoutes(app, deps);
   mountSwitchToken(app, deps);
   mountProcessesPageRoutes(app, deps);
+  mountAppUrls(app, deps.isAllowedOrigin);
   mountOverview(app, { ...deps, issueQueue });
   mountGridLayoutRoutes(app, { file: GRID_LAYOUT_FILE, isAllowedOrigin: deps.isAllowedOrigin, attachedSessionIds });
   return startSavedWork;
