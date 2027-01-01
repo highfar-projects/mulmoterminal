@@ -168,6 +168,10 @@ export const REMOTE_ROUTES = {
   // DIVERGES FROM UPSTREAM (fork-only): the devcontainer badge of a cell whose directory is on the
   // remote. The container is the REMOTE's (Docker beside a WSL peer), so its status, build, stop and
   // the .claude.json fix are all asked there; withheld, a WSL cell never showed the badge at all.
+  // DIVERGES FROM UPSTREAM (fork-only): the apps running in a remote cell's folder, found on its host, and putting one
+  // on the tailnet from there.
+  appUrls: { method: "GET", path: "/api/app-urls", key: "cwd", access: "read", query: ["cwd"], wait: "slow" },
+  appUrlPublish: { ...repoWrite("/api/app-urls/publish", ["cwd"]), wait: "slow" },
   devcontainerStatus: { method: "GET", path: "/api/devcontainer/status", key: "cwd", access: "read", query: ["cwd"] },
   devcontainerUp: { ...repoWrite("/api/devcontainer/up", ["cwd"]), wait: "build" },
   devcontainerDown: { ...repoWrite("/api/devcontainer/down", ["cwd"]), wait: "build" },

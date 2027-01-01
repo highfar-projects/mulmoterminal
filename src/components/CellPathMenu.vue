@@ -21,6 +21,9 @@ import { countLinksOf, repositoryUrlOf } from "./forgeLinks";
 import { useForgeCounts } from "../composables/useForgeCounts";
 import { useForgeSection } from "../composables/useForgeSection";
 import { useNpmPackage } from "../composables/useNpmPackage";
+import { useAppUrls } from "../composables/useAppUrls";
+import { dirKeyOf } from "../composables/dirAddress";
+import type { AppUrl } from "../../common/appUrls";
 import { CELL_DIR_PATH, CELL_MENU_ITEM, DIR_TRUNCATE_FRONT } from "./cellChromeClasses";
 
 const props = defineProps<{
@@ -36,6 +39,8 @@ const props = defineProps<{
   layout: "lead" | "inline";
   // Bumped by an agent cell each time a turn settles; other cell types have no turns and leave it out.
   turnsEnded?: number;
+  // Fork-only: the remote host the directory is on, whose apps are the ones to list.
+  remoteHost?: string | null;
 }>();
 const emit = defineEmits<{
   (e: "open-files"): void;
@@ -103,6 +108,26 @@ const countChips = computed(() => {
 
 // The published npm package this directory belongs to, beside the counts (#4030).
 const { npmPackage } = useNpmPackage(toRef(props, "cwd"));
+
+// The apps running in this folder's terminals (fork-only).
+const appDirKey = computed(() => dirKeyOf(props.remoteHost, props.cwd));
+const { apps, loading: appsLoading, publish } = useAppUrls(appDirKey, pathMenuOpen);
+
+// The tab is opened within the click, before the answer: opened afterwards it would be blocked as a popup.
+async function openApp(app: AppUrl) {
+  if (app.url === null) return;
+  if (app.published) return openInNewTab(app.url);
+  const tab = window.open("about:blank", "_blank");
+  if (tab) tab.opener = null;
+  try {
+    const url = await publish(app.port);
+    if (tab) tab.location.href = url;
+    else openInNewTab(url);
+  } catch (e) {
+    tab?.close();
+    emit("reveal-failed", t("forkTips.appUrls.publishFailed", { reason: e instanceof Error ? e.message : String(e) }));
+  }
+}
 
 // A forge or npm page, in a new tab.
 function openInNewTab(url: string) {
@@ -302,6 +327,28 @@ onUnmounted(() => {
       <button type="button" data-testid="cell-path-item" :class="PATH_MENU_ITEM" @click="pathMenuAction(newTerminalHere)">
         <span class="material-symbols-outlined text-[15px]" aria-hidden="true">terminal</span> {{ t("pathMenu.newTerminal") }}
       </button>
+      <!-- Fork-only: what is listening in this folder's terminals. Each on its own row, so several show at once. -->
+      <template v-if="apps.length > 0 || appsLoading">
+        <span class="my-1 h-px flex-none bg-border" aria-hidden="true" />
+        <span data-testid="cell-path-apps" class="px-2 pb-0.5 pt-1 font-sans text-[11px] font-semibold text-dim">
+          {{ apps.length > 0 ? t("forkTips.appUrls.heading") : t("forkTips.appUrls.searching") }}
+        </span>
+        <button
+          v-for="app in apps"
+          :key="app.port"
+          type="button"
+          data-testid="cell-path-app"
+          :class="PATH_MENU_ITEM"
+          :disabled="app.url === null"
+          @click="pathMenuAction(() => void openApp(app))"
+        >
+          <span class="material-symbols-outlined text-[15px]" aria-hidden="true">{{ app.url === null ? "block" : "open_in_new" }}</span>
+          <span class="flex flex-col items-start">
+            <span>{{ app.title || t("forkTips.appUrls.untitled", { port: app.port }) }}</span>
+            <span class="font-mono text-[10px] text-dim">{{ app.url ?? t("forkTips.appUrls.portTaken", { port: app.port }) }}</span>
+          </span>
+        </button>
+      </template>
       <!-- Only when the remote resolves to a forge we can address, so this never offers a broken
          link. The heading names whose pages these are; the links' own icons could not say. -->
       <template v-if="forgeSection">

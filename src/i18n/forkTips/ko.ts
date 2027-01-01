@@ -41,4 +41,11 @@ export const forkTipsKo: Tree<typeof forkTipsEn> = {
     slow: "시간이 걸리고 있습니다. MulmoTerminal을 실행한 터미널을 확인하세요. 설치가 아직 진행 중이거나 오류로 멈췄을 수 있습니다.",
     updateButton: "재시작해서 업데이트",
   },
+  appUrls: {
+    heading: "실행 중인 앱",
+    searching: "실행 중인 앱을 찾는 중...",
+    untitled: "포트 {port}의 앱",
+    portTaken: "포트 {port}는 다른 tailscale serve 설정이 사용 중입니다",
+    publishFailed: "Tailscale에 공개하지 못했습니다: {reason}",
+  },
 };

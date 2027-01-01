@@ -39,4 +39,11 @@ export const forkTipsZhTW: Tree<typeof forkTipsEn> = {
     slow: "耗時較長。請查看啟動 MulmoTerminal 的終端機：安裝可能仍在進行，也可能因錯誤而停止。",
     updateButton: "重新啟動以更新",
   },
+  appUrls: {
+    heading: "執行中的應用程式",
+    searching: "正在尋找執行中的應用程式...",
+    untitled: "連接埠 {port} 的應用程式",
+    portTaken: "連接埠 {port} 已被其他 tailscale serve 設定佔用",
+    publishFailed: "無法透過 Tailscale 發布：{reason}",
+  },
 };

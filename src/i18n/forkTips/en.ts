@@ -42,4 +42,11 @@ export const forkTipsEn = {
     slow: "This is taking a while. Check the terminal MulmoTerminal was started from: an install may still be running, or it may have stopped with an error.",
     updateButton: "Restart to update",
   },
+  appUrls: {
+    heading: "Running apps",
+    searching: "Looking for running apps...",
+    untitled: "App on port {port}",
+    portTaken: "port {port} is used by another tailscale serve setting",
+    publishFailed: "Could not publish the app on Tailscale: {reason}",
+  },
 };
