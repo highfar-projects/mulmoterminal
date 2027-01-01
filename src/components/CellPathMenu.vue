@@ -6,7 +6,7 @@
 //
 // It acts on nothing it does not own: Browse files asks the GRID for the pane (only the grid knows
 // where to put it), and failures are emitted for the host to show where it shows its own.
-import { ref, computed, toRef, nextTick, watch, onUnmounted, useTemplateRef } from "vue";
+import { ref, computed, nextTick, watch, onUnmounted, useTemplateRef } from "vue";
 import { useI18n } from "vue-i18n";
 import { openTerminalAt } from "../composables/useNewTerminal";
 import { openDirSettings } from "../composables/settingsOpener";
@@ -39,7 +39,8 @@ const props = defineProps<{
   layout: "lead" | "inline";
   // Bumped by an agent cell each time a turn settles; other cell types have no turns and leave it out.
   turnsEnded?: number;
-  // Fork-only: the remote host the directory is on, whose apps are the ones to list.
+  // Fork-only: the remote host the directory is on. Only what is asked of that host is offered then (the files pane
+  // and the running apps); everything else here would act on this machine with a path that is not on it.
   remoteHost?: string | null;
 }>();
 const emit = defineEmits<{
@@ -72,7 +73,10 @@ const { t } = useI18n();
 
 // When the directory's remote is on GitHub or GitLab, the menu grows a section headed by the forge's
 // name with its repository pages (see forgeLinks.ts).
-const { forgeSection } = useForgeSection(toRef(props, "cwd"));
+// Null for a remote directory (fork-only): these three are asked of this machine.
+const isRemote = computed(() => Boolean(props.remoteHost));
+const localCwd = computed(() => (isRemote.value ? null : props.cwd));
+const { forgeSection } = useForgeSection(localCwd);
 const pathMenuOpen = ref(false);
 const pathWrap = useTemplateRef<HTMLElement>("pathWrap");
 watch(
@@ -85,7 +89,7 @@ watch(
 // to, so a number can never sit beside another repository's link.
 const countLinks = computed(() => countLinksOf(forgeSection.value));
 const { counts: forgeCounts, refresh: refreshForgeCounts } = useForgeCounts(
-  toRef(props, "cwd"),
+  localCwd,
   computed(() => (countLinks.value ? repositoryUrlOf(forgeSection.value) : null)),
 );
 // A finished turn may have opened or merged a pull request.
@@ -107,7 +111,7 @@ const countChips = computed(() => {
 });
 
 // The published npm package this directory belongs to, beside the counts (#4030).
-const { npmPackage } = useNpmPackage(toRef(props, "cwd"));
+const { npmPackage } = useNpmPackage(localCwd);
 
 // The apps running in this folder's terminals (fork-only).
 const appDirKey = computed(() => dirKeyOf(props.remoteHost, props.cwd));
@@ -312,19 +316,25 @@ onUnmounted(() => {
     >
       <!-- Insert a file path leads: it is the one item that acts on the prompt the user is in the
          middle of writing, and the one reached for most. -->
-      <button v-if="slotKey && !remoteServer" type="button" data-testid="cell-path-item" :class="PATH_MENU_ITEM" @click="pathMenuAction(insertFilePath)">
+      <button
+        v-if="slotKey && !remoteServer && !isRemote"
+        type="button"
+        data-testid="cell-path-item"
+        :class="PATH_MENU_ITEM"
+        @click="pathMenuAction(insertFilePath)"
+      >
         <span class="material-symbols-outlined text-[15px]" aria-hidden="true">attach_file</span> {{ t("pathMenu.insertFilePath") }}
       </button>
-      <button v-if="!remoteServer" type="button" data-testid="cell-path-item" :class="PATH_MENU_ITEM" @click="pathMenuAction(openDir)">
+      <button v-if="!remoteServer && !isRemote" type="button" data-testid="cell-path-item" :class="PATH_MENU_ITEM" @click="pathMenuAction(openDir)">
         <span class="material-symbols-outlined text-[15px]" aria-hidden="true">folder</span> {{ t("pathMenu.reveal") }}
       </button>
       <button type="button" data-testid="cell-path-item" :class="PATH_MENU_ITEM" @click="pathMenuAction(browseFiles)">
         <span class="material-symbols-outlined text-[15px]" aria-hidden="true">folder_open</span> {{ t("pathMenu.browseFiles") }}
       </button>
-      <button type="button" data-testid="cell-path-dir-settings" :class="PATH_MENU_ITEM" @click="pathMenuAction(openThisDirSettings)">
+      <button v-if="!isRemote" type="button" data-testid="cell-path-dir-settings" :class="PATH_MENU_ITEM" @click="pathMenuAction(openThisDirSettings)">
         <span class="material-symbols-outlined text-[15px]" aria-hidden="true">tune</span> {{ t("pathMenu.dirSettings") }}
       </button>
-      <button type="button" data-testid="cell-path-item" :class="PATH_MENU_ITEM" @click="pathMenuAction(newTerminalHere)">
+      <button v-if="!isRemote" type="button" data-testid="cell-path-item" :class="PATH_MENU_ITEM" @click="pathMenuAction(newTerminalHere)">
         <span class="material-symbols-outlined text-[15px]" aria-hidden="true">terminal</span> {{ t("pathMenu.newTerminal") }}
       </button>
       <!-- Fork-only: what is listening in this folder's terminals. Each on its own row, so several show at once. -->

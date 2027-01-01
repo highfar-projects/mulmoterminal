@@ -52,3 +52,20 @@ describe("CellPathMenu running apps", () => {
     expect(tab.location.href).toBe("https://box.ts.net:5174");
   });
 });
+
+describe("CellPathMenu on a remote cell", () => {
+  it("offers only the files pane and the host's apps, asked through the gateway", async () => {
+    const fetchMock = vi.fn(async (url: string) => ({ ok: url.length > 0, json: async () => ({ apps: APPS }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    const w = mount(CellPathMenu, {
+      props: { cwd: "/home/u/shop", label: "shop", slotKey: "s1", layout: "lead", remoteHost: "wsl" },
+      global: { plugins: [i18n] },
+    });
+    await w.get('[data-testid="cell-dir"]').trigger("click");
+    await flushPromises();
+    expect(w.findAll('[data-testid="cell-path-item"]')).toHaveLength(1);
+    expect(w.find('[data-testid="cell-path-dir-settings"]').exists()).toBe(false);
+    expect(w.findAll('[data-testid="cell-path-app"]')).toHaveLength(2);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/remote/wsl/api/app-urls?cwd=%2Fhome%2Fu%2Fshop"]);
+  });
+});

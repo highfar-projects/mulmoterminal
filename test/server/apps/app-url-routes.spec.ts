@@ -24,6 +24,7 @@ async function serve(run: (base: string, published: number[]) => Promise<void>) 
       { port: 8000, sessionId: "c" },
       { port: 34567, sessionId: "a" },
     ],
+    listContainers: async () => [{ id: "c1", name: "web", dirs: [HERE], command: [], hostPorts: [5300] }],
     cwdOf: (id) => CWDS[id] ?? null,
     probe: async (port) => (port === 9229 ? null : { scheme: "http", title: `app ${port}` }),
     tailscale: async (args) => ({
@@ -62,6 +63,7 @@ describe("app URL routes", () => {
         apps: [
           { port: 5173, title: "app 5173", url: "https://box.ts.net:5173", published: false },
           { port: 5174, title: "app 5174", url: "https://box.ts.net:5174", published: false },
+          { port: 5300, title: "app 5300", url: "https://box.ts.net:5300", published: false },
         ],
       });
     });
