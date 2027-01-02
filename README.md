@@ -513,6 +513,18 @@ To run it beside the Windows server and open both kinds of cell from one window,
 `-Runtime both`; how the two servers fit together is in
 [Windows + WSL2: one window, two servers](#windows--wsl2-one-window-two-servers-this-fork).
 
+### Devcontainers in a git worktree
+
+A worktree's devcontainer has the same configuration as the checkout it came from, so a fixed host
+port makes it fail to start while the checkout's container runs. When that happens, the build is run
+again with only the taken host ports (compose `ports`, `appPort`) and `container_name`s moved to free
+ones, and an alert says what moved. No file in the project is edited (the override is kept under
+`~/.mulmoterminal/devcontainer-ports/`), and the main checkout is never changed.
+
+It needs Docker Compose 2.24.4 or newer. A moved container is recreated, so what it held outside a
+volume is gone. Not covered: ports published through `runArgs`, port ranges, shared network aliases,
+named volumes, and a port number written into the app itself (links it builds still use the old one).
+
 ### Working on this fork
 
 The lockfile is Yarn classic (v1). `package.json` pins Node 24.21.0 and Yarn 1.22.22 for

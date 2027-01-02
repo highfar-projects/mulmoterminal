@@ -20,6 +20,7 @@ import { fetchWithTimeout, DEVCONTAINER_UP_TIMEOUT_MS } from "../utils/fetchWith
 import { jsonBody } from "../jsonBody";
 import { isRecord } from "../../common/isRecord";
 import { outsideContainerOf, type OutsideContainerSession } from "../../common/outsideContainer";
+import { remappedOf, type DevcontainerRemap } from "../../common/devcontainerRemap";
 import { pathOnHost, repoWritePath } from "../components/remoteCell";
 
 // Every helper below takes the cell's host: a remote cell's directory (a WSL peer's) has its
@@ -70,6 +71,20 @@ export interface DevcontainerBuildResult {
   message: string;
   // After a build: the Claude sessions still running on the host in that directory. Absent for none.
   outside?: OutsideContainerSession[];
+  // After a build of a worktree: the ports and container names moved off ones already taken. Absent for none.
+  remapped?: DevcontainerRemap[];
+}
+
+/** What was moved so this devcontainer could run beside another one, or "" for nothing. */
+export function remapNote(result: DevcontainerBuildResult): string {
+  const moved = result.remapped ?? [];
+  if (moved.length === 0) return "";
+  const lines = moved.map(({ service, kind, from, to }) => {
+    const of = service ? `${service}: ` : "";
+    const what = kind === "port" ? "port" : "container name";
+    return `- ${of}${what} ${from} -> ${to}`;
+  });
+  return `\n\nAlready in use, so changed for this worktree:\n${lines.join("\n")}`;
 }
 
 /** What a finished build says of the sessions it left on the host, or "" for none. `own` is the asking cell's, which
@@ -94,7 +109,8 @@ export async function buildDevcontainer(cwd: string, { rebuild = false, host }: 
     const body = await jsonBody(res);
     if (!res.ok) return { ok: false, message: isRecord(body) && typeof body.output === "string" ? body.output : res.statusText };
     const outside = outsideContainerOf(body);
-    return { ok: true, message: "", ...(outside.length > 0 ? { outside } : {}) };
+    const remapped = remappedOf(body);
+    return { ok: true, message: "", ...(outside.length > 0 ? { outside } : {}), ...(remapped.length > 0 ? { remapped } : {}) };
   } catch (e) {
     return { ok: false, message: requestFailureText(e) };
   }
@@ -153,6 +169,6 @@ export async function offerDevcontainerIfNeeded(cwd: string): Promise<void> {
   if (!window.confirm(`This directory has a devcontainer:\n${cwd}\n\nBuild and start it now?`)) return;
   const result = await buildDevcontainer(cwd);
   if (!result.ok) return window.alert(`Could not start the devcontainer — continuing on the host.\n\n${result.message}`);
-  const note = outsideContainerNote(result);
+  const note = remapNote(result) + outsideContainerNote(result);
   if (note) window.alert(`Devcontainer started.${note}`);
 }
