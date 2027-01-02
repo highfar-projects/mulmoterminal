@@ -5,6 +5,7 @@ import { useDirColors, useDirIcons, useDirPriorities } from "../composables/useD
 import DirIcon from "./DirIcon.vue";
 import { useResumableSessions, useDirScripts, useDirLaunchConfigs, useDirWorktrees, type ResumableSession, type Worktree } from "../composables/useDirLists";
 import { useMcpToolGroups } from "../composables/useMcpToolGroups";
+import McpGroupSwitches from "./McpGroupSwitches.vue";
 import { orderByDirPriority } from "../../common/dirPriorityOrder";
 import { CHIP_IDLE, CHIP_RUNNING, CHIP_DOT_RUNNING } from "./dirChipColor";
 import { relativeTime as relativeTimeFrom } from "./cellDisplay";
@@ -16,10 +17,8 @@ import { useAgentAvailability } from "../composables/useAgentAvailability";
 import type { AgentUnavailableReason } from "../../common/agentAvailability";
 import { worktreeAction } from "../../common/worktreeSession";
 import { isSameDirPath } from "../../common/dirPathKey";
-import { TOOL_GROUPS, groupOfTool, toolGroupServerId, toolsInGroup, type ToolGroup } from "../../common/toolGroups";
-import { pickAlwaysOnToolGroups } from "../../common/alwaysOnToolGroups";
+import type { ToolGroup } from "../../common/toolGroups";
 import { customAgentIdOf, type AgentPick, type CustomAgent } from "../../common/customAgents";
-import { pickCarriesFullGuiMcp } from "../../common/guiMcpAgents";
 import { agentBadge, isTerminalAgent, type TerminalAgent } from "../../common/sessionAgent";
 import { launchChips, type CwdPreset, type LaunchChip } from "./presets";
 import type { Launcher, LaunchPick } from "./launchers";
@@ -311,8 +310,6 @@ async function answerMissingDir(choice: MissingDirAnswer, remember: boolean): Pr
 const dirSuggestListId = `cell-dir-suggestions-${useId()}`;
 // The checkbox's aria-label names the server, which replaces the label's text as its name; the visible
 // explanation reaches a screen reader as its description instead. Per instance: several forms can be open.
-const mcpGroupTextIdPrefix = `cell-mcp-text-${useId()}`;
-const mcpGroupTextId = (group: ToolGroup): string => `${mcpGroupTextIdPrefix}-${group}`;
 const dirFieldFocused = ref(false);
 const highlightedSuggestion = ref(-1);
 watch(dirSuggestions, () => (highlightedSuggestion.value = -1));
@@ -360,6 +357,12 @@ const {
   apply: applyMcpGroup,
   syncInto: syncMcpGroupsInto,
 } = useMcpToolGroups();
+
+// The switch's new position, then the write that puts it there.
+function toggleMcpGroup(group: ToolGroup, on: boolean): void {
+  mcpGroupEnabled.value[group] = on;
+  void applyMcpGroup(group);
+}
 
 // WHOSE past conversations the resume list shows: the agent the picker has selected, because each
 // agent keeps its history in its own store and only that store can be resumed by that agent
@@ -654,19 +657,6 @@ async function deleteSession(s: ResumableSession): Promise<void> {
 
 const relativeTime = (ms: number): string => relativeTimeFrom(ms, Date.now());
 
-// What the switch actually does, spelled out for the hover: the MCP SERVER ID it registers and
-// the tools that id brings with it. The row's visible label can only name the group, and the
-// group name alone ("render", "data") does not say which server appears in `claude mcp list`
-// nor what the agent gains — that is exactly what a user checking the box wants to know.
-// Derived from toolGroups.ts rather than written out, so a tool added to a group shows up here
-// without a second edit (the Canvas empty state names them the same way).
-const mcpGroupTitle = (group: ToolGroup): string => t("tips.launch.mcpGroup", { server: toolGroupServerId(group), tools: toolsInGroup(group).join(", ") });
-
-// The last write's error for this group, if it failed. One accessor for both the branch that
-// shows "failed" and the hover that carries the message, so the two cannot disagree about
-// whether there is one — the alternative asserts in the hover what the branch already decided.
-const mcpGroupFailure = (group: ToolGroup): string | undefined => mcpGroupFailed.value[group] ?? undefined;
-
 // Is the launch pointed at the workspace? On its own this decides only the WORKTREE row below —
 // whether the four MCP switches have anything to offer takes the AGENT as well, which is
 // `workspaceGivesEveryTool` right underneath (an agy or grok session in the workspace is handed
@@ -675,28 +665,6 @@ const mcpGroupFailure = (group: ToolGroup): string | undefined => mcpGroupFailed
 // Asked of the directory the launch will USE, not of the field: an empty field means the workspace
 // (see dirFor), which is exactly the case a comparison against the raw input would miss.
 const inWorkspace = computed(() => isSameDirPath(targetDir.value, props.defaultCwd));
-
-// The workspace answers "every tool automatically" only for an agent that can RECEIVE a per-spawn
-// config — the directory alone is not enough. Antigravity, grok, muse and cursor take what the
-// DIRECTORY registered wherever they run (agy, grok and cursor from a file in it, muse through a
-// machine-wide plugin narrowed per session), and telling them otherwise here both stated something
-// untrue and hid the toggles that were their only way to register anything (#1423).
-//
-// Kept apart from `inWorkspace` rather than folded into it: the worktree row below asks the
-// directory question and only that, and the two would have drifted the moment either changed.
-const workspaceGivesEveryTool = computed(() => inWorkspace.value && pickCarriesFullGuiMcp(props.agent, props.customAgents ?? []));
-
-// A group this agent is handed at every spawn (#3858), minus ALWAYS_ON_WITHHELD_TOOLS. Its row stays a
-// switch, because registering the group is still how a folder gets those withheld tools.
-const alwaysOnGroups = computed(() => pickAlwaysOnToolGroups(props.agent, props.customAgents ?? []));
-const isAlwaysOnGroup = (group: ToolGroup): boolean => alwaysOnGroups.value.includes(group);
-// The group a plain switch turns presentBrep on with: its row has to say so, since only an always-on
-// row gets the separate presentBrep switch that states the risk.
-const BREP_GROUP = groupOfTool("presentBrep");
-
-// What "all of them" covers, named so the statement is checkable rather than a claim. Derived from
-// TOOL_GROUPS so adding a group needs no second edit here, the same rule mcpGroupTitle follows.
-const allToolGroupNames = computed(() => TOOL_GROUPS.map((group) => t(`launch.mcpGroups.${group}.title`)).join(", "));
 
 const worktreeTask = ref("");
 
@@ -1137,76 +1105,17 @@ async function requestRemove(repoDir: string | null, w: Worktree): Promise<void>
          One row per group in TOOL_GROUPS, because one switch is one MCP server: render and
          media both draw but differ in what a call costs, and data and external do not draw at
          all — the split is exactly what the grouping exists for (common/toolGroups.ts). -->
-    <template v-if="mcpGroupDir && launchesAgent">
-      <!-- The workspace gets every tool automatically, so it is TOLD, not asked. A switch here
-           would register a group URL with nothing left to serve: a control that does nothing.
-           Asked of the AGENT as well as the directory — Antigravity in the workspace takes the
-           `v-else` and gets the switches, because that is genuinely how it reaches any tool. -->
-      <div v-if="workspaceGivesEveryTool" data-testid="cell-mcp-all" class="flex flex-col gap-0.5" :class="LAUNCH_ROW">
-        <span class="font-sans text-[11px] uppercase tracking-[0.05em] text-dim">{{ t("launch.mcpGroupsTitle") }}</span>
-        <span class="font-sans text-[11px] leading-snug text-secondary">
-          <span class="material-symbols-outlined mr-[3px] align-middle text-[13px]" aria-hidden="true">workspaces</span>
-          {{ t("launch.mcpGroupsAll", { groups: allToolGroupNames }) }}
-        </span>
-      </div>
-      <!-- The hover names the server id and its tools (mcpGroupTitle); it sits on the ROW so
-           the text is reachable from the label as well as the box.
-           A `template v-else` around the loop rather than `v-else` ON it: v-if and v-for on one
-           element is the ambiguity eslint-plugin-vue forbids. -->
-      <template v-else>
-        <div data-testid="cell-mcp-heading" class="flex items-baseline justify-between gap-2" :class="LAUNCH_ROW">
-          <span class="font-sans text-[11px] uppercase tracking-[0.05em] text-dim">{{ t("launch.mcpGroupsTitle") }}</span>
-        </div>
-        <!-- The visible label says what the agent gains and when to want it; the group id a user
-             cannot decide from is left to the hover. An always-on group (#3858) is on whatever the
-             box says, so the box is labelled by what ticking it still adds: the withheld presentBrep. -->
-        <label
-          v-for="group in TOOL_GROUPS"
-          :key="group"
-          :data-testid="`cell-mcp-row-${group}`"
-          class="flex justify-between gap-2"
-          :class="[LAUNCH_ROW, isAlwaysOnGroup(group) ? 'items-end' : 'items-start']"
-          :data-tip="mcpGroupTitle(group)"
-        >
-          <span :id="mcpGroupTextId(group)" class="flex min-w-0 flex-col gap-0.5 font-sans text-[11px] leading-snug">
-            <span class="text-fg"
-              >{{ t(`launch.mcpGroups.${group}.title`) }}
-              <span v-if="isAlwaysOnGroup(group)" :data-testid="`cell-mcp-always-on-${group}`" class="ml-1 text-dim">{{
-                t("launch.mcpGroupAlwaysOn")
-              }}</span></span
-            >
-            <span class="text-secondary">{{ t(`launch.mcpGroups.${group}.hint`) }}</span>
-            <span v-if="group === BREP_GROUP && !isAlwaysOnGroup(group)" :data-testid="`cell-mcp-brep-included-${group}`" class="text-secondary">{{
-              t("launch.mcpGroupBrepIncluded")
-            }}</span>
-            <span v-if="isAlwaysOnGroup(group)" :data-testid="`cell-mcp-brep-${group}`" class="mt-0.5 flex flex-col border-l border-border pl-2">
-              <span class="text-fg">{{ t("launch.mcpGroupBrep") }}</span>
-              <span class="text-secondary">{{ t("launch.mcpGroupBrepHint") }}</span>
-            </span>
-          </span>
-          <span class="flex shrink-0 items-center gap-2">
-            <span v-if="mcpGroupBusy[group]" class="font-sans text-[11px] text-dim">saving…</span>
-            <span v-else-if="mcpGroupFailure(group)" class="font-sans text-[11px] text-err-text" :data-tip="mcpGroupFailure(group)">failed</span>
-            <input
-              v-model="mcpGroupEnabled[group]"
-              :data-testid="`cell-mcp-toggle-${group}`"
-              type="checkbox"
-              class="h-3.5 w-3.5 cursor-pointer accent-accent"
-              :disabled="mcpGroupBusy[group]"
-              :data-tip="mcpGroupTitle(group)"
-              :aria-label="t('tips.launch.mcpGroupAria', { server: toolGroupServerId(group), tools: toolsInGroup(group).join(', '), dir: mcpGroupDir })"
-              :aria-describedby="mcpGroupTextId(group)"
-              @change="applyMcpGroup(group)"
-            />
-          </span>
-        </label>
-        <!-- A switch writes the directory's registration; a running agent was handed its tools when it
-             started, so without this the toggle looks like it did nothing. -->
-        <p data-testid="cell-mcp-next-start" class="m-0 font-sans text-[11px] leading-snug text-secondary" :class="LAUNCH_ROW">
-          {{ t("launch.mcpGroupsNextStart") }}
-        </p>
-      </template>
-    </template>
+    <McpGroupSwitches
+      v-if="mcpGroupDir && launchesAgent"
+      :dir="mcpGroupDir"
+      :enabled="mcpGroupEnabled"
+      :busy="mcpGroupBusy"
+      :failed="mcpGroupFailed"
+      :agent="agent"
+      :custom-agents="customAgents"
+      :in-workspace="inWorkspace"
+      @toggle="toggleMcpGroup"
+    />
     <!-- Everything below is per-directory and is dropped the moment the field changes, so without
          this the sections read "this directory has no sessions, no worktrees, no scripts" for the
          length of the debounce and the fetch — an answer, and a wrong one. -->

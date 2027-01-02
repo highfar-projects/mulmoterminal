@@ -78,6 +78,7 @@ describe("decideForward: which requests cross", () => {
       "/api/files/browse/sha256",
       "/api/forge-counts",
       "/api/git-remote",
+      "/api/gui-mcp-groups",
       "/api/npm-package",
       "/api/question/:sid/answer",
       "/api/worktrees/create",
