@@ -9,6 +9,7 @@ import { FORGE_COUNTS_POLL_MS, isForgeCounts, type ForgeCounts } from "../../com
 import { isRecord } from "../../common/isRecord";
 import { fetchWithTimeout, SLOW_COMMAND_TIMEOUT_MS } from "../utils/fetchWithTimeout";
 import { createLastKnown } from "./lastKnown";
+import { dirPostTarget } from "./dirAddress";
 
 // How often a poll checks whether its answer has aged past FORGE_COUNTS_POLL_MS, from the last
 // completed answer. Counts remembered from an earlier visit are shown until the poll's first answer.
@@ -27,9 +28,10 @@ const countsAnswerOf = (body: unknown): CountsAnswer | null =>
 
 // Throws on a failed or unreadable answer, so it is never remembered as one.
 async function fetchCounts(dir: string): Promise<CountsAnswer> {
+  const target = dirPostTarget(dir, "/api/forge-counts");
   const res = await fetchWithTimeout(
-    "/api/forge-counts",
-    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: dir }) },
+    target.url,
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: target.cwd }) },
     SLOW_COMMAND_TIMEOUT_MS,
   );
   const answer = countsAnswerOf(res.ok ? await res.json() : null);

@@ -44,7 +44,8 @@ describe("a command cell on a remote host", () => {
     expect(requested.filter(mentionsCwd).length).toBeGreaterThan(0);
     requested = [];
     await mountCommand("lx");
-    expect(requested.filter(mentionsCwd)).toEqual([]);
+    // What names the directory goes to its host, through the gateway.
+    expect(requested.filter(mentionsCwd).filter((url) => !url.startsWith("/remote/lx/"))).toEqual([]);
   });
 
   it("shows the removed host in place of the terminal", async () => {

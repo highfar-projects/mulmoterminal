@@ -12,6 +12,7 @@ import path from "node:path";
 import { isRecord } from "../../common/isRecord.js";
 import { isRemoteHostId } from "../../common/remoteHosts.js";
 import { isTerminalAgent, TERMINAL_AGENTS, type TerminalAgent } from "../../common/sessionAgent.js";
+import { WSL_HOST_ID } from "../../common/remoteHosts.js";
 
 export const OPEN_CELL_KINDS = [...TERMINAL_AGENTS, "shell"] as const;
 export type OpenCellKind = TerminalAgent | "shell";
@@ -33,8 +34,7 @@ export interface OpenCellRequest {
 
 const optionalString = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
 
-/** The remote host id this machine calls WSL — what the Windows launcher's `both` mode configures. */
-export const WSL_HOST_ID = "wsl";
+export { WSL_HOST_ID };
 
 const WSL_UNC_PREFIXES = ["//wsl$/", "//wsl.localhost/"];
 

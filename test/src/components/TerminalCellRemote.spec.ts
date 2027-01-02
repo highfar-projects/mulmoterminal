@@ -287,7 +287,7 @@ describe("a remote cell", () => {
     remote.unmount();
   });
 
-  it("offers a path menu without the items that act on this machine", async () => {
+  it("offers the path menu, without the items that would open a window on another machine", async () => {
     const local = mountCell(null);
     await flushPromises();
     expect(local.find('[data-testid="cell-dir"]').attributes("aria-haspopup")).toBe("true");
@@ -300,8 +300,9 @@ describe("a remote cell", () => {
     const dir = remote.find('[data-testid="cell-dir"]');
     expect(dir.text()).toContain("project");
     await dir.trigger("click");
-    expect(remote.findAll('[data-testid="cell-path-item"]')).toHaveLength(1);
-    expect(remote.find('[data-testid="cell-path-dir-settings"]').exists()).toBe(false);
+    // Files and New terminal here: the host is not WSL.
+    expect(remote.findAll('[data-testid="cell-path-item"]')).toHaveLength(2);
+    expect(remote.find('[data-testid="cell-path-dir-settings"]').exists()).toBe(true);
   });
 
   // #3506. Its turns are read on its host, so it hands them over like a local cell.

@@ -165,13 +165,26 @@ export const REMOTE_ROUTES = {
   worktreePr: repoWrite("/api/worktrees/pr", ["cwd"]),
   worktreeRemove: repoWrite("/api/worktrees/remove", ["repoDir", "path"]),
   workComment: repoWrite("/api/work-comment", ["cwd"]),
-  // DIVERGES FROM UPSTREAM (fork-only): the devcontainer badge of a cell whose directory is on the
-  // remote. The container is the REMOTE's (Docker beside a WSL peer), so its status, build, stop and
-  // the .claude.json fix are all asked there; withheld, a WSL cell never showed the badge at all.
+  // DIVERGES FROM UPSTREAM (fork-only): the rest of a remote cell's path menu. The repository's pages, its counts and
+  // its npm package are read where the directory is. Opening the folder and picking a file put a window on the remote's
+  // desktop, so the menu offers them for the WSL host alone, which shares this one. The directory's settings are read
+  // and written in its own files there.
+  gitRemote: { ...repoWrite("/api/git-remote", ["path"]), access: "read", wait: "slow" },
+  forgeCounts: { ...repoWrite("/api/forge-counts", ["path"]), access: "read", wait: "slow" },
+  npmPackage: { ...repoWrite("/api/npm-package", ["path"]), access: "read", wait: "slow" },
+  openDir: repoWrite("/api/open-dir", ["path"]),
+  pickFile: { method: "POST", path: "/api/pick-file", key: "none", access: "write", query: [], wait: "build" },
+  dirConfigDetail: { method: "GET", path: "/api/dir-config-detail", key: "cwd", access: "read", query: ["cwd"] },
+  dirConfigSave: { ...repoWrite("/api/dir-config", ["cwd"]), method: "PUT" },
+  dirConfigMove: repoWrite("/api/dir-config/move", ["cwd"]),
+  dirConfigEntries: repoWrite("/api/dir-config/entries", ["cwd"]),
   // DIVERGES FROM UPSTREAM (fork-only): the apps running in a remote cell's folder, found on its host, and putting one
   // on the tailnet from there.
   appUrls: { method: "GET", path: "/api/app-urls", key: "cwd", access: "read", query: ["cwd"], wait: "slow" },
   appUrlPublish: { ...repoWrite("/api/app-urls/publish", ["cwd"]), wait: "slow" },
+  // DIVERGES FROM UPSTREAM (fork-only): the devcontainer badge of a cell whose directory is on the
+  // remote. The container is the REMOTE's (Docker beside a WSL peer), so its status, build, stop and
+  // the .claude.json fix are all asked there; withheld, a WSL cell never showed the badge at all.
   devcontainerStatus: { method: "GET", path: "/api/devcontainer/status", key: "cwd", access: "read", query: ["cwd"] },
   devcontainerUp: { ...repoWrite("/api/devcontainer/up", ["cwd"]), wait: "build" },
   devcontainerDown: { ...repoWrite("/api/devcontainer/down", ["cwd"]), wait: "build" },

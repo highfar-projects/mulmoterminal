@@ -69,7 +69,7 @@ describe("LauncherCell header zoom", () => {
       "New terminal here",
     ]);
     await items[0].trigger("click");
-    expect(pick).toHaveBeenCalledWith("cell-7", expect.any(Function));
+    expect(pick).toHaveBeenCalledWith("cell-7", expect.any(Function), null);
     vi.unstubAllGlobals();
   });
 

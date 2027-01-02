@@ -11,6 +11,10 @@ import { toolGroupsAnnouncementOf, type ToolGroupsAnnouncement } from "./toolGro
 /** It sits unescaped in a URL path segment, so it is limited to what needs no escaping. */
 export const REMOTE_HOST_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
+/** Fork-only: the remote host id this machine calls WSL — what the Windows launcher's `both` mode configures. It is
+ *  the same computer, so what opens a window there opens it on this desktop. */
+export const WSL_HOST_ID = "wsl";
+
 export const isRemoteHostId = (value: unknown): value is string => typeof value === "string" && REMOTE_HOST_ID_RE.test(value);
 
 export const REMOTE_PATH_PREFIX = "/remote/";

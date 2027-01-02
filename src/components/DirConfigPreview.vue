@@ -13,8 +13,12 @@ import { useI18n } from "vue-i18n";
 import { lastSegment } from "../../common/pathSegments";
 import { DIR_CONFIG_FILE, ensureDirConfigFile } from "./dirConfigOpen";
 import DirSettingsForm from "./settings/DirSettingsForm.vue";
+import HostMark from "./HostMark.vue";
+import { dirAddressOf, dirApiUrl, isRemoteDirKey } from "../composables/dirAddress";
 
 // `focus`: a directory to open and scroll to — the one a cell asked for (#2729).
+// Fork-only: a path may be a remote directory's key (dirAddress.ts). It is read and saved on its host; opening its
+// file is not offered, since the Files view this would open is this machine's.
 const props = defineProps<{ paths: string[]; focus?: string | null | undefined }>();
 // Asks the host to open `name` in `dir` in the Files view; Settings closes itself to show it.
 const emit = defineEmits<{ (e: "open-file", dir: string, name: string): void }>();
@@ -34,6 +38,8 @@ async function createAndOpen(dir: string) {
 }
 
 const listed = computed(() => sortDirPathsByName(props.paths));
+const shownPath = (path: string): string => dirAddressOf(path).cwd;
+const hostOf = (path: string): string | null => dirAddressOf(path).host;
 
 const details = ref<Record<string, DirConfigDetailView>>({});
 const loaded = ref<Set<string>>(new Set());
@@ -44,7 +50,7 @@ async function load(path: string) {
   if (loaded.value.has(path)) return;
   loaded.value = new Set([...loaded.value, path]);
   try {
-    const res = await fetchWithTimeout(`/api/dir-config-detail?cwd=${encodeURIComponent(path)}`);
+    const res = await fetchWithTimeout(dirApiUrl(path, "/api/dir-config-detail"));
     if (!res.ok) throw new Error(`dir-config-detail ${res.status} for ${path}`);
     details.value = { ...details.value, [path]: parseDirConfigDetail(await res.json()) };
   } catch {
@@ -90,9 +96,10 @@ watch(
     <li v-for="path in listed" :key="path" class="border-b border-border last:border-b-0">
       <details data-testid="dir-preview-row" :data-dir="path" @toggle="load(path)">
         <summary class="flex cursor-pointer items-center gap-2 py-2 text-[13px] text-fg">
-          <span data-testid="dir-preview-name" class="flex-none font-semibold">{{ presetLabel(path) }}</span>
-          <span class="min-w-0 flex-auto truncate text-left font-mono text-[11px] text-dim [direction:rtl]" :data-tip="path"
-            ><span class="[unicode-bidi:plaintext]">{{ path }}</span></span
+          <HostMark v-if="hostOf(path)" :host="hostOf(path) ?? ''" />
+          <span data-testid="dir-preview-name" class="flex-none font-semibold">{{ presetLabel(shownPath(path)) }}</span>
+          <span class="min-w-0 flex-auto truncate text-left font-mono text-[11px] text-dim [direction:rtl]" :data-tip="shownPath(path)"
+            ><span class="[unicode-bidi:plaintext]">{{ shownPath(path) }}</span></span
           >
         </summary>
 
@@ -103,7 +110,14 @@ watch(
             </p>
             <template v-else-if="!details[path].file && !details[path].localFile && !details[path].repoFile">
               <p class="m-0 text-dim">No <code>.mulmoterminal.json</code> here — this directory uses the global settings.</p>
-              <button type="button" :class="OPEN_BUTTON" data-testid="dir-preview-create" :disabled="creating === path" @click="createAndOpen(path)">
+              <button
+                v-if="!isRemoteDirKey(path)"
+                type="button"
+                :class="OPEN_BUTTON"
+                data-testid="dir-preview-create"
+                :disabled="creating === path"
+                @click="createAndOpen(path)"
+              >
                 {{ t("dirConfigOpen.create") }}
               </button>
               <p v-if="createFailed === path" class="m-0 mt-1 text-[11px] text-err-text" role="alert">{{ t("dirConfigOpen.failed") }}</p>
@@ -117,7 +131,13 @@ watch(
               </p>
               <p v-if="details[path].file" class="m-0 font-mono text-[11px] text-dim">
                 {{ details[path].file }}
-                <button type="button" :class="OPEN_BUTTON" data-testid="dir-preview-open" @click="emit('open-file', path, lastSegment(details[path].file))">
+                <button
+                  v-if="!isRemoteDirKey(path)"
+                  type="button"
+                  :class="OPEN_BUTTON"
+                  data-testid="dir-preview-open"
+                  @click="emit('open-file', path, lastSegment(details[path].file))"
+                >
                   {{ t("dirConfigOpen.open") }}
                 </button>
               </p>
@@ -131,6 +151,7 @@ watch(
                 {{ details[path].localFile }}
                 <span class="font-sans">{{ details[path].file ? "(this checkout only — wins over the file above)" : "(this checkout only)" }}</span>
                 <button
+                  v-if="!isRemoteDirKey(path)"
                   type="button"
                   :class="OPEN_BUTTON"
                   data-testid="dir-preview-open-local"

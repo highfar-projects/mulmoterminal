@@ -57,6 +57,9 @@ const props = defineProps<
   CellChromeSource & {
     home: string | null;
     cwd: string | null;
+    // Fork-only: a remote cell's host and its directory there. `cwd` is null then: the chrome it drives is read here.
+    remoteHost?: string | null | undefined;
+    remoteCwd?: string | null | undefined;
     // The server's workspace dir, so the badge can say WORKSPACE rather than the folder's own name
     // — the same thing TerminalCell does with the prop of the same name. A command or launcher cell
     // running in the workspace is as much "the workspace" as an agent cell is.
@@ -97,14 +100,16 @@ const { chromeProps, chromeEvents } = cellChromeBinding(props, emit);
 // canvas (#914). The canvas side resolves itself inside Terminal.vue (#911).
 const { config: dirConfig, cellStyle, headerStyle } = useCellChrome(toRef(() => props.cwd));
 
-const dirDisplay = computed(() => formatCwd(props.cwd, props.home));
+// Where the cell is, on whichever host: what the header shows and what its path menu acts on.
+const shownCwd = computed(() => (props.remoteHost ? (props.remoteCwd ?? null) : props.cwd));
+const dirDisplay = computed(() => formatCwd(shownCwd.value, props.home));
 
 const isWorkspace = computed(() => isSameDirPath(props.cwd, props.defaultCwd));
 
 // The header shows the path shortened to fit; the tip is the full one. Anchored on the dir span
 // only — the running/idle dot beside it keeps its `title`, since a two-word state does not need a
 // panel and the dot is not what anyone hovers to read.
-const { described: dirDescribed, show: showDirTip, hide: hideDirTip } = useHoverTipAnchor(() => textTip(props.cwd));
+const { described: dirDescribed, show: showDirTip, hide: hideDirTip } = useHoverTipAnchor(() => textTip(shownCwd.value));
 
 // Clicking the header background zooms (switches to) this cell, except the already-expanded one.
 // Buttons keep their action.
@@ -126,7 +131,8 @@ function onHeaderClick(event: MouseEvent) {
         />
         <CellPathMenu
           v-if="!thumbnail && dirDisplay"
-          :cwd="cwd"
+          :cwd="shownCwd"
+          :remote-host="remoteHost ?? null"
           :label="dirDisplay"
           :slot-key="slotKey"
           layout="inline"

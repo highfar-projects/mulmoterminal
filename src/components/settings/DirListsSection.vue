@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { dirApiUrl } from "../../composables/dirAddress";
 // The lists in one directory's config (#2725, #2728): extra directories its sessions may reach, the
 // skills its header's Skill menu offers and in what order, the decks its Mulmo menu adds, the folders its Outputs menu lists, and the
 // variables each of its working trees gets a value of its own for. Each row says what its key should
@@ -35,7 +36,7 @@ const onWorktreeEnv = (next: Record<string, WorktreeEnvVar>) => emit("save", edi
 const knownSkills = ref<string[]>([]);
 onMounted(async () => {
   try {
-    const res = await fetchWithTimeout(`/api/skills?cwd=${encodeURIComponent(props.path)}&unfiltered=1`);
+    const res = await fetchWithTimeout(dirApiUrl(props.path, "/api/skills", { unfiltered: "1" }));
     const body: unknown = await res.json();
     const skills = isRecord(body) && Array.isArray(body.skills) ? body.skills : [];
     knownSkills.value = skills.flatMap((skill) => (isRecord(skill) && typeof skill.slug === "string" ? [skill.slug] : []));

@@ -5,15 +5,17 @@ import { forgeSectionOf, type ForgeSection } from "../components/forgeLinks";
 import { jsonBody } from "../jsonBody";
 import { fetchWithTimeout, SLOW_COMMAND_TIMEOUT_MS } from "../utils/fetchWithTimeout";
 import { createLastKnown } from "./lastKnown";
+import { dirPostTarget } from "./dirAddress";
 
 // Per directory, so a cell switching back shows the section, and so the counts, before the lookup answers.
 const lastSection = createLastKnown<ForgeSection | null>();
 
 // Throws on a failed or unreadable answer, so only a real one (a forge, or none) is remembered.
 async function fetchForgeSection(dir: string): Promise<ForgeSection | null> {
+  const target = dirPostTarget(dir, "/api/git-remote");
   const res = await fetchWithTimeout(
-    "/api/git-remote",
-    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: dir }) },
+    target.url,
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: target.cwd }) },
     SLOW_COMMAND_TIMEOUT_MS,
   );
   const body = res.ok ? await jsonBody(res) : {};
