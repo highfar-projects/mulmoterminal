@@ -42,6 +42,7 @@ import {
   buildDevcontainer,
   stopDevcontainer,
   outsideContainerNote,
+  remapNote,
   fixClaudeJsonPersistence,
   type DevcontainerStatus,
 } from "../composables/useDevcontainerOffer";
@@ -447,7 +448,7 @@ async function runDevcontainerBuild(rebuild: boolean, onDone: (note: string) => 
   }
   await refreshDevcontainerInfo(dirKey.value);
   if (!result.ok) window.alert(`Could not ${rebuild ? "rebuild" : "build"} the devcontainer.\n\n${result.message}`);
-  else onDone(outsideContainerNote(result, sessionId.value));
+  else onDone(remapNote(result) + outsideContainerNote(result, sessionId.value));
 }
 // No confirm dialog here — unlike useDevcontainerOffer.ts's offer, clicking this badge (only
 // possible once a devcontainer exists and isn't running) already IS the explicit choice. Marks

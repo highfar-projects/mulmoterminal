@@ -17,6 +17,8 @@ import { hookSocketDir } from "../infra/hook-socket.js";
 import { DROPS_ROOT, usableRoot as usableDropsRoot } from "../session/session-drops.js";
 import { usableSettingsDir } from "../session/session-settings.js";
 import { spawnFailureText, withDockerMissingHint } from "./devcontainer-missing-tool.js";
+import { planPortRemap } from "./devcontainer-port-remap.js";
+import type { DevcontainerRemap } from "../../common/devcontainerRemap.js";
 
 /** Whether `dir` has a devcontainer config, checked the same way the `devcontainer` CLI itself
  *  resolves one (`.devcontainer/devcontainer.json`, else `.devcontainer.json`). */
@@ -65,11 +67,11 @@ function remoteWorkspaceFolderFrom(output: string): string | null {
  *  just reattaches to that container rather than rebuilding anything — the CLI's own definition of
  *  "already up". `--remove-existing-container` is what makes this a rebuild (removes the container
  *  first, then builds and creates a fresh one) rather than a no-op reattach; it's harmless to pass
- *  when there is nothing running yet, which is why the first, ever build never needs to set it. */
-export async function runDevcontainerUp(
-  dir: string,
-  { removeExisting = false }: { removeExisting?: boolean } = {},
-): Promise<{ ok: boolean; output: string; workspaceFolder: string | null }> {
+ *  when there is nothing running yet, which is why the first, ever build never needs to set it.
+ *
+ *  A worktree whose ports or container names another devcontainer holds is run a second time with those
+ *  moved (devcontainer-port-remap.ts); `remapped` says what moved. */
+export async function runDevcontainerUp(dir: string, { removeExisting = false }: { removeExisting?: boolean } = {}): Promise<UpResult> {
   const mount = await worktreeRepoRootMount(dir);
   // Bind-mounted 1:1 (same path inside as out) so a session spawned into this container later
   // (spawn-claude.ts) can point its hook's curl at exactly the path it already knows — see
@@ -92,16 +94,27 @@ export async function runDevcontainerUp(
   // that path resolves there too. Writable only because the CLI's --mount has no readonly option.
   const settingsDir = usableSettingsDir();
   const settingsMount = settingsDir ? `type=bind,source=${settingsDir},target=${settingsDir}` : null;
-  const args = [
+  const args = (remove: boolean) => [
     "up",
     "--workspace-folder",
     dir,
-    ...(removeExisting ? ["--remove-existing-container"] : []),
+    ...(remove ? ["--remove-existing-container"] : []),
     ...(mount ? ["--mount", mount] : []),
     ...(socketMount ? ["--mount", socketMount] : []),
     ...(dropsMount ? ["--mount", dropsMount] : []),
     ...(settingsMount ? ["--mount", settingsMount] : []),
   ];
+  const first = await spawnUp(args(removeExisting));
+  // Only a linked worktree moves: the checkout it came from keeps the numbers its configuration names.
+  const plan = !first.ok && mount ? await planPortRemap(dir, first.output) : null;
+  if (!plan) return first;
+  const again = await spawnUp([...args(removeExisting || plan.recreatePrimary), "--override-config", plan.overrideConfig]);
+  return again.ok ? { ...again, remapped: plan.remapped } : again;
+}
+
+type UpResult = { ok: boolean; output: string; workspaceFolder: string | null; remapped?: DevcontainerRemap[] };
+
+function spawnUp(args: string[]): Promise<UpResult> {
   return new Promise((resolve) => {
     // eslint-disable-next-line sonarjs/no-os-command-from-path -- 'devcontainer' is a standard tool from PATH, same convention as git() in worktrees.ts; all inputs go through argv (no shell)
     const child = spawn("devcontainer", args, {

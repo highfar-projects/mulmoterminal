@@ -1,5 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { devcontainerStatus, buildDevcontainer, offerDevcontainerIfNeeded, outsideContainerNote } from "../../../src/composables/useDevcontainerOffer";
+import {
+  devcontainerStatus,
+  buildDevcontainer,
+  offerDevcontainerIfNeeded,
+  outsideContainerNote,
+  remapNote,
+} from "../../../src/composables/useDevcontainerOffer";
 
 // Stubs `fetch` to answer every request the same way, whatever the URL — enough for the tests
 // that only ever make one call.
@@ -54,6 +60,17 @@ describe("devcontainerStatus", () => {
       vi.fn(() => Promise.reject(new Error("network down"))),
     );
     expect(await devcontainerStatus("/repo")).toBeNull();
+  });
+});
+
+describe("remapNote", () => {
+  it("names what was moved, and says nothing when nothing was", () => {
+    const remapped = [
+      { service: "db", kind: "port" as const, from: "5432", to: "5433" },
+      { service: null, kind: "name" as const, from: "web", to: "web-wt" },
+    ];
+    expect(remapNote({ ok: true, message: "", remapped })).toContain("- db: port 5432 -> 5433\n- container name web -> web-wt");
+    expect(remapNote({ ok: true, message: "" })).toBe("");
   });
 });
 
