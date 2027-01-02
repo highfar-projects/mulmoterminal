@@ -56,7 +56,7 @@ const connectKey = ref(0);
 const termRef = ref<InstanceType<typeof TerminalView>>();
 const finished = ref(false);
 
-// The path menu acts on this machine's directory of that name, so a remote launcher offers none.
+// This machine's directory of that name is what the cell's chrome is read from, so a remote launcher has none.
 const localCwd = computed(() => onThisMachine(props.remoteHost, props.cwd));
 const localSession = computed(() => onThisMachine(props.remoteHost, props.session));
 const hostStatus = useRemoteHostStatus(props.remoteHost);
@@ -85,6 +85,8 @@ function relaunch() {
   <CellShell
     v-bind="gridProps"
     :cwd="localCwd"
+    :remote-host="remoteHost ?? null"
+    :remote-cwd="cwd"
     :finished="finished"
     :idle-title="t('tips.cell.exited')"
     icon="rocket_launch"

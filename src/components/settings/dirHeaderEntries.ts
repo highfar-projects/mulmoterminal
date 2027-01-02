@@ -4,17 +4,21 @@
 import { isRecord } from "../../../common/isRecord";
 import { postEntryChange, type EntryChange } from "../../composables/configEntryChange";
 import { parseDirConfigDetail, type DirConfigDetailView } from "../dirConfigDetail";
+import { dirPostTarget } from "../../composables/dirAddress";
+import { noteRemoteConfigWrite } from "../../composables/useDirConfig";
 
 export type DirEntryList = "buttons" | "chips" | "commands";
 
 export async function changeDirEntries<P extends string>(
-  cwd: string,
+  dir: string,
   list: DirEntryList,
   action: string,
   payload: Record<string, unknown>,
   isProblem: (value: unknown) => value is P,
 ): Promise<{ change: EntryChange<P>; detail: DirConfigDetailView | null }> {
-  const change = await postEntryChange("/api/dir-config/entries", { ...payload, cwd, list, action }, isProblem);
+  const target = dirPostTarget(dir, "/api/dir-config/entries");
+  const change = await postEntryChange(target.url, { ...payload, cwd: target.cwd, list, action }, isProblem);
+  if (change.ok) noteRemoteConfigWrite(dir);
   return { change, detail: detailIn(change) };
 }
 

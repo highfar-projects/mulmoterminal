@@ -4,6 +4,8 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { i18n } from "../../../src/i18n";
 import CellPathMenu from "../../../src/components/CellPathMenu.vue";
+import { requestedSettingsDir } from "../../../src/composables/settingsOpener";
+import { dirKeyOf } from "../../../src/composables/dirAddress";
 
 const APPS = [
   { port: 5173, title: "Front", url: "https://box.ts.net:5173", published: true },
@@ -53,19 +55,50 @@ describe("CellPathMenu running apps", () => {
   });
 });
 
+async function openRemoteMenu(remoteHost: string) {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => ({
+    ok: true,
+    json: async () => (url.includes("/api/app-urls") ? { apps: APPS } : { forge: null, asked: init?.body }),
+  }));
+  vi.stubGlobal("fetch", fetchMock);
+  const w = mount(CellPathMenu, {
+    props: { cwd: "/home/u/shop", label: "shop", slotKey: "s1", layout: "lead", remoteHost },
+    global: { plugins: [i18n] },
+  });
+  await w.get('[data-testid="cell-dir"]').trigger("click");
+  await flushPromises();
+  return { w, fetchMock };
+}
+
+const labels = (w: Awaited<ReturnType<typeof openRemoteMenu>>["w"]) => w.findAll('[data-testid="cell-path-item"]').map((item) => item.text());
+
 describe("CellPathMenu on a remote cell", () => {
-  it("offers only the files pane and the host's apps, asked through the gateway", async () => {
-    const fetchMock = vi.fn(async (url: string) => ({ ok: url.length > 0, json: async () => ({ apps: APPS }) }));
-    vi.stubGlobal("fetch", fetchMock);
-    const w = mount(CellPathMenu, {
-      props: { cwd: "/home/u/shop", label: "shop", slotKey: "s1", layout: "lead", remoteHost: "wsl" },
-      global: { plugins: [i18n] },
-    });
-    await w.get('[data-testid="cell-dir"]').trigger("click");
-    await flushPromises();
-    expect(w.findAll('[data-testid="cell-path-item"]')).toHaveLength(1);
-    expect(w.find('[data-testid="cell-path-dir-settings"]').exists()).toBe(false);
+  it("offers a WSL cell what a local one has, asking its host through the gateway", async () => {
+    const { w, fetchMock } = await openRemoteMenu("wsl");
+    expect(labels(w)).toHaveLength(4);
+    expect(w.find('[data-testid="cell-path-dir-settings"]').exists()).toBe(true);
     expect(w.findAll('[data-testid="cell-path-app"]')).toHaveLength(2);
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/remote/wsl/api/app-urls?cwd=%2Fhome%2Fu%2Fshop"]);
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(0);
+    for (const [url] of fetchMock.mock.calls) expect(url).toMatch(/^\/remote\/wsl\/api\/[a-z-]+\?cwd=%2Fhome%2Fu%2Fshop$/);
+  });
+
+  it("reveals the folder on the WSL host", async () => {
+    const { w, fetchMock } = await openRemoteMenu("wsl");
+    await w.findAll('[data-testid="cell-path-item"]')[1]?.trigger("click");
+    const call = fetchMock.mock.calls.find(([url]) => url.startsWith("/remote/wsl/api/open-dir"));
+    expect(call?.[1]?.body).toBe(JSON.stringify({ path: "/home/u/shop" }));
+  });
+
+  it("opens no window on another machine", async () => {
+    const { w } = await openRemoteMenu("lx");
+    expect(labels(w)).toHaveLength(2);
+    expect(w.find('[data-testid="cell-path-dir-settings"]').exists()).toBe(true);
+  });
+
+  it("asks the directory settings for the host's directory", async () => {
+    const { w } = await openRemoteMenu("wsl");
+    await w.get('[data-testid="cell-path-dir-settings"]').trigger("click");
+    expect(requestedSettingsDir.value).toBe(dirKeyOf("wsl", "/home/u/shop"));
+    requestedSettingsDir.value = null;
   });
 });

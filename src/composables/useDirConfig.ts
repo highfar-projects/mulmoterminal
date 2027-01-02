@@ -208,6 +208,11 @@ export function invalidateDirConfig(cwd: string): void {
   });
 }
 
+/** Fork-only: a remote directory's save is announced on its own host, not here, so the cells showing it are told. */
+export function noteRemoteConfigWrite(key: string): void {
+  if (isRemoteDirKey(key)) invalidateDirConfig(key);
+}
+
 // Bind one listener to a directory's config, reusing the same per-cwd fan-out the reactive
 // composable uses — so an invalidation reaches it too.
 function bindDir(cwd: string, listener: (config: DirConfig) => void): void {

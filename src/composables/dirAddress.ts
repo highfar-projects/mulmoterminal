@@ -5,7 +5,7 @@
 // working unchanged; a NUL joins the two because no path can contain one. A local key is exactly the
 // path it always was, so a local cell asks the same URLs as before.
 import { remotePath } from "../../common/remoteHosts";
-import { isRemoteHost } from "../components/remoteCell";
+import { isRemoteHost, repoWritePath } from "../components/remoteCell";
 
 const SEPARATOR = "\0";
 
@@ -25,6 +25,12 @@ export function dirAddressOf(key: string): DirAddress {
 }
 
 export const isRemoteDirKey = (key: string): boolean => dirAddressOf(key).host !== null;
+
+/** Where to send a `route` that names its directory in the body, and the directory to name. */
+export function dirPostTarget(key: string, route: string): { url: string; cwd: string } {
+  const { host, cwd } = dirAddressOf(key);
+  return { url: repoWritePath(host, route, cwd), cwd };
+}
 
 /** `route` asked about the directory `key` names: this server's route, or the gateway's for a remote one. */
 export function dirApiUrl(key: string, route: string, extra: Readonly<Record<string, string>> = {}): string {

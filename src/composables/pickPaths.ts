@@ -8,6 +8,7 @@
 // message names what to install; a caller's job is to put `error` somewhere the user can read it.
 import { readonly, ref } from "vue";
 import { isUnknownArray } from "../../common/isUnknownArray";
+import { remotePath } from "../../common/remoteHosts";
 import { isRemoteServer, REMOTE_SERVER_DECLINE_EN } from "./remoteServer";
 import { jsonBody } from "../jsonBody";
 
@@ -27,7 +28,7 @@ export interface PickResult {
 const failureText = (body: Record<string, unknown>, status: number): string =>
   typeof body.error === "string" && body.error.length > 0 ? body.error : `The file dialog failed (HTTP ${status}).`;
 
-export async function pickPaths(options: { directory?: boolean } = {}): Promise<PickResult> {
+export async function pickPaths(options: { directory?: boolean; host?: string | null } = {}): Promise<PickResult> {
   // A call that arrives while a dialog is open reads as a CANCEL rather than opening a second one:
   // every caller already ignores an empty list, so nothing happens instead of two dialogs. Sharing
   // the first call's promise would be worse — a caller that asked for a folder could be handed the
@@ -39,7 +40,8 @@ export async function pickPaths(options: { directory?: boolean } = {}): Promise<
   try {
     // Deliberately unbounded: this route answers when the USER closes the native file dialog,
     // so any deadline here is a guess at how long they will take to choose.
-    const res = await fetch("/api/pick-file", {
+    // Fork-only: a WSL cell asks its own host, whose dialog answers with paths that exist there.
+    const res = await fetch(options.host ? remotePath(options.host, "/api/pick-file") : "/api/pick-file", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ directory: options.directory === true }),

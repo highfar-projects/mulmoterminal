@@ -5,6 +5,7 @@ import { isRecord } from "../../common/isRecord";
 import { isNpmPackage, type NpmPackage } from "../../common/npmPackage";
 import { fetchWithTimeout, SLOW_COMMAND_TIMEOUT_MS } from "../utils/fetchWithTimeout";
 import { createLastKnown } from "./lastKnown";
+import { dirPostTarget } from "./dirAddress";
 
 // Per directory, so a cell switching back shows the link at once; it is still asked again each time.
 const lastPackage = createLastKnown<NpmPackage | null>();
@@ -12,9 +13,10 @@ const lastPackage = createLastKnown<NpmPackage | null>();
 const npmPackageOf = (body: unknown): NpmPackage | null => (isRecord(body) && isNpmPackage(body.npm) ? body.npm : null);
 
 async function fetchNpmPackage(dir: string): Promise<NpmPackage | null> {
+  const target = dirPostTarget(dir, "/api/npm-package");
   const res = await fetchWithTimeout(
-    "/api/npm-package",
-    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: dir }) },
+    target.url,
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: target.cwd }) },
     SLOW_COMMAND_TIMEOUT_MS,
   );
   const body: unknown = res.ok ? await res.json() : null;

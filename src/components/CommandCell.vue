@@ -50,7 +50,7 @@ const emit = defineEmits<GridCellEmits>();
 const shellEvents = cellShellEvents(emit);
 const gridProps = cellShellGridProps(props, thumbnail);
 
-// The path menu and the directory's sound are this machine's, so a remote command gets neither.
+// The directory's chrome and sound are this machine's, so a remote command gets neither.
 const localCwd = computed(() => onThisMachine(props.remoteHost, props.command.cwd));
 const hostStatus = useRemoteHostStatus(props.remoteHost);
 
@@ -156,6 +156,8 @@ function copyPrompt() {
   <CellShell
     v-bind="gridProps"
     :cwd="localCwd"
+    :remote-host="remoteHost ?? null"
+    :remote-cwd="command.cwd"
     :finished="finished"
     :idle-title="t('tips.cell.finished')"
     icon="play_arrow"

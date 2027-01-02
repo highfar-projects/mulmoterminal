@@ -8,7 +8,9 @@
 // where to put it), and failures are emitted for the host to show where it shows its own.
 import { ref, computed, nextTick, watch, onUnmounted, useTemplateRef } from "vue";
 import { useI18n } from "vue-i18n";
-import { openTerminalAt } from "../composables/useNewTerminal";
+import { openCellAt, openTerminalAt } from "../composables/useNewTerminal";
+import { cellForRemoteStart } from "./launchCell";
+import { WSL_HOST_ID } from "../../common/remoteHosts";
 import { openDirSettings } from "../composables/settingsOpener";
 import { remoteServer } from "../composables/remoteServer";
 import { pickFileInto } from "../composables/useHeaderAction";
@@ -22,7 +24,7 @@ import { useForgeCounts } from "../composables/useForgeCounts";
 import { useForgeSection } from "../composables/useForgeSection";
 import { useNpmPackage } from "../composables/useNpmPackage";
 import { useAppUrls } from "../composables/useAppUrls";
-import { dirKeyOf } from "../composables/dirAddress";
+import { dirKeyOf, dirPostTarget } from "../composables/dirAddress";
 import type { AppUrl } from "../../common/appUrls";
 import { CELL_DIR_PATH, CELL_MENU_ITEM, DIR_TRUNCATE_FRONT } from "./cellChromeClasses";
 
@@ -39,8 +41,8 @@ const props = defineProps<{
   layout: "lead" | "inline";
   // Bumped by an agent cell each time a turn settles; other cell types have no turns and leave it out.
   turnsEnded?: number;
-  // Fork-only: the remote host the directory is on. Only what is asked of that host is offered then (the files pane
-  // and the running apps); everything else here would act on this machine with a path that is not on it.
+  // Fork-only: the remote host the directory is on, which everything here is then asked of. Opening the folder and
+  // picking a file open a window on that host's desktop, so they are offered for WSL alone, which shares this one.
   remoteHost?: string | null;
 }>();
 const emit = defineEmits<{
@@ -51,12 +53,13 @@ const emit = defineEmits<{
 // Reveal the directory in the OS file manager. The browser can't open a folder, but the local
 // server can (POST /api/open-dir).
 async function openDir() {
-  if (!props.cwd) return;
+  if (!dirKey.value) return;
+  const target = dirPostTarget(dirKey.value, "/api/open-dir");
   try {
-    const res = await fetchWithTimeout("/api/open-dir", {
+    const res = await fetchWithTimeout(target.url, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ path: props.cwd }),
+      body: JSON.stringify({ path: target.cwd }),
     });
     // A host with no file manager to call (a bare Linux box, WSL without interop) used to look
     // exactly like a successful reveal — the route said ok and nothing appeared (#1447).
@@ -73,10 +76,10 @@ const { t } = useI18n();
 
 // When the directory's remote is on GitHub or GitLab, the menu grows a section headed by the forge's
 // name with its repository pages (see forgeLinks.ts).
-// Null for a remote directory (fork-only): these three are asked of this machine.
-const isRemote = computed(() => Boolean(props.remoteHost));
-const localCwd = computed(() => (isRemote.value ? null : props.cwd));
-const { forgeSection } = useForgeSection(localCwd);
+// The directory with the host it is on (fork-only), which every lookup below is asked of.
+const dirKey = computed(() => dirKeyOf(props.remoteHost, props.cwd));
+const onThisDesktop = computed(() => !props.remoteHost || props.remoteHost === WSL_HOST_ID);
+const { forgeSection } = useForgeSection(dirKey);
 const pathMenuOpen = ref(false);
 const pathWrap = useTemplateRef<HTMLElement>("pathWrap");
 watch(
@@ -89,7 +92,7 @@ watch(
 // to, so a number can never sit beside another repository's link.
 const countLinks = computed(() => countLinksOf(forgeSection.value));
 const { counts: forgeCounts, refresh: refreshForgeCounts } = useForgeCounts(
-  localCwd,
+  dirKey,
   computed(() => (countLinks.value ? repositoryUrlOf(forgeSection.value) : null)),
 );
 // A finished turn may have opened or merged a pull request.
@@ -111,11 +114,10 @@ const countChips = computed(() => {
 });
 
 // The published npm package this directory belongs to, beside the counts (#4030).
-const { npmPackage } = useNpmPackage(localCwd);
+const { npmPackage } = useNpmPackage(dirKey);
 
 // The apps running in this folder's terminals (fork-only).
-const appDirKey = computed(() => dirKeyOf(props.remoteHost, props.cwd));
-const { apps, loading: appsLoading, publish } = useAppUrls(appDirKey, pathMenuOpen);
+const { apps, loading: appsLoading, publish } = useAppUrls(dirKey, pathMenuOpen);
 
 // The tab is opened within the click, before the answer: opened afterwards it would be blocked as a popup.
 async function openApp(app: AppUrl) {
@@ -149,13 +151,16 @@ function browseFiles() {
 }
 // This directory's own settings (#2729): Settings opens on Directory settings with this row open.
 function openThisDirSettings() {
-  if (props.cwd) openDirSettings(props.cwd);
+  if (dirKey.value) openDirSettings(dirKey.value);
 }
 function newTerminalHere() {
-  if (props.cwd) openTerminalAt(props.cwd, props.slotKey);
+  if (!props.cwd) return;
+  if (!props.remoteHost) return openTerminalAt(props.cwd, props.slotKey);
+  const cell = cellForRemoteStart({ host: props.remoteHost, dir: props.cwd, agent: "shell" });
+  if (cell) openCellAt(cell, props.slotKey);
 }
 function insertFilePath() {
-  if (props.slotKey) void pickFileInto(props.slotKey, (message) => emit("insert-failed", message));
+  if (props.slotKey) void pickFileInto(props.slotKey, (message) => emit("insert-failed", message), props.remoteHost ?? null);
 }
 
 // The shared menu row plus this menu's own layout: every item leads with an icon, so the labels
@@ -317,7 +322,7 @@ onUnmounted(() => {
       <!-- Insert a file path leads: it is the one item that acts on the prompt the user is in the
          middle of writing, and the one reached for most. -->
       <button
-        v-if="slotKey && !remoteServer && !isRemote"
+        v-if="slotKey && !remoteServer && onThisDesktop"
         type="button"
         data-testid="cell-path-item"
         :class="PATH_MENU_ITEM"
@@ -325,16 +330,16 @@ onUnmounted(() => {
       >
         <span class="material-symbols-outlined text-[15px]" aria-hidden="true">attach_file</span> {{ t("pathMenu.insertFilePath") }}
       </button>
-      <button v-if="!remoteServer && !isRemote" type="button" data-testid="cell-path-item" :class="PATH_MENU_ITEM" @click="pathMenuAction(openDir)">
+      <button v-if="!remoteServer && onThisDesktop" type="button" data-testid="cell-path-item" :class="PATH_MENU_ITEM" @click="pathMenuAction(openDir)">
         <span class="material-symbols-outlined text-[15px]" aria-hidden="true">folder</span> {{ t("pathMenu.reveal") }}
       </button>
       <button type="button" data-testid="cell-path-item" :class="PATH_MENU_ITEM" @click="pathMenuAction(browseFiles)">
         <span class="material-symbols-outlined text-[15px]" aria-hidden="true">folder_open</span> {{ t("pathMenu.browseFiles") }}
       </button>
-      <button v-if="!isRemote" type="button" data-testid="cell-path-dir-settings" :class="PATH_MENU_ITEM" @click="pathMenuAction(openThisDirSettings)">
+      <button type="button" data-testid="cell-path-dir-settings" :class="PATH_MENU_ITEM" @click="pathMenuAction(openThisDirSettings)">
         <span class="material-symbols-outlined text-[15px]" aria-hidden="true">tune</span> {{ t("pathMenu.dirSettings") }}
       </button>
-      <button v-if="!isRemote" type="button" data-testid="cell-path-item" :class="PATH_MENU_ITEM" @click="pathMenuAction(newTerminalHere)">
+      <button type="button" data-testid="cell-path-item" :class="PATH_MENU_ITEM" @click="pathMenuAction(newTerminalHere)">
         <span class="material-symbols-outlined text-[15px]" aria-hidden="true">terminal</span> {{ t("pathMenu.newTerminal") }}
       </button>
       <!-- Fork-only: what is listening in this folder's terminals. Each on its own row, so several show at once. -->
