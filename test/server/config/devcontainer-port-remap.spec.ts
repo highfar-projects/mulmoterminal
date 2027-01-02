@@ -1,3 +1,4 @@
+// @vitest-environment node
 // A worktree's devcontainer is moved off ports and container names another one holds. FORK-ONLY.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
