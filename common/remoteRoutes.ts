@@ -178,6 +178,10 @@ export const REMOTE_ROUTES = {
   dirConfigSave: { ...repoWrite("/api/dir-config", ["cwd"]), method: "PUT" },
   dirConfigMove: repoWrite("/api/dir-config/move", ["cwd"]),
   dirConfigEntries: repoWrite("/api/dir-config/entries", ["cwd"]),
+  // DIVERGES FROM UPSTREAM (fork-only): the launch form's GUI tool switches, read from and written to the Claude Code
+  // config of the host that will run the agent.
+  mcpGroups: { method: "GET", path: "/api/gui-mcp-groups", key: "cwd", access: "read", query: ["cwd"] },
+  mcpGroupSet: { ...repoWrite("/api/gui-mcp-groups", ["cwd"]), wait: "slow" },
   // DIVERGES FROM UPSTREAM (fork-only): the apps running in a remote cell's folder, found on its host, and putting one
   // on the tailnet from there.
   appUrls: { method: "GET", path: "/api/app-urls", key: "cwd", access: "read", query: ["cwd"], wait: "slow" },

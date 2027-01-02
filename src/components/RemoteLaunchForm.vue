@@ -15,8 +15,12 @@ import { isTerminalAgent, type TerminalAgent } from "../../common/sessionAgent";
 import { LAUNCH_ROW } from "./launchFormClasses";
 import { usePresetChipFilter } from "../composables/usePresetChipFilter";
 import RemoteWorktrees from "./RemoteWorktrees.vue";
+import McpGroupSwitches from "./McpGroupSwitches.vue";
+import { useMcpToolGroups } from "../composables/useMcpToolGroups";
+import { isSameDirPath } from "../../common/dirPathKey";
+import type { ToolGroup } from "../../common/toolGroups";
 import RemoteDirInput from "./RemoteDirInput.vue";
-import type { OnScreen } from "../composables/onScreen";
+import { onScreenNow, type OnScreen } from "../composables/onScreen";
 import type { RemoteHostSummary } from "../../common/remoteHosts";
 
 const { t } = useI18n();
@@ -65,7 +69,8 @@ const { value: resumable, load: loadResumable } = useResumableSessions();
 // The typed directory the lists are read for: null the moment it moves, since every row shown is the
 // previous one's, and set again once typing has paused.
 const DIR_SETTLE_DEBOUNCE_MS = 300;
-const settledDir = ref<string | null>(null);
+// A directory already filled in (the panel opened from a cell) is settled from the start: nothing will type it.
+const settledDir = ref<string | null>(remoteDirOf(dir.value));
 let settleTimer: ReturnType<typeof setTimeout> | undefined;
 watch(dir, () => {
   clearTimeout(settleTimer);
@@ -75,16 +80,38 @@ watch(dir, () => {
   }, DIR_SETTLE_DEBOUNCE_MS);
 });
 onUnmounted(() => clearTimeout(settleTimer));
-watch([settledDir, listAgent], ([settled, listed]) => {
-  void loadResumable(listed === null ? null : dirKeyOf(props.host.id, settled), listed ?? "claude");
-});
+watch(
+  [settledDir, listAgent],
+  ([settled, listed]) => {
+    void loadResumable(listed === null ? null : dirKeyOf(props.host.id, settled), listed ?? "claude");
+  },
+  { immediate: true },
+);
+
+// The GUI tool switches of the typed directory, on the host that will run the agent.
+const mcp = useMcpToolGroups();
+watch(settledDir, (settled) => void mcp.load(dirKeyOf(props.host.id, settled)), { immediate: true });
+function toggleMcpGroup(group: ToolGroup, on: boolean): void {
+  mcp.enabled.value[group] = on;
+  void mcp.apply(group);
+}
 
 // Held by a terminal somewhere — this grid's own remote cells included, since the gateway's socket is
 // one the remote counts. Opening it here would take it from whoever has it.
 const heldElsewhere = (session: ResumableSession): boolean => session.attached === true;
 
-function startInWorktree(path: string, asked?: OnScreen): void {
-  emit("start", { host: props.host.id, dir: path, agent: agent.value }, asked);
+// A worktree starts with the switches of the repository it was made from, as on this machine. Rows are ignored
+// while they are being copied, which would otherwise start the same tree twice.
+let carryingSwitches = false;
+async function startInWorktree(path: string, asked?: OnScreen): Promise<void> {
+  if (carryingSwitches) return;
+  const start = { host: props.host.id, dir: path, agent: agent.value };
+  if (mcp.dir.value === null) return emit("start", start, asked);
+  const screen = asked ?? onScreenNow();
+  carryingSwitches = true;
+  await mcp.syncInto(dirKeyOf(props.host.id, path) ?? path);
+  carryingSwitches = false;
+  emit("start", start, screen);
 }
 
 function resume(session: ResumableSession): void {
@@ -177,6 +204,16 @@ function resume(session: ResumableSession): void {
       <span class="material-symbols-outlined text-[18px]" aria-hidden="true">play_arrow</span>
       {{ t("tips.launch.remote.start", { label: host.label }) }}
     </button>
+    <McpGroupSwitches
+      v-if="mcp.dir.value && listAgent"
+      :dir="settledDir ?? ''"
+      :enabled="mcp.enabled.value"
+      :busy="mcp.busy.value"
+      :failed="mcp.failed.value"
+      :agent="listAgent"
+      :in-workspace="isSameDirPath(settledDir, dirs?.cwd ?? null)"
+      @toggle="toggleMcpGroup"
+    />
     <RemoteWorktrees
       :host="host"
       :repo-dir="settledDir"

@@ -2,6 +2,7 @@ import { ref, type Ref } from "vue";
 import { TOOL_GROUPS, type ToolGroup } from "../../common/toolGroups";
 import { queueMcpWrite } from "../components/mcpWriteQueue";
 import { isUnknownArray } from "../../common/isUnknownArray";
+import { dirApiUrl, dirPostTarget } from "./dirAddress";
 import { jsonBody } from "../jsonBody";
 // The POST shells out to `claude mcp add` / `remove`; the GET only reads config files, so it
 // keeps the ordinary deadline.
@@ -49,7 +50,7 @@ async function load(switches: Switches, target: string | null): Promise<void> {
   switches.dir.value = null;
   if (!target) return;
   try {
-    const res = await fetchWithTimeout(`/api/gui-mcp-groups?cwd=${encodeURIComponent(target)}`);
+    const res = await fetchWithTimeout(dirApiUrl(target, "/api/gui-mcp-groups"));
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await jsonBody(res);
     // A slower reply for a directory the user has since moved off would show its answer under the
@@ -93,17 +94,16 @@ function apply(switches: Switches, group: ToolGroup): Promise<void> {
   return queueMcpWrite(() => write(switches, group, target, wanted));
 }
 
+// A directory here is its key (dirAddress.ts, fork-only): a remote one is read and written on its host.
+function postGroup(key: string, group: ToolGroup, enabled: boolean): Promise<Response> {
+  const target = dirPostTarget(key, "/api/gui-mcp-groups");
+  const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd: target.cwd, group, enabled }) };
+  return fetchWithTimeout(target.url, init, SLOW_COMMAND_TIMEOUT_MS);
+}
+
 async function write(switches: Switches, group: ToolGroup, target: string, wanted: boolean): Promise<void> {
   try {
-    const res = await fetchWithTimeout(
-      "/api/gui-mcp-groups",
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cwd: target, group, enabled: wanted }),
-      },
-      SLOW_COMMAND_TIMEOUT_MS,
-    );
+    const res = await postGroup(target, group, wanted);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await jsonBody(res);
     if (data.ok !== true) throw new Error(typeof data.message === "string" && data.message ? data.message : "claude mcp failed");
@@ -154,15 +154,7 @@ async function syncInto(switches: Switches, worktreePath: string): Promise<void>
   for (const group of changed) {
     await queueMcpWrite(async () => {
       try {
-        await fetchWithTimeout(
-          "/api/gui-mcp-groups",
-          {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ cwd: worktreePath, group, enabled: wanted(group) }),
-          },
-          SLOW_COMMAND_TIMEOUT_MS,
-        );
+        await postGroup(worktreePath, group, wanted(group));
       } catch {
         // best-effort — a worktree without the registration still launches, just without the tools
       }
@@ -174,7 +166,7 @@ async function syncInto(switches: Switches, worktreePath: string): Promise<void>
 // caller reads as "write every group" rather than as "nothing is registered".
 async function registeredIn(dir: string): Promise<unknown[] | null> {
   try {
-    const res = await fetchWithTimeout(`/api/gui-mcp-groups?cwd=${encodeURIComponent(dir)}`);
+    const res = await fetchWithTimeout(dirApiUrl(dir, "/api/gui-mcp-groups"));
     if (!res.ok) return null;
     const data = await jsonBody(res);
     return isUnknownArray(data.groups) ? data.groups : null;
